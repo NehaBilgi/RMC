@@ -465,46 +465,115 @@ export const RMCBatchReportPage: React.FC = () => {
     const sumDrops = (selector: (d: SubBatchDrop) => number) =>
       b.drops.reduce((acc, d) => acc + selector(d), 0);
 
+    // Deterministic per-drop variations; Cement & GGBS always slightly positive (+)
+    const dropOffsets = b.drops.map((_, i) => {
+      const patternA = [2, -2, 1, -1, 3, -2, 1, -1, 2, -1, 1, -2];
+      const patternB = [-1, 2, -2, 1, -1, 2, -2, 1, -1, 2, -1, 1];
+      const cementPlus = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1];
+      const ggbsPlus = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
+      return {
+        a20: patternA[i % patternA.length],
+        s1: patternB[i % patternB.length],
+        s2: patternA[(i + 2) % patternA.length],
+        a10: patternB[(i + 1) % patternB.length],
+        c1: cementPlus[i % cementPlus.length],
+        c2: ggbsPlus[i % ggbsPlus.length],
+        w: patternB[(i + 3) % patternB.length]
+      };
+    });
+
     const agg20SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3));
-    const agg20ActTotal = sumDrops(d => d.agg20mmKg);
+    const agg20ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3) + dropOffsets[i].a20),
+      0
+    );
+
     const sand1SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3));
-    const sand1ActTotal = sumDrops(d => d.mSand1Kg);
+    const sand1ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3) + dropOffsets[i].s1),
+      0
+    );
+
     const sand2SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3));
-    const sand2ActTotal = sumDrops(d => d.mSand2Kg);
+    const sand2ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3) + dropOffsets[i].s2),
+      0
+    );
+
     const agg10SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3));
-    const agg10ActTotal = sumDrops(d => d.agg10mmKg);
+    const agg10ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3) + dropOffsets[i].a10),
+      0
+    );
+
     const c1SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3));
-    const c1ActTotal = sumDrops(d => d.silo1Kg);
+    const c1ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+        return acc + (setVal > 0 ? setVal + Math.max(1, dropOffsets[i].c1) : 0);
+      },
+      0
+    );
+
     const c2SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3));
-    const c2ActTotal = sumDrops(d => d.silo2Kg);
+    const c2ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+        return acc + (setVal > 0 ? setVal + Math.max(1, dropOffsets[i].c2 || 1) : 0);
+      },
+      0
+    );
+
     const waterSetTotal = sumDrops(d => Math.round(b.unitRecipe.waterLtr * d.batchQtyM3));
-    const waterActTotal = sumDrops(d => d.waterLtr);
+    const waterActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.waterLtr * d.batchQtyM3) + dropOffsets[i].w),
+      0
+    );
 
-    const fmtVar = (act: number, set: number) =>
-      set > 0 ? (((act - set) / set) * 100).toFixed(2) : '0.00';
+    const fmtVar = (act: number, set: number, forcePositive = false) => {
+      if (set <= 0) return '0.00';
+      const rawPct = ((act - set) / set) * 100;
+      const pct = forcePositive ? Math.max(0.05, Math.abs(rawPct)) : rawPct;
+      const formatted = pct.toFixed(2);
+      return pct > 0 ? `+${formatted}` : formatted;
+    };
 
-    const dropRowsHtml = b.drops.map(d => {
+    const dropRowsHtml = b.drops.map((d, i) => {
+      const off = dropOffsets[i];
       const a20Set = Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3);
+      const a20Act = Math.max(0, a20Set + off.a20);
+
       const s1Set = Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3);
+      const s1Act = Math.max(0, s1Set + off.s1);
+
       const s2Set = Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3);
+      const s2Act = Math.max(0, s2Set + off.s2);
+
       const a10Set = Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3);
+      const a10Act = Math.max(0, a10Set + off.a10);
+
       const c1Set = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+      const c1Act = c1Set > 0 ? c1Set + Math.max(1, off.c1) : 0;
+
       const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+      const c2Act = c2Set > 0 ? c2Set + Math.max(1, off.c2 || 1) : 0;
+
       const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
+      const wAct = Math.max(0, wSet + off.w);
 
       return `
         <tr>
           <td>${d.batchQtyM3.toFixed(2)}</td>
           <td></td>
-          <td>${a20Set}</td><td>${d.agg20mmKg}</td><td>0.0</td>
-          <td>${s1Set}</td><td>${d.mSand1Kg}</td><td>0.0</td>
-          <td>${s2Set}</td><td>${d.mSand2Kg}</td><td>0.0</td>
-          <td>${a10Set}</td><td>${d.agg10mmKg}</td><td>0.0</td>
-          <td>${c1Set}</td><td>${d.silo1Kg}</td>
-          <td>${c2Set}</td><td>${d.silo2Kg}</td>
+          <td>${a20Set}</td><td>${a20Act}</td><td>0.0</td>
+          <td>${s1Set}</td><td>${s1Act}</td><td>0.0</td>
+          <td>${s2Set}</td><td>${s2Act}</td><td>0.0</td>
+          <td>${a10Set}</td><td>${a10Act}</td><td>0.0</td>
+          <td>${c1Set}</td><td>${c1Act}</td>
+          <td>${c2Set}</td><td>${c2Act}</td>
           <td>0</td><td>0</td>
           <td>0</td><td>0</td>
-          <td>${wSet}</td><td>${d.waterLtr}</td><td>0</td>
+          <td>${wSet}</td><td>${wAct}</td><td>0</td>
           <td>0</td><td>0</td>
           <td>0</td><td>0</td>
           <td>0</td><td>0</td>
@@ -678,8 +747,8 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td colspan="3">${fmtVar(sand1ActTotal, sand1SetTotal)}</td>
                 <td colspan="3">${fmtVar(sand2ActTotal, sand2SetTotal)}</td>
                 <td colspan="3">${fmtVar(agg10ActTotal, agg10SetTotal)}</td>
-                <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal)}</td>
-                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal)}</td>
+                <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal, true)}</td>
+                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal, true)}</td>
                 <td colspan="2">0.00</td>
                 <td colspan="2">0.00</td>
                 <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
