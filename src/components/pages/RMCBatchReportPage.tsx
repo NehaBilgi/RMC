@@ -10,7 +10,8 @@ import {
   Check, 
   ChevronDown, 
   ChevronUp, 
-  Layers 
+  Layers,
+  Plus
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import { 
@@ -47,6 +48,20 @@ interface UnitRecipePerM3 {
 interface BatchTiming {
   startTime: string;
   endTime: string;
+}
+
+interface ManualBatchInput {
+  id: string;
+  indentNo?: string;
+  invoiceNo: string;
+  date: string;
+  clientName: string;
+  vehicleNo: string;
+  mixGrade: string;
+  volumeM3: number;
+  slumpMm?: number;
+  startTime?: string;
+  endTime?: string;
 }
 
 interface BatchRecord {
@@ -164,6 +179,18 @@ export const RMCBatchReportPage: React.FC = () => {
   const [isMixerCapModalOpen, setIsMixerCapModalOpen] = useState(false);
   const [tempMixerCap, setTempMixerCap] = useState<string>(String(plantMixerCapacity));
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newClientName, setNewClientName] = useState('');
+  const [newVehicleNo, setNewVehicleNo] = useState('KA28AC3086');
+  const [newMixGrade, setNewMixGrade] = useState('M25');
+  const [newVolumeM3, setNewVolumeM3] = useState('8');
+  const [newInvoiceNo, setNewInvoiceNo] = useState('');
+  const [newIndentNo, setNewIndentNo] = useState('');
+  const [newDate, setNewDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [newSlumpMm, setNewSlumpMm] = useState('120');
+  const [newStartTime, setNewStartTime] = useState(() => getDefaultTimingForIndex(0).startTime);
+  const [newEndTime, setNewEndTime] = useState(() => getDefaultTimingForIndex(0).endTime);
 
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -305,6 +332,17 @@ export const RMCBatchReportPage: React.FC = () => {
       const savedInvoicesRaw = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
       const invoices = savedInvoicesRaw ? JSON.parse(savedInvoicesRaw) : [];
 
+      let manualReports: ManualBatchInput[] = [];
+      try {
+        const manualRaw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
+        if (manualRaw) manualReports = JSON.parse(manualRaw) || [];
+      } catch {}
+
+      const combinedSources = [
+        ...(Array.isArray(manualReports) ? manualReports : []),
+        ...(Array.isArray(invoices) ? invoices : [])
+      ];
+
       let savedTimings: Record<string, BatchTiming> = {};
       try {
         const timingsRaw = localStorage.getItem(`concrete360_batch_timings_${siteKey}`);
@@ -313,7 +351,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
       const activeAdmixtureMode: AdmixtureMode = 'GGBS';
 
-      const generatedBatches: BatchRecord[] = invoices.map((inv: any, idx: number) => {
+      const generatedBatches: BatchRecord[] = combinedSources.map((inv: any, idx: number) => {
         const gradeKey = (inv.mixGrade || 'M30').substring(0, 3).toUpperCase();
         const recipe = getLinkedMixDesign(siteKey, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
@@ -374,6 +412,7 @@ export const RMCBatchReportPage: React.FC = () => {
         const add1Target = Math.round(recipe.admixtureGm * totalLoadVol);
 
         const invoiceNo = inv.invoiceNo || `INV-2026-${100 + idx}`;
+        const indentNo = inv.indentNo || `IND-${siteKey.slice(0, 3)}-${1001 + idx}`;
         const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${invoiceNo}-${idx}`;
         const timingKey = String(inv.id || invoiceNo);
         const fallbackTiming = getDefaultTimingForIndex(idx);
@@ -382,7 +421,7 @@ export const RMCBatchReportPage: React.FC = () => {
         return {
           id: uniqueRowId,
           rawInvoiceId: String(inv.id || ''),
-          indentNo: `IND-${siteKey.slice(0, 3)}-${1001 + idx}`,
+          indentNo,
           invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
           siteName: siteKey,
@@ -413,10 +452,10 @@ export const RMCBatchReportPage: React.FC = () => {
           waterActualLtr: waterTarget,
           add1TargetGm: add1Target,
           add1ActualGm: add1Target,
-          slumpMm: 120,
+          slumpMm: Number(inv.slumpMm) || 120,
           operator: 'adminbilgi',
-          startTime: storedTiming?.startTime ?? fallbackTiming.startTime,
-          endTime: storedTiming?.endTime ?? fallbackTiming.endTime
+          startTime: storedTiming?.startTime ?? inv.startTime ?? fallbackTiming.startTime,
+          endTime: storedTiming?.endTime ?? inv.endTime ?? fallbackTiming.endTime
         };
       });
 
@@ -431,6 +470,61 @@ export const RMCBatchReportPage: React.FC = () => {
         sessionStorage.removeItem('concrete360_highlight_invoice_id');
       }
     } catch {}
+  };
+
+  const handleOpenCreateModal = () => {
+    const timing = getDefaultTimingForIndex(0);
+    setNewClientName(currentSite);
+    setNewVehicleNo('KA28AC3086');
+    setNewMixGrade('M25');
+    setNewVolumeM3('8');
+    setNewInvoiceNo(`INV-2026-${Math.floor(100 + Math.random() * 899)}`);
+    setNewIndentNo(`IND-${currentSite.slice(0, 3)}-${1001 + batches.length}`);
+    setNewDate(new Date().toISOString().split('T')[0]);
+    setNewSlumpMm('120');
+    setNewStartTime(timing.startTime);
+    setNewEndTime(timing.endTime);
+    setIsCreateModalOpen(true);
+  };
+
+  const handleCreateBatchReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    const vol = parseFloat(newVolumeM3);
+    if (isNaN(vol) || vol <= 0) return;
+
+    const id = `MANUAL-${Date.now()}`;
+    const entry: ManualBatchInput = {
+      id,
+      indentNo: newIndentNo.trim() || `IND-${currentSite.slice(0, 3)}-${1001 + batches.length}`,
+      invoiceNo: newInvoiceNo.trim() || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
+      date: newDate || new Date().toISOString().split('T')[0],
+      clientName: newClientName.trim() || currentSite,
+      vehicleNo: newVehicleNo.trim().toUpperCase() || 'KA28AC3086',
+      mixGrade: newMixGrade.trim().toUpperCase() || 'M25',
+      volumeM3: vol,
+      slumpMm: Number(newSlumpMm) || 120,
+      startTime: newStartTime.trim(),
+      endTime: newEndTime.trim()
+    };
+
+    try {
+      const storageKey = `concrete360_manual_batch_reports_${currentSite}`;
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+      localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
+
+      const timingKey = `concrete360_batch_timings_${currentSite}`;
+      const timingsRaw = localStorage.getItem(timingKey);
+      const timings: Record<string, BatchTiming> = timingsRaw ? JSON.parse(timingsRaw) || {} : {};
+      timings[id] = {
+        startTime: entry.startTime || '',
+        endTime: entry.endTime || ''
+      };
+      localStorage.setItem(timingKey, JSON.stringify(timings));
+    } catch {}
+
+    setIsCreateModalOpen(false);
+    loadBatchReports();
   };
 
   const handleTimingChange = (batch: BatchRecord, field: 'startTime' | 'endTime', value: string) => {
@@ -884,8 +978,17 @@ export const RMCBatchReportPage: React.FC = () => {
           </h2>
         </div>
 
-        {/* Mixer Capacity Pill Button */}
-        <div className="flex items-center gap-2">
+        {/* Create Report & Mixer Capacity Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/30 transition flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-600/20"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Create Batch Report</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -938,7 +1041,7 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400 text-right">
-          Billed TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong>
+          Total TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong>
         </div>
       </div>
 
@@ -965,7 +1068,7 @@ export const RMCBatchReportPage: React.FC = () => {
               {filteredBatches.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="py-16 text-center text-slate-500 font-sans">
-                    No billed batches found for {currentSite}. Generate an invoice in Billing to view its batch report here.
+                    No batch reports found for {currentSite}. Click “Create Batch Report” or generate an invoice in Billing.
                   </td>
                 </tr>
               ) : (
@@ -1097,6 +1200,151 @@ export const RMCBatchReportPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* MODAL: CREATE BATCH REPORT */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
+              <div className="flex items-center gap-2">
+                <Plus className="w-5 h-5 text-emerald-400" />
+                <h4 className="text-sm font-bold text-white uppercase font-sans">
+                  Create Batch Report ({currentSite})
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateBatchReport} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Client Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={newClientName}
+                    onChange={(e) => setNewClientName(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No.</label>
+                  <input
+                    type="text"
+                    required
+                    value={newVehicleNo}
+                    onChange={(e) => setNewVehicleNo(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Recipe / Grade</label>
+                  <select
+                    value={newMixGrade}
+                    onChange={(e) => setNewMixGrade(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                  >
+                    {Object.keys(BILGI_QA_REV2_GGBS).map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0.25"
+                    required
+                    value={newVolumeM3}
+                    onChange={(e) => setNewVolumeM3(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Order / Invoice No.</label>
+                  <input
+                    type="text"
+                    required
+                    value={newInvoiceNo}
+                    onChange={(e) => setNewInvoiceNo(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Indent No.</label>
+                  <input
+                    type="text"
+                    value={newIndentNo}
+                    onChange={(e) => setNewIndentNo(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={newDate}
+                    onChange={(e) => setNewDate(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
+                  <input
+                    type="number"
+                    value={newSlumpMm}
+                    onChange={(e) => setNewSlumpMm(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
+                  <input
+                    type="text"
+                    value={newStartTime}
+                    onChange={(e) => setNewStartTime(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-200 outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time</label>
+                  <input
+                    type="text"
+                    value={newEndTime}
+                    onChange={(e) => setNewEndTime(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-200 outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Save Batch Report</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* MODAL: EDIT PLANT MIXER CAPACITY */}
       {isMixerCapModalOpen && (
