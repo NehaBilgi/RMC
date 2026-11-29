@@ -85,6 +85,16 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const pickDefinedNumber = (...candidates: any[]): number | undefined => {
+  for (const val of candidates) {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const num = Number(val);
+      if (!Number.isNaN(num)) return num;
+    }
+  }
+  return undefined;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -124,46 +134,104 @@ export const RMCBatchReportPage: React.FC = () => {
     const gradeKey = (gradeStr || 'M30').substring(0, 3).toUpperCase();
     const fallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M30'];
 
+    const mapRecordToRecipe = (m: any) => {
+      const cement =
+        pickDefinedNumber(
+          m.cementKg,
+          m.cementKgPerM3,
+          m.cement,
+          m.opc53,
+          m.cementSilo1
+        ) ?? fallback.cementKg;
+
+      // Respect explicit 0 values when user sets GGBS / Silo 2 to 0
+      const admix =
+        pickDefinedNumber(
+          m.mineralAdmixtureKg,
+          m.ggbsKg,
+          m.ggbsKgPerM3,
+          m.ggbs,
+          m.slag,
+          m.cementSilo2
+        ) ?? fallback.mineralAdmixtureKg;
+
+      const water =
+        pickDefinedNumber(
+          m.waterLitres,
+          m.waterLitresPerM3,
+          m.water,
+          m.freeWater
+        ) ?? fallback.waterLitres;
+
+      const totalSand = pickDefinedNumber(
+        m.mSandKg,
+        m.mSandKgPerM3,
+        m.totalMsand,
+        m.msand,
+        m.fineAggregate,
+        m.sand
+      );
+      const explicitSand1 = pickDefinedNumber(m.mSand1Kg, m.msand1);
+      const explicitSand2 = pickDefinedNumber(m.mSand2Kg, m.msand2);
+
+      const mSand =
+        totalSand !== undefined
+          ? totalSand
+          : explicitSand1 !== undefined || explicitSand2 !== undefined
+            ? (explicitSand1 ?? 0) + (explicitSand2 ?? 0)
+            : fallback.mSandKg;
+
+      const agg20 =
+        pickDefinedNumber(
+          m.agg20mmKg,
+          m.agg20mmKgPerM3,
+          m.ca20mm,
+          m.aggregate20mm
+        ) ?? fallback.agg20mmKg;
+
+      const agg10 =
+        pickDefinedNumber(
+          m.agg10mmKg,
+          m.agg10mmKgPerM3,
+          m.ca10mm,
+          m.aggregate10mm
+        ) ?? fallback.agg10mmKg;
+
+      return { cement, admix, water, mSand, agg20, agg10 };
+    };
+
     try {
-      const directMixesRaw = localStorage.getItem(`concrete360_mixes_${siteKey}_GGBS`);
-      if (directMixesRaw) {
-        const parsed = JSON.parse(directMixesRaw);
-        if (parsed && parsed[gradeKey]) {
-          const m = parsed[gradeKey];
-          const silo2Val = Number(m.mineralAdmixtureKg);
-          return {
-            cement: Number(m.cementKg ?? fallback.cementKg),
-            admix: !isNaN(silo2Val) && silo2Val > 0 ? silo2Val : fallback.mineralAdmixtureKg,
-            water: Number(m.waterLitres ?? fallback.waterLitres),
-            mSand: Number(m.mSandKg ?? fallback.mSandKg),
-            agg20: Number(m.agg20mmKg ?? fallback.agg20mmKg),
-            agg10: Number(m.agg10mmKg ?? fallback.agg10mmKg)
-          };
-        }
-      }
+      const candidateKeys = [
+        `concrete360_mixes_${siteKey}_GGBS`,
+        `concrete360_mixes_${siteKey}_PCE`,
+        `concrete360_mixes_${siteKey}`,
+        'concrete360_mixes_GGBS',
+        'concrete360_mixes_PCE',
+        'concrete360_mix_designs',
+        'concrete360_mix_proportions',
+        'concrete360_custom_mix_designs',
+        `concrete360_mix_designs_${siteKey}`
+      ];
 
-      const globalListRaw = localStorage.getItem(`concrete360_mix_designs_${siteKey}`) || localStorage.getItem('concrete360_mix_designs');
-      if (globalListRaw) {
-        const list = JSON.parse(globalListRaw);
-        if (Array.isArray(list)) {
-          const match = list.find((it: any) => String(it.grade || it.code || '').toUpperCase().includes(gradeKey));
-          if (match) {
-            const ggbsVal = Number(match.ggbsKgPerM3);
-            const genericVal = Number(match.mineralAdmixtureKg);
-            const resolvedSilo2 = (!isNaN(ggbsVal) && ggbsVal > 0)
-              ? ggbsVal
-              : (!isNaN(genericVal) && genericVal > 0)
-                ? genericVal
-                : fallback.mineralAdmixtureKg;
+      for (const key of candidateKeys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!parsed) continue;
 
-            return {
-              cement: Number(match.cementKgPerM3 ?? fallback.cementKg),
-              admix: resolvedSilo2,
-              water: Number(match.waterLitresPerM3 ?? fallback.waterLitres),
-              mSand: Number(match.mSandKgPerM3 ?? fallback.mSandKg),
-              agg20: Number(match.agg20mmKgPerM3 ?? fallback.agg20mmKg),
-              agg10: Number(match.agg10mmKgPerM3 ?? fallback.agg10mmKg)
-            };
+        if (Array.isArray(parsed)) {
+          const match = parsed.find((it: any) =>
+            String(it?.grade || it?.mixGrade || it?.code || it?.name || '')
+              .toUpperCase()
+              .includes(gradeKey)
+          );
+          if (match && typeof match === 'object') {
+            return mapRecordToRecipe(match);
+          }
+        } else if (typeof parsed === 'object') {
+          const gradeObj = parsed[gradeKey] || parsed[gradeKey.toLowerCase()];
+          if (gradeObj && typeof gradeObj === 'object') {
+            return mapRecordToRecipe(gradeObj);
           }
         }
       }
@@ -196,7 +264,7 @@ export const RMCBatchReportPage: React.FC = () => {
         const recipe = getLinkedMixDesign(siteKey, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
 
-        // Divide M-Sand into two equal parts (M-Sand 1 + M-Sand 2)
+        // Divide M-Sand into two parts (M-Sand 1 + M-Sand 2)
         const mSand1Unit = Number((recipe.mSand / 2).toFixed(1));
         const mSand2Unit = Number((recipe.mSand - mSand1Unit).toFixed(1));
 
@@ -310,6 +378,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
+    window.addEventListener('concrete360_mix_updated', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
@@ -317,6 +386,7 @@ export const RMCBatchReportPage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
+      window.removeEventListener('concrete360_mix_updated', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -357,13 +427,13 @@ export const RMCBatchReportPage: React.FC = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
-    const s1Var = Math.max(0.1, Number((((b.silo1ActualKg - b.silo1TargetKg) / b.silo1TargetKg) * 100).toFixed(1)));
-    const s2Var = (((b.silo2ActualKg - b.silo2TargetKg) / b.silo2TargetKg) * 100).toFixed(1);
+    const s1Var = b.silo1TargetKg > 0 ? Math.max(0.1, Number((((b.silo1ActualKg - b.silo1TargetKg) / b.silo1TargetKg) * 100).toFixed(1))) : 0;
+    const s2Var = b.silo2TargetKg > 0 ? (((b.silo2ActualKg - b.silo2TargetKg) / b.silo2TargetKg) * 100).toFixed(1) : '0.0';
     const sand1Var = b.mSand1TargetKg > 0 ? (((b.mSand1ActualKg - b.mSand1TargetKg) / b.mSand1TargetKg) * 100).toFixed(1) : '0.0';
     const sand2Var = b.mSand2TargetKg > 0 ? (((b.mSand2ActualKg - b.mSand2TargetKg) / b.mSand2TargetKg) * 100).toFixed(1) : '0.0';
-    const a20Var = (((b.agg20mmActualKg - b.agg20mmTargetKg) / b.agg20mmTargetKg) * 100).toFixed(1);
-    const a10Var = (((b.agg10mmActualKg - b.agg10mmTargetKg) / b.agg10mmTargetKg) * 100).toFixed(1);
-    const waterVar = (((b.waterActualLtr - b.waterTargetLtr) / b.waterTargetLtr) * 100).toFixed(1);
+    const a20Var = b.agg20mmTargetKg > 0 ? (((b.agg20mmActualKg - b.agg20mmTargetKg) / b.agg20mmTargetKg) * 100).toFixed(1) : '0.0';
+    const a10Var = b.agg10mmTargetKg > 0 ? (((b.agg10mmActualKg - b.agg10mmTargetKg) / b.agg10mmTargetKg) * 100).toFixed(1) : '0.0';
+    const waterVar = b.waterTargetLtr > 0 ? (((b.waterActualLtr - b.waterTargetLtr) / b.waterTargetLtr) * 100).toFixed(1) : '0.0';
 
     const subBatchRows = b.drops.map(d => `
       <tr>
