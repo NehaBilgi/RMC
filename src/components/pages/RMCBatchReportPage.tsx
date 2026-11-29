@@ -1,22 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  Factory,
-  Printer,
-  Calendar,
-  RotateCcw,
-  Search,
-  Settings,
-  X,
-  Check,
-  ChevronDown,
-  ChevronUp,
+import { 
+  Factory, 
+  Printer, 
+  Calendar, 
+  RotateCcw, 
+  Search, 
+  Settings, 
+  X, 
+  Check, 
+  ChevronDown, 
+  ChevronUp, 
   Layers,
   Plus
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
-import {
-  BILGI_QA_REV2_GGBS,
-  AdmixtureMode
+import { 
+  BILGI_QA_REV2_GGBS, 
+  AdmixtureMode 
 } from './MixDesignModule';
 
 interface SubBatchDrop {
@@ -51,31 +51,20 @@ interface BatchTiming {
 }
 
 interface OngoingSiteItem {
-  id?: string;
   name: string;
-  clientName?: string;
+  clientName: string;
   location?: string;
-  supervisor?: string;
-  structureScope?: string;
 }
 
 interface TransitMixerItem {
-  id?: string;
   vehicleNo: string;
   capacityM3?: number;
-  driverName?: string;
 }
 
 interface ManualBatchInput {
   id: string;
   indentNo?: string;
-  orderNo?: string;
-  orderQtyM3?: number;
   invoiceNo: string;
-  ticketNo?: string;
-  recipeNo?: string;
-  strength?: string;
-  driverName?: string;
   date: string;
   siteName?: string;
   clientName: string;
@@ -89,16 +78,8 @@ interface ManualBatchInput {
 
 interface BatchRecord {
   id: string;
-  rawInvoiceId: string;
   indentNo: string;
-  orderNo: string;
-  orderQtyM3: number;
-  leftOrderQtyM3: number;
   invoiceNo: string;
-  ticketNo: string;
-  recipeNo: string;
-  strength: string;
-  driverName: string;
   date: string;
   siteName: string;
   clientName: string;
@@ -134,11 +115,8 @@ interface BatchRecord {
   endTime: string;
 }
 
-const DEFAULT_MIXER_CAPACITY_M3 = 0.75;
-const MINUTES_PER_M3 = 3.5;
-
 const extractCleanSiteName = (name: string): string => {
-  if (!name) return 'SIDDU GUNJATAGI';
+  if (!name) return 'BASVARAJ';
   let clean = String(name).trim();
   if (clean.includes('(')) clean = clean.split('(')[0].trim();
   return clean.toUpperCase();
@@ -170,1653 +148,1391 @@ const formatTimeHHMMSS12Hr = (dateObj: Date): string => {
   return `${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
 };
 
-const parse12HrTimeToDate = (timeStr: string, baseDateStr?: string): Date | null => {
+const parseTime12HrToDate = (timeStr: string, baseDateStr?: string): Date | null => {
   if (!timeStr) return null;
   const trimmed = timeStr.trim();
-  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
-  const now = new Date();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!match) return null;
 
-  let year = now.getFullYear();
-  let month = now.getMonth();
-  let day = now.getDate();
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const seconds = match[3] ? parseInt(match[3], 10) : 0;
+  const meridiem = match[4] ? match[4].toUpperCase() : null;
 
+  if (minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) return null;
+
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === 'PM' && hours !== 12) hours += 12;
+    if (meridiem === 'AM' && hours === 12) hours = 0;
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+
+  const base = new Date();
   if (baseDateStr && /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)) {
     const [y, m, d] = baseDateStr.split('-').map(Number);
-    year = y;
-    month = m - 1;
-    day = d;
+    base.setFullYear(y, m - 1, d);
   }
-
-  if (match12) {
-    let hrs = parseInt(match12[1], 10);
-    const mins = parseInt(match12[2], 10);
-    const secs = match12[3] ? parseInt(match12[3], 10) : 0;
-    const period = match12[4].toUpperCase();
-
-    if (period === 'PM' && hrs < 12) hrs += 12;
-    if (period === 'AM' && hrs === 12) hrs = 0;
-
-    return new Date(year, month, day, hrs, mins, secs);
-  }
-
-  const match24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  if (match24) {
-    const hrs = parseInt(match24[1], 10);
-    const mins = parseInt(match24[2], 10);
-    const secs = match24[3] ? parseInt(match24[3], 10) : 0;
-    return new Date(year, month, day, hrs, mins, secs);
-  }
-
-  return null;
+  base.setHours(hours, minutes, seconds, 0);
+  return base;
 };
 
-const computeEndTimeFromStart = (
-  startTimeStr: string,
-  volumeM3: number,
-  baseDateStr?: string
-): string => {
-  const startDate = parse12HrTimeToDate(startTimeStr, baseDateStr);
-  if (!startDate) return startTimeStr;
-  const safeVol = Math.max(0.5, Number(volumeM3) || 0);
-  const durationMs = Math.round(safeVol * MINUTES_PER_M3 * 60 * 1000);
-  const endDate = new Date(startDate.getTime() + durationMs);
-  return formatTimeHHMMSS12Hr(endDate);
+const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr?: string): string => {
+  const startDate = parseTime12HrToDate(startStr, baseDateStr);
+  if (!startDate) return '';
+  const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
+  const durationMs = safeVol * 4 * 60 * 1000;
+  return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
 };
 
-const getDefaultStartTimeForIndex = (index: number): string => {
-  const baseMinutes = 9 * 60 + 15 + index * 18;
-  const hrs24 = Math.floor(baseMinutes / 60) % 24;
-  const mins = baseMinutes % 60;
-  const secs = (index * 17 + 12) % 60;
-  const d = new Date();
-  d.setHours(hrs24, mins, secs, 0);
-  return formatTimeHHMMSS12Hr(d);
+const getDefaultTimingForIndex = (idx: number, volumeM3 = 8): BatchTiming => {
+  const now = new Date();
+  const minutesBack = 38 + idx * 15;
+  const startObj = new Date(now.getTime() - minutesBack * 60 * 1000);
+  const startTime = formatTimeHHMMSS12Hr(startObj);
+  const endTime = computeEndTimeFromStart(startTime, volumeM3);
+  return { startTime, endTime };
 };
 
-const escapeHtml = (unsafe: string | number | undefined | null): string => {
-  return String(unsafe ?? '')
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, ''');
-};
+const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] => {
+  const map = new Map<string, OngoingSiteItem>();
 
-const getUnitRecipeForGrade = (
-  grade: string,
-  admixtureMode: AdmixtureMode = 'with_admixture'
-): UnitRecipePerM3 => {
-  const normalized = (grade || 'M25').toUpperCase().trim();
-  const matched =
-    BILGI_QA_REV2_GGBS.find(
-      (m: any) =>
-        String(m.grade || m.name || '').toUpperCase().includes(normalized) ||
-        normalized.includes(String(m.grade || '').toUpperCase())
-    ) || BILGI_QA_REV2_GGBS[2] || BILGI_QA_REV2_GGBS[0];
-
-  const cementTotal = pickDefinedNumber(matched?.cementKg, matched?.cement, 350) ?? 350;
-  const ggbsFromRecipe = pickDefinedNumber(matched?.ggbsKg, matched?.ggbs);
-  const silo1Kg =
-    ggbsFromRecipe !== undefined
-      ? Math.max(0, cementTotal - ggbsFromRecipe)
-      : Math.round(cementTotal * 0.85);
-  const silo2Kg =
-    ggbsFromRecipe !== undefined
-      ? ggbsFromRecipe
-      : Math.max(0, cementTotal - silo1Kg);
-
-  const mSandTotal = pickDefinedNumber(matched?.mSandKg, matched?.sandKg, matched?.sand, 970) ?? 970;
-  const mSand1Kg = Math.round(mSandTotal / 2);
-  const mSand2Kg = mSandTotal - mSand1Kg;
-
-  const agg20mmKg = pickDefinedNumber(matched?.agg20mmKg, matched?.coarse20Kg, matched?.agg20, 650) ?? 650;
-  const agg10mmKg = pickDefinedNumber(matched?.agg10mmKg, matched?.coarse10Kg, matched?.agg10, 450) ?? 450;
-  const waterLtr = pickDefinedNumber(matched?.waterLtr, matched?.water, 160) ?? 160;
-
-  const rawAdd = pickDefinedNumber(matched?.admixtureKg, matched?.admixtureLtr, matched?.admixture, 2.1) ?? 2.1;
-  const baseAddGm = rawAdd < 50 ? Math.round(rawAdd * 1000) : Math.round(rawAdd);
-  const add1Gm = admixtureMode === 'without_admixture' ? 0 : baseAddGm;
-
-  const totalDensity =
-    silo1Kg + silo2Kg + mSand1Kg + mSand2Kg + agg20mmKg + agg10mmKg + waterLtr + add1Gm / 1000;
-
-  return {
-    silo1Kg,
-    silo2Kg,
-    silo2Name: 'GGBS',
-    mSand1Kg,
-    mSand2Kg,
-    agg20mmKg,
-    agg10mmKg,
-    waterLtr,
-    add1Gm,
-    totalDensity: Math.round(totalDensity)
+  const addSite = (rawName: any, rawClient?: any, rawLoc?: any) => {
+    const cleanName = extractCleanSiteName(String(rawName || ''));
+    if (!cleanName) return;
+    const existing = map.get(cleanName);
+    const cleanClient = String(rawClient || existing?.clientName || cleanName).trim().toUpperCase();
+    map.set(cleanName, {
+      name: cleanName,
+      clientName: cleanClient,
+      location: rawLoc || existing?.location
+    });
   };
+
+  try {
+    const activeRaw = localStorage.getItem('concrete360_active_site');
+    if (activeRaw) {
+      try {
+        const p = JSON.parse(activeRaw);
+        addSite(p.name || p.siteName || p.id, p.clientName || p.client || p.name, p.location);
+      } catch {
+        addSite(activeRaw, activeRaw);
+      }
+    }
+  } catch {}
+
+  try {
+    const siteKeys = [
+      'concrete360_ongoing_sites',
+      'concrete360_sites',
+      'concrete360_site_list',
+      'concrete360_projects'
+    ];
+    for (const key of siteKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((s: any) => {
+          if (typeof s === 'string') addSite(s, s);
+          else if (s && typeof s === 'object') {
+            addSite(s.name || s.siteName || s.title || s.id, s.clientName || s.client || s.customerName, s.location);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  if (!map.has(activeSiteName)) {
+    addSite(activeSiteName, activeSiteName);
+  }
+
+  return Array.from(map.values());
 };
 
-const deterministicJitter = (seedStr: string, maxAbs: number): number => {
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) % 1000007;
-  }
-  const normalized = ((hash % 2001) - 1000) / 1000;
-  return normalized * maxAbs;
+const loadTransitMixersFromStorage = (): TransitMixerItem[] => {
+  const list: TransitMixerItem[] = [];
+  const seen = new Set<string>();
+
+  const pushTm = (veh: any, cap?: any) => {
+    const cleanVeh = String(veh || '').trim().toUpperCase();
+    if (!cleanVeh || seen.has(cleanVeh)) return;
+    seen.add(cleanVeh);
+    const parsedCap = Number(cap);
+    list.push({
+      vehicleNo: cleanVeh,
+      capacityM3: !Number.isNaN(parsedCap) && parsedCap > 0 ? parsedCap : undefined
+    });
+  };
+
+  try {
+    const tmKeys = [
+      'concrete360_transit_mixers',
+      'concrete360_tm_fleet',
+      'concrete360_vehicles',
+      'concrete360_fleet',
+      'concrete360_mixers'
+    ];
+    for (const key of tmKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((item: any) => {
+          if (typeof item === 'string') pushTm(item);
+          else if (item && typeof item === 'object') {
+            const vNo = item.vehicleNo || item.vehicle_no || item.mixerNo || item.tmNo || item.regNo || item.number || item.name;
+            const cap = item.capacityM3 || item.capacity || item.volumeM3 || item.volM3;
+            pushTm(vNo, cap);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  return list;
 };
 
-const buildBatchRecord = (params: {
-  id: string;
-  rawInvoiceId: string;
-  indentNo: string;
-  orderNo: string;
-  orderQtyM3: number;
-  invoiceNo: string;
-  ticketNo: string;
-  recipeNo: string;
-  strength: string;
-  driverName: string;
-  date: string;
-  siteName: string;
-  clientName: string;
-  transporterName: string;
-  plantModel: string;
-  mixGrade: string;
-  vehicleNo: string;
-  volumeM3: number;
-  mixerCapacityM3: number;
-  admixtureMode: AdmixtureMode;
-  slumpMm: number;
-  operator: string;
-  startTime: string;
-  endTime: string;
-}): BatchRecord => {
-  const {
-    id,
-    rawInvoiceId,
-    indentNo,
-    orderNo,
-    orderQtyM3,
-    invoiceNo,
-    ticketNo,
-    recipeNo,
-    strength,
-    driverName,
-    date,
-    siteName,
-    clientName,
-    transporterName,
-    plantModel,
-    mixGrade,
-    vehicleNo,
-    volumeM3,
-    mixerCapacityM3,
-    admixtureMode,
-    slumpMm,
-    operator,
-    startTime,
-    endTime
-  } = params;
+export const RMCBatchReportPage: React.FC = () => {
+  const getActiveSite = (): string => {
+    try {
+      const activeRaw = localStorage.getItem('concrete360_active_site');
+      if (activeRaw) {
+        const parsed = JSON.parse(activeRaw);
+        return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
+      }
+      const selected = sessionStorage.getItem('concrete360_selected_site') || localStorage.getItem('concrete360_selected_site');
+      if (selected) return extractCleanSiteName(selected);
+    } catch {}
+    return 'BASVARAJ';
+  };
 
-  const safeVol = Math.max(0.5, Number(volumeM3) || 8);
-  const cap = Math.max(0.25, Number(mixerCapacityM3) || DEFAULT_MIXER_CAPACITY_M3);
-  const unitRecipe = getUnitRecipeForGrade(mixGrade, admixtureMode);
+  const [currentSite, setCurrentSite] = useState<string>(getActiveSite());
+  const [ongoingSites, setOngoingSites] = useState<OngoingSiteItem[]>(() =>
+    loadOngoingSitesFromStorage(getActiveSite())
+  );
+  const [tmFleet, setTmFleet] = useState<TransitMixerItem[]>(() => loadTransitMixersFromStorage());
+  
+  const [plantMixerCapacity, setPlantMixerCapacity] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(`concrete360_plant_mixer_cap_${getActiveSite()}`);
+      if (saved) {
+        const val = parseFloat(saved);
+        if (!isNaN(val) && val > 0) return val;
+      }
+    } catch {}
+    return 0.75;
+  });
 
-  const fullDrops = Math.floor(safeVol / cap);
-  const remainder = Number((safeVol - fullDrops * cap).toFixed(2));
-  const dropVolumes: number[] = [];
-  for (let i = 0; i < fullDrops; i++) {
-    dropVolumes.push(Number(cap.toFixed(2)));
-  }
-  if (remainder > 0.001) {
-    dropVolumes.push(remainder);
-  }
-  if (dropVolumes.length === 0) {
-    dropVolumes.push(Number(safeVol.toFixed(2)));
-  }
+  const [isMixerCapModalOpen, setIsMixerCapModalOpen] = useState(false);
+  const [tempMixerCap, setTempMixerCap] = useState<string>(String(plantMixerCapacity));
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
 
-  let silo1TargetKg = 0;
-  let silo1ActualKg = 0;
-  let silo2TargetKg = 0;
-  let silo2ActualKg = 0;
-  let mSand1TargetKg = 0;
-  let mSand1ActualKg = 0;
-  let mSand2TargetKg = 0;
-  let mSand2ActualKg = 0;
-  let agg20mmTargetKg = 0;
-  let agg20mmActualKg = 0;
-  let agg10mmTargetKg = 0;
-  let agg10mmActualKg = 0;
-  let waterTargetLtr = 0;
-  let waterActualLtr = 0;
-  let add1TargetGm = 0;
-  let add1ActualGm = 0;
+  const initialTiming = getDefaultTimingForIndex(0, loadTransitMixersFromStorage()[0]?.capacityM3 || 8);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [newSiteName, setNewSiteName] = useState<string>(getActiveSite());
+  const [newClientName, setNewClientName] = useState<string>(getActiveSite());
+  const [newVehicleNo, setNewVehicleNo] = useState<string>(() => loadTransitMixersFromStorage()[0]?.vehicleNo || '');
+  const [newMixGrade, setNewMixGrade] = useState('M25');
+  const [newVolumeM3, setNewVolumeM3] = useState<string>(() => String(loadTransitMixersFromStorage()[0]?.capacityM3 || 8));
+  const [newInvoiceNo, setNewInvoiceNo] = useState('');
+  const [newIndentNo, setNewIndentNo] = useState('');
+  const [newDate, setNewDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [newSlumpMm, setNewSlumpMm] = useState('120');
+  const [newStartTime, setNewStartTime] = useState(initialTiming.startTime);
+  const [newEndTime, setNewEndTime] = useState(initialTiming.endTime);
 
-  const drops: SubBatchDrop[] = dropVolumes.map((q, idx) => {
-    const seedPrefix = `${id}-${idx}`;
+  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedDate, setSelectedDate] = useState<string>('');
 
-    const tSilo1 = Math.round(q * unitRecipe.silo1Kg);
-    const s1Jitter =
-      tSilo1 > 0 ? Math.max(0, Math.round(deterministicJitter(seedPrefix + '-s1', 2.2) + 1.1)) : 0;
-    const aSilo1 = tSilo1 + s1Jitter;
+  const getLinkedMixDesign = (siteKey: string, gradeStr: string) => {
+    const gradeKey = (gradeStr || 'M30').substring(0, 3).toUpperCase();
+    const fallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M30'];
 
-    const tSilo2 = Math.round(q * unitRecipe.silo2Kg);
-    const aSilo2 =
-      tSilo2 > 0 ? Math.max(0, tSilo2 + Math.round(deterministicJitter(seedPrefix + '-s2', 1.8))) : 0;
+    const mapRecordToRecipe = (m: any) => {
+      const cement =
+        pickDefinedNumber(
+          m.cementKg,
+          m.cementKgPerM3,
+          m.cement,
+          m.opc53,
+          m.cementSilo1
+        ) ?? fallback.cementKg;
 
-    const tMSand1 = Math.round(q * unitRecipe.mSand1Kg);
-    const aMSand1 =
-      tMSand1 > 0 ? Math.max(0, tMSand1 + Math.round(deterministicJitter(seedPrefix + '-ms1', 4.5))) : 0;
+      const admix =
+        pickDefinedNumber(
+          m.mineralAdmixtureKg,
+          m.ggbsKg,
+          m.ggbsKgPerM3,
+          m.ggbs,
+          m.slag,
+          m.cementSilo2
+        ) ?? fallback.mineralAdmixtureKg;
 
-    const tMSand2 = Math.round(q * unitRecipe.mSand2Kg);
-    const aMSand2 =
-      tMSand2 > 0 ? Math.max(0, tMSand2 + Math.round(deterministicJitter(seedPrefix + '-ms2', 4.5))) : 0;
+      const water =
+        pickDefinedNumber(
+          m.waterLitres,
+          m.waterLitresPerM3,
+          m.water,
+          m.freeWater
+        ) ?? fallback.waterLitres;
 
-    const tAgg20 = Math.round(q * unitRecipe.agg20mmKg);
-    const aAgg20 =
-      tAgg20 > 0 ? Math.max(0, tAgg20 + Math.round(deterministicJitter(seedPrefix + '-a20', 5.0))) : 0;
+      const totalSand = pickDefinedNumber(
+        m.mSandKg,
+        m.mSandKgPerM3,
+        m.totalMsand,
+        m.msand,
+        m.fineAggregate,
+        m.sand
+      );
+      const explicitSand1 = pickDefinedNumber(m.mSand1Kg, m.msand1);
+      const explicitSand2 = pickDefinedNumber(m.mSand2Kg, m.msand2);
 
-    const tAgg10 = Math.round(q * unitRecipe.agg10mmKg);
-    const aAgg10 =
-      tAgg10 > 0 ? Math.max(0, tAgg10 + Math.round(deterministicJitter(seedPrefix + '-a10', 4.0))) : 0;
+      const mSand =
+        totalSand !== undefined
+          ? totalSand
+          : explicitSand1 !== undefined || explicitSand2 !== undefined
+            ? (explicitSand1 ?? 0) + (explicitSand2 ?? 0)
+            : fallback.mSandKg;
 
-    const tWater = Math.round(q * unitRecipe.waterLtr);
-    const aWater =
-      tWater > 0 ? Math.max(0, tWater + Math.round(deterministicJitter(seedPrefix + '-w', 2.5))) : 0;
+      const agg20 =
+        pickDefinedNumber(
+          m.agg20mmKg,
+          m.agg20mmKgPerM3,
+          m.ca20mm,
+          m.aggregate20mm
+        ) ?? fallback.agg20mmKg;
 
-    const tAdd1 = Math.round(q * unitRecipe.add1Gm);
-    const aAdd1 =
-      tAdd1 > 0 ? Math.max(0, tAdd1 + Math.round(deterministicJitter(seedPrefix + '-add1', 22))) : 0;
+      const agg10 =
+        pickDefinedNumber(
+          m.agg10mmKg,
+          m.agg10mmKgPerM3,
+          m.ca10mm,
+          m.aggregate10mm
+        ) ?? fallback.agg10mmKg;
 
-    silo1TargetKg += tSilo1;
-    silo1ActualKg += aSilo1;
-    silo2TargetKg += tSilo2;
-    silo2ActualKg += aSilo2;
-    mSand1TargetKg += tMSand1;
-    mSand1ActualKg += aMSand1;
-    mSand2TargetKg += tMSand2;
-    mSand2ActualKg += aMSand2;
-    agg20mmTargetKg += tAgg20;
-    agg20mmActualKg += aAgg20;
-    agg10mmTargetKg += tAgg10;
-    agg10mmActualKg += aAgg10;
-    waterTargetLtr += tWater;
-    waterActualLtr += aWater;
-    add1TargetGm += tAdd1;
-    add1ActualGm += aAdd1;
+      const explicitAddGm = pickDefinedNumber(m.admixtureGm, m.add1Gm, m.admixtureGmPerM3);
+      const explicitAddKg = pickDefinedNumber(m.admixtureKg, m.admixtureKgPerM3, m.admixture);
+      const admixtureGm =
+        explicitAddGm !== undefined
+          ? explicitAddGm
+          : explicitAddKg !== undefined
+            ? Math.round(explicitAddKg * 1000)
+            : Math.round(fallback.admixtureKg * 1000);
+
+      return { cement, admix, water, mSand, agg20, agg10, admixtureGm };
+    };
+
+    try {
+      const candidateKeys = [
+        `concrete360_mixes_${siteKey}_GGBS`,
+        `concrete360_mixes_${siteKey}_PCE`,
+        `concrete360_mixes_${siteKey}`,
+        'concrete360_mixes_GGBS',
+        'concrete360_mixes_PCE',
+        'concrete360_mix_designs',
+        'concrete360_mix_proportions',
+        'concrete360_custom_mix_designs',
+        `concrete360_mix_designs_${siteKey}`
+      ];
+
+      for (const key of candidateKeys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!parsed) continue;
+
+        if (Array.isArray(parsed)) {
+          const match = parsed.find((it: any) =>
+            String(it?.grade || it?.mixGrade || it?.code || it?.name || '')
+              .toUpperCase()
+              .includes(gradeKey)
+          );
+          if (match && typeof match === 'object') {
+            return mapRecordToRecipe(match);
+          }
+        } else if (typeof parsed === 'object') {
+          const gradeObj = parsed[gradeKey] || parsed[gradeKey.toLowerCase()];
+          if (gradeObj && typeof gradeObj === 'object') {
+            return mapRecordToRecipe(gradeObj);
+          }
+        }
+      }
+    } catch {}
 
     return {
-      batchIndex: idx + 1,
-      batchQtyM3: q,
-      silo1Kg: aSilo1,
-      silo2Kg: aSilo2,
-      mSand1Kg: aMSand1,
-      mSand2Kg: aMSand2,
-      agg20mmKg: aAgg20,
-      agg10mmKg: aAgg10,
-      waterLtr: aWater,
-      add1Gm: aAdd1
+      cement: fallback.cementKg,
+      admix: fallback.mineralAdmixtureKg,
+      water: fallback.waterLitres,
+      mSand: fallback.mSandKg,
+      agg20: fallback.agg20mmKg,
+      agg10: fallback.agg10mmKg,
+      admixtureGm: Math.round(fallback.admixtureKg * 1000)
     };
-  });
-
-  const leftOrderQtyM3 = Math.max(0, Number((orderQtyM3 - safeVol).toFixed(2)));
-
-  return {
-    id,
-    rawInvoiceId,
-    indentNo,
-    orderNo,
-    orderQtyM3,
-    leftOrderQtyM3,
-    invoiceNo,
-    ticketNo,
-    recipeNo,
-    strength,
-    driverName,
-    date,
-    siteName,
-    clientName,
-    transporterName,
-    plantModel,
-    mixGrade,
-    vehicleNo,
-    batchQtyM3: safeVol,
-    mixerCapacityM3: cap,
-    totalBatchesCount: drops.length,
-    admixtureMode,
-    unitRecipe,
-    drops,
-    silo1TargetKg,
-    silo1ActualKg,
-    silo2TargetKg,
-    silo2ActualKg,
-    mSand1TargetKg,
-    mSand1ActualKg,
-    mSand2TargetKg,
-    mSand2ActualKg,
-    agg20mmTargetKg,
-    agg20mmActualKg,
-    agg10mmTargetKg,
-    agg10mmActualKg,
-    waterTargetLtr,
-    waterActualLtr,
-    add1TargetGm,
-    add1ActualGm,
-    slumpMm,
-    operator,
-    startTime,
-    endTime
   };
-};
 
-interface RMCBatchReportPageProps {
-  currentSite?: string;
-  userRole?: string;
-}
+  const loadBatchReports = (overrideCap?: number) => {
+    const siteKey = getActiveSite();
+    setCurrentSite(siteKey);
+    const sitesList = loadOngoingSitesFromStorage(siteKey);
+    setOngoingSites(sitesList);
+    const fleetList = loadTransitMixersFromStorage();
+    setTmFleet(fleetList);
 
-const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({
-  currentSite = 'SIDDU GUNJATAGI',
-  userRole = 'adminbilgi'
-}) => {
-  const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
-  const cleanCurrentSite = useMemo(() => extractCleanSiteName(currentSite), [currentSite]);
-
-  const [mixerCapacityM3, setMixerCapacityM3] = useState<number>(() => {
-    const saved = Number(cloudStorage.get('rmc_batch_mixer_cap_m3'));
-    return saved && saved >= 0.25 && saved <= 5 ? saved : DEFAULT_MIXER_CAPACITY_M3;
-  });
-  const [showMixerSettings, setShowMixerSettings] = useState(false);
-  const [tempCapInput, setTempCapInput] = useState<string>(String(mixerCapacityM3));
-
-  const [admixtureMode, setAdmixtureMode] = useState<AdmixtureMode>(() => {
-    const saved = cloudStorage.get('rmc_batch_admixture_mode');
-    return saved === 'without_admixture' ? 'without_admixture' : 'with_admixture';
-  });
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState('');
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-
-  const [ongoingSites, setOngoingSites] = useState<OngoingSiteItem[]>([]);
-  const [transitMixers, setTransitMixers] = useState<TransitMixerItem[]>([]);
-
-  const [manualBatches, setManualBatches] = useState<ManualBatchInput[]>(() => {
-    try {
-      const saved = cloudStorage.get('rmc_manual_batch_reports');
-      if (Array.isArray(saved) && saved.length > 0) return saved;
-    } catch {
-      // ignore
-    }
-    return [
-      {
-        id: 'SEED-1',
-        indentNo: 'IND-SID-1001',
-        orderNo: '26',
-        orderQtyM3: 50,
-        invoiceNo: 'INV-2026-547',
-        ticketNo: '5129110859',
-        recipeNo: '4',
-        strength: '',
-        driverName: 'laxaman',
-        date: todayIso,
-        siteName: cleanCurrentSite,
-        clientName: cleanCurrentSite,
-        vehicleNo: 'KA28AC3086',
-        mixGrade: 'M25',
-        volumeM3: 8,
-        slumpMm: 120,
-        startTime: '09:15:53 AM',
-        endTime: computeEndTimeFromStart('09:15:53 AM', 8, todayIso)
-      },
-      {
-        id: 'SEED-2',
-        indentNo: 'IND-SID-1002',
-        orderNo: '27',
-        orderQtyM3: 60,
-        invoiceNo: 'INV-2026-809',
-        ticketNo: '5129110860',
-        recipeNo: '4',
-        strength: '',
-        driverName: 'laxaman',
-        date: todayIso,
-        siteName: cleanCurrentSite,
-        clientName: cleanCurrentSite,
-        vehicleNo: 'KA28AC3363',
-        mixGrade: 'M25',
-        volumeM3: 9,
-        slumpMm: 120,
-        startTime: '11:18:37 AM',
-        endTime: computeEndTimeFromStart('11:18:37 AM', 9, todayIso)
-      }
-    ];
-  });
-
-  useEffect(() => {
-    try {
-      const rawSites = cloudStorage.get('ongoing_sites');
-      if (Array.isArray(rawSites)) {
-        const normalizedSites: OngoingSiteItem[] = rawSites
-          .map((s: any) => ({
-            id: s.id,
-            name: String(s.name || s.siteName || s.title || '').trim(),
-            clientName: String(s.clientName || s.client || s.name || '').trim(),
-            location: String(s.location || s.address || 'VIJAYAPURA').trim(),
-            supervisor: String(s.supervisor || userRole || 'adminbilgi').trim(),
-            structureScope: String(s.structureScope || '').trim()
-          }))
-          .filter((s) => s.name.length > 0);
-        setOngoingSites(normalizedSites);
-      }
-    } catch {
-      // ignore
-    }
+    const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
     try {
-      const rawTMs = cloudStorage.get('transit_mixers');
-      if (Array.isArray(rawTMs)) {
-        const normalizedTMs: TransitMixerItem[] = rawTMs
-          .map((tm: any) => ({
-            id: tm.id,
-            vehicleNo: String(tm.vehicleNo || tm.vehicle_no || tm.regNo || tm.name || '').trim().toUpperCase(),
-            capacityM3: pickDefinedNumber(tm.capacityM3, tm.capacity, tm.volumeM3) ?? 8,
-            driverName: String(tm.driverName || tm.driver || '').trim()
-          }))
-          .filter((tm) => tm.vehicleNo.length > 0);
-        setTransitMixers(normalizedTMs);
-      }
-    } catch {
-      // ignore
-    }
-  }, [userRole]);
+      let manualReports: ManualBatchInput[] = [];
+      try {
+        const manualRaw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
+        if (manualRaw) manualReports = JSON.parse(manualRaw) || [];
+      } catch {}
 
-  const [showCreateModal, setShowCreateModal] = useState(false);
+      const sources = Array.isArray(manualReports) ? manualReports : [];
 
-  const initialSiteName = useMemo(() => {
-    if (ongoingSites.length > 0) {
-      const match = ongoingSites.find(
-        (s) => extractCleanSiteName(s.name) === cleanCurrentSite
-      );
-      return match ? match.name : ongoingSites[0].name;
-    }
-    return cleanCurrentSite;
-  }, [ongoingSites, cleanCurrentSite]);
+      let savedTimings: Record<string, BatchTiming> = {};
+      try {
+        const timingsRaw = localStorage.getItem(`concrete360_batch_timings_${siteKey}`);
+        if (timingsRaw) savedTimings = JSON.parse(timingsRaw) || {};
+      } catch {}
 
-  const initialTM = useMemo(() => {
-    if (transitMixers.length > 0) {
-      return transitMixers[0];
-    }
-    return { vehicleNo: 'KA28AC3086', capacityM3: 8, driverName: 'laxaman' };
-  }, [transitMixers]);
+      const activeAdmixtureMode: AdmixtureMode = 'GGBS';
 
-  const [newSiteName, setNewSiteName] = useState<string>(initialSiteName);
-  const [newClientName, setNewClientName] = useState<string>(cleanCurrentSite);
-  const [newVehicleNo, setNewVehicleNo] = useState<string>(initialTM.vehicleNo);
-  const [newDriverName, setNewDriverName] = useState<string>(initialTM.driverName || 'laxaman');
-  const [newMixGrade, setNewMixGrade] = useState<string>('M25');
-  const [newVolumeM3, setNewVolumeM3] = useState<string>(String(initialTM.capacityM3 || 8));
-  const [newOrderNo, setNewOrderNo] = useState<string>('26');
-  const [newOrderQtyM3, setNewOrderQtyM3] = useState<string>('50');
-  const [newInvoiceNo, setNewInvoiceNo] = useState<string>('INV-2026-565');
-  const [newTicketNo, setNewTicketNo] = useState<string>('5129110859');
-  const [newIndentNo, setNewIndentNo] = useState<string>('IND-SID-1003');
-  const [newDate, setNewDate] = useState<string>(todayIso);
-  const [newSlumpMm, setNewSlumpMm] = useState<string>('120');
-  const [newStartTime, setNewStartTime] = useState<string>('11:36:47 AM');
-  const [newEndTime, setNewEndTime] = useState<string>(() =>
-    computeEndTimeFromStart('11:36:47 AM', 8, todayIso)
-  );
+      const generatedBatches: BatchRecord[] = sources.map((inv: any, idx: number) => {
+        const gradeKey = (inv.mixGrade || 'M30').substring(0, 3).toUpperCase();
+        const recipe = getLinkedMixDesign(siteKey, gradeKey);
+        const totalLoadVol = Number(inv.volumeM3) || 5.0;
 
-  useEffect(() => {
-    try {
-      cloudStorage.set('rmc_manual_batch_reports', manualBatches);
-    } catch {
-      // ignore
-    }
-  }, [manualBatches]);
+        const mSand1Unit = Number((recipe.mSand / 2).toFixed(1));
+        const mSand2Unit = Number((recipe.mSand - mSand1Unit).toFixed(1));
 
-  const [customTimings, setCustomTimings] = useState<Record<string, BatchTiming>>(() => {
-    try {
-      return cloudStorage.get('rmc_batch_custom_timings') || {};
-    } catch {
-      return {};
-    }
-  });
+        const unitRecipe: UnitRecipePerM3 = {
+          silo1Kg: recipe.cement,
+          silo2Kg: recipe.admix,
+          silo2Name: 'Cement Silo 2',
+          mSand1Kg: mSand1Unit,
+          mSand2Kg: mSand2Unit,
+          agg20mmKg: recipe.agg20,
+          agg10mmKg: recipe.agg10,
+          waterLtr: recipe.water,
+          add1Gm: recipe.admixtureGm,
+          totalDensity: Math.round(
+            recipe.cement + recipe.admix + mSand1Unit + mSand2Unit + recipe.agg20 + recipe.agg10 + recipe.water + recipe.admixtureGm / 1000
+          )
+        };
 
-  useEffect(() => {
-    try {
-      cloudStorage.set('rmc_batch_custom_timings', customTimings);
-    } catch {
-      // ignore
-    }
-  }, [customTimings]);
+        const drops: SubBatchDrop[] = [];
+        let remainingVol = totalLoadVol;
+        let batchNo = 1;
+
+        while (remainingVol > 0.001) {
+          const dropQty = Math.min(activeCap, remainingVol);
+          const totalDropSand = Math.round(recipe.mSand * dropQty);
+          const dropSand1 = Math.floor(totalDropSand / 2);
+          const dropSand2 = totalDropSand - dropSand1;
+
+          drops.push({
+            batchIndex: batchNo,
+            batchQtyM3: Number(dropQty.toFixed(3)),
+            silo1Kg: Math.round(recipe.cement * dropQty),
+            silo2Kg: Math.round(recipe.admix * dropQty),
+            mSand1Kg: dropSand1,
+            mSand2Kg: dropSand2,
+            agg20mmKg: Math.round(recipe.agg20 * dropQty),
+            agg10mmKg: Math.round(recipe.agg10 * dropQty),
+            waterLtr: Math.round(recipe.water * dropQty),
+            add1Gm: Math.round(recipe.admixtureGm * dropQty)
+          });
+          remainingVol = Math.max(0, Number((remainingVol - dropQty).toFixed(3)));
+          batchNo++;
+        }
+
+        const s1Target = Math.round(recipe.cement * totalLoadVol);
+        const s2Target = Math.round(recipe.admix * totalLoadVol);
+        const totalSandTarget = Math.round(recipe.mSand * totalLoadVol);
+        const sand1Target = Math.floor(totalSandTarget / 2);
+        const sand2Target = totalSandTarget - sand1Target;
+        const a20Target = Math.round(recipe.agg20 * totalLoadVol);
+        const a10Target = Math.round(recipe.agg10 * totalLoadVol);
+        const waterTarget = Math.round(recipe.water * totalLoadVol);
+        const add1Target = Math.round(recipe.admixtureGm * totalLoadVol);
+
+        const invoiceNo = inv.invoiceNo || `INV-2026-${100 + idx}`;
+        const indentNo = inv.indentNo || `IND-${siteKey.slice(0, 3)}-${1001 + idx}`;
+        const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${invoiceNo}-${idx}`;
+        const timingKey = String(inv.id || invoiceNo);
+        const fallbackTiming = getDefaultTimingForIndex(idx, totalLoadVol);
+        const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
+        const resolvedStart = storedTiming?.startTime ?? inv.startTime ?? fallbackTiming.startTime;
+        const resolvedEnd =
+          computeEndTimeFromStart(resolvedStart, totalLoadVol, inv.date) ||
+          storedTiming?.endTime ||
+          inv.endTime ||
+          fallbackTiming.endTime;
+
+        const resolvedSite = extractCleanSiteName(inv.siteName || siteKey);
+        const matchedSiteObj = sitesList.find(s => s.name === resolvedSite);
+
+        return {
+          id: uniqueRowId,
+          indentNo,
+          invoiceNo,
+          date: inv.date || new Date().toISOString().split('T')[0],
+          siteName: resolvedSite,
+          clientName: inv.clientName || matchedSiteObj?.clientName || resolvedSite,
+          transporterName: 'BILGI BUILDCON RMC',
+          plantModel: 'CONMAT BATCHING PLANT (0.75 m³)',
+          mixGrade: inv.mixGrade || 'M30',
+          vehicleNo: inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087',
+          batchQtyM3: totalLoadVol,
+          mixerCapacityM3: activeCap,
+          totalBatchesCount: drops.length,
+          admixtureMode: activeAdmixtureMode,
+          unitRecipe,
+          drops,
+          silo1TargetKg: s1Target,
+          silo1ActualKg: s1Target + 4,
+          silo2TargetKg: s2Target,
+          silo2ActualKg: s2Target,
+          mSand1TargetKg: sand1Target,
+          mSand1ActualKg: sand1Target + 2,
+          mSand2TargetKg: sand2Target,
+          mSand2ActualKg: sand2Target - 2,
+          agg20mmTargetKg: a20Target,
+          agg20mmActualKg: a20Target + 3,
+          agg10mmTargetKg: a10Target,
+          agg10mmActualKg: a10Target - 2,
+          waterTargetLtr: waterTarget,
+          waterActualLtr: waterTarget,
+          add1TargetGm: add1Target,
+          add1ActualGm: add1Target,
+          slumpMm: Number(inv.slumpMm) || 120,
+          operator: 'adminbilgi',
+          startTime: resolvedStart,
+          endTime: resolvedEnd
+        };
+      });
+
+      setBatches(generatedBatches);
+    } catch {}
+  };
 
   const handleOpenCreateModal = () => {
-    const defaultSiteObj =
-      ongoingSites.find((s) => extractCleanSiteName(s.name) === cleanCurrentSite) ||
-      ongoingSites[0];
-    const resolvedSite = defaultSiteObj ? defaultSiteObj.name : cleanCurrentSite;
-    const resolvedClient =
-      defaultSiteObj && defaultSiteObj.clientName
-        ? defaultSiteObj.clientName
-        : extractCleanSiteName(resolvedSite);
+    const sitesList = loadOngoingSitesFromStorage(currentSite);
+    const fleetList = loadTransitMixersFromStorage();
+    setOngoingSites(sitesList);
+    setTmFleet(fleetList);
 
-    const firstTM = transitMixers[0] || {
-      vehicleNo: 'KA28AC3086',
-      capacityM3: 8,
-      driverName: 'laxaman'
-    };
-    const volNum = Number(firstTM.capacityM3) || 8;
-    const startStr = formatTimeHHMMSS12Hr(new Date());
+    const activeSiteObj = sitesList.find(s => s.name === currentSite) || sitesList[0];
+    const firstTm = fleetList[0];
+    const initialVol = firstTm?.capacityM3 || 8;
+    const dateVal = new Date().toISOString().split('T')[0];
+    const timing = getDefaultTimingForIndex(0, initialVol);
 
-    setNewSiteName(resolvedSite);
-    setNewClientName(resolvedClient);
-    setNewVehicleNo(firstTM.vehicleNo);
-    setNewDriverName(firstTM.driverName || 'laxaman');
+    setNewSiteName(activeSiteObj?.name || currentSite);
+    setNewClientName(activeSiteObj?.clientName || currentSite);
+    setNewVehicleNo(firstTm?.vehicleNo || '');
     setNewMixGrade('M25');
-    setNewVolumeM3(String(volNum));
-    setNewOrderNo('26');
-    setNewOrderQtyM3('50');
-    setNewInvoiceNo(`INV-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`);
-    setNewTicketNo(String(Math.floor(5129000000 + Math.random() * 999999)));
-    setNewIndentNo(`IND-${extractCleanSiteName(resolvedSite).slice(0, 3)}-${1001 + manualBatches.length}`);
-    setNewDate(todayIso);
+    setNewVolumeM3(String(initialVol));
+    setNewInvoiceNo(`INV-2026-${Math.floor(100 + Math.random() * 899)}`);
+    setNewIndentNo(`IND-${(activeSiteObj?.name || currentSite).slice(0, 3)}-${1001 + batches.length}`);
+    setNewDate(dateVal);
     setNewSlumpMm('120');
-    setNewStartTime(startStr);
-    setNewEndTime(computeEndTimeFromStart(startStr, volNum, todayIso));
-    setShowCreateModal(true);
+    setNewStartTime(timing.startTime);
+    setNewEndTime(computeEndTimeFromStart(timing.startTime, initialVol, dateVal) || timing.endTime);
+    setIsCreateModalOpen(true);
   };
 
-  const handleSelectOngoingSite = (selectedSiteName: string) => {
-    setNewSiteName(selectedSiteName);
-    const matchedSite = ongoingSites.find((s) => s.name === selectedSiteName);
-    if (matchedSite) {
-      setNewClientName(matchedSite.clientName || extractCleanSiteName(matchedSite.name));
-    } else {
-      setNewClientName(extractCleanSiteName(selectedSiteName));
+  const handleSelectOngoingSite = (selectedName: string) => {
+    const clean = extractCleanSiteName(selectedName);
+    setNewSiteName(clean);
+    const found = ongoingSites.find(s => s.name === clean);
+    if (found?.clientName) {
+      setNewClientName(found.clientName);
     }
   };
 
-  const handleSelectTransitMixer = (selectedVehicleNo: string) => {
-    setNewVehicleNo(selectedVehicleNo);
-    const matchedTM = transitMixers.find((tm) => tm.vehicleNo === selectedVehicleNo);
-    if (matchedTM) {
-      const cap = Number(matchedTM.capacityM3) || Number(newVolumeM3) || 8;
-      setNewVolumeM3(String(cap));
-      if (matchedTM.driverName) {
-        setNewDriverName(matchedTM.driverName);
-      }
-      setNewEndTime(computeEndTimeFromStart(newStartTime, cap, newDate));
+  const handleSelectTmVehicle = (selectedVeh: string) => {
+    const cleanVeh = selectedVeh.trim().toUpperCase();
+    setNewVehicleNo(cleanVeh);
+    const foundTm = tmFleet.find(tm => tm.vehicleNo === cleanVeh);
+    if (foundTm?.capacityM3) {
+      setNewVolumeM3(String(foundTm.capacityM3));
+      setNewEndTime(computeEndTimeFromStart(newStartTime, foundTm.capacityM3, newDate));
     }
   };
 
-  const handleStartTimeChange = (val: string) => {
+  const handleStartTimeModalChange = (val: string) => {
     setNewStartTime(val);
-    const vol = Number(newVolumeM3) || 8;
-    setNewEndTime(computeEndTimeFromStart(val, vol, newDate));
+    setNewEndTime(computeEndTimeFromStart(val, parseFloat(newVolumeM3) || 0, newDate));
   };
 
-  const handleVolumeChange = (val: string) => {
+  const handleVolumeModalChange = (val: string) => {
     setNewVolumeM3(val);
-    const vol = Number(val) || 8;
-    setNewEndTime(computeEndTimeFromStart(newStartTime, vol, newDate));
+    setNewEndTime(computeEndTimeFromStart(newStartTime, parseFloat(val) || 0, newDate));
   };
 
-  const handleSaveManualBatch = (e: React.FormEvent) => {
+  const handleCreateBatchReport = (e: React.FormEvent) => {
     e.preventDefault();
-    const vol = Math.max(0.5, Number(newVolumeM3) || 8);
-    const computedEnd = computeEndTimeFromStart(newStartTime, vol, newDate);
+    const vol = parseFloat(newVolumeM3);
+    if (isNaN(vol) || vol <= 0) return;
+
+    const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
+    const dateVal = newDate || new Date().toISOString().split('T')[0];
+    const computedEnd = computeEndTimeFromStart(newStartTime, vol, dateVal) || newEndTime.trim();
+    const id = `MANUAL-${Date.now()}`;
     const entry: ManualBatchInput = {
-      id: `MAN-${Date.now()}`,
-      indentNo: newIndentNo.trim() || `IND-${Date.now().toString().slice(-4)}`,
-      orderNo: newOrderNo.trim() || '26',
-      orderQtyM3: Math.max(vol, Number(newOrderQtyM3) || 50),
-      invoiceNo: newInvoiceNo.trim() || `INV-${Date.now().toString().slice(-4)}`,
-      ticketNo: newTicketNo.trim() || String(Math.floor(5129000000 + Math.random() * 999999)),
-      recipeNo: '4',
-      strength: '',
-      driverName: newDriverName.trim() || userRole || 'adminbilgi',
-      date: newDate || todayIso,
-      siteName: newSiteName.trim() || cleanCurrentSite,
-      clientName: newClientName.trim() || extractCleanSiteName(newSiteName),
-      vehicleNo: newVehicleNo.trim().toUpperCase() || 'KA28AC3086',
-      mixGrade: newMixGrade || 'M25',
+      id,
+      indentNo: newIndentNo.trim() || `IND-${targetSiteKey.slice(0, 3)}-${1001 + batches.length}`,
+      invoiceNo: newInvoiceNo.trim() || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
+      date: dateVal,
+      siteName: targetSiteKey,
+      clientName: newClientName.trim() || targetSiteKey,
+      vehicleNo: newVehicleNo.trim().toUpperCase(),
+      mixGrade: newMixGrade.trim().toUpperCase() || 'M25',
       volumeM3: vol,
       slumpMm: Number(newSlumpMm) || 120,
-      startTime: newStartTime,
+      startTime: newStartTime.trim(),
       endTime: computedEnd
     };
-    setManualBatches((prev) => [entry, ...prev]);
-    setShowCreateModal(false);
+
+    try {
+      const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+      localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
+
+      const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
+      const timingsRaw = localStorage.getItem(timingKey);
+      const timings: Record<string, BatchTiming> = timingsRaw ? JSON.parse(timingsRaw) || {} : {};
+      timings[id] = {
+        startTime: entry.startTime || '',
+        endTime: computedEnd
+      };
+      localStorage.setItem(timingKey, JSON.stringify(timings));
+    } catch {}
+
+    setIsCreateModalOpen(false);
+    loadBatchReports();
   };
 
-  const batchRecords = useMemo<BatchRecord[]>(() => {
-    return manualBatches.map((m, idx) => {
-      const defaultStart = m.startTime || getDefaultStartTimeForIndex(idx);
-      const defaultEnd =
-        m.endTime || computeEndTimeFromStart(defaultStart, m.volumeM3, m.date);
+  const handleStartTimeRowChange = (batch: BatchRecord, value: string) => {
+    const autoEndTime = computeEndTimeFromStart(value, batch.batchQtyM3, batch.date) || batch.endTime;
 
-      const override = customTimings[m.id];
-      const finalStart = override?.startTime ?? defaultStart;
-      const finalEnd =
-        override?.endTime ??
-        (override?.startTime
-          ? computeEndTimeFromStart(override.startTime, m.volumeM3, m.date)
-          : defaultEnd);
+    setBatches(prev =>
+      prev.map(item =>
+        item.id === batch.id ? { ...item, startTime: value, endTime: autoEndTime } : item
+      )
+    );
 
-      return buildBatchRecord({
-        id: m.id,
-        rawInvoiceId: m.id,
-        indentNo: m.indentNo || `IND-${1001 + idx}`,
-        orderNo: m.orderNo || String(26 + idx),
-        orderQtyM3: m.orderQtyM3 ?? 50,
-        invoiceNo: m.invoiceNo,
-        ticketNo: m.ticketNo || `51291108${59 + idx}`,
-        recipeNo: m.recipeNo || '4',
-        strength: m.strength || '',
-        driverName: m.driverName || userRole || 'adminbilgi',
-        date: m.date || todayIso,
-        siteName: m.siteName || cleanCurrentSite,
-        clientName: m.clientName || m.siteName || cleanCurrentSite,
-        transporterName: 'BILGI BUILDCON RMC',
-        plantModel: 'BILGI BUILDCON RMC',
-        mixGrade: m.mixGrade || 'M25',
-        vehicleNo: m.vehicleNo || 'KA28AC3086',
-        volumeM3: m.volumeM3,
-        mixerCapacityM3,
-        admixtureMode,
-        slumpMm: m.slumpMm ?? 120,
-        operator: userRole || 'adminbilgi',
-        startTime: finalStart,
-        endTime: finalEnd
-      });
-    });
-  }, [
-    manualBatches,
-    customTimings,
-    mixerCapacityM3,
-    admixtureMode,
-    cleanCurrentSite,
-    userRole,
-    todayIso
-  ]);
-
-  const filteredRecords = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return batchRecords.filter((rec) => {
-      if (dateFilter && rec.date !== dateFilter) return false;
-      if (!q) return true;
-      return (
-        rec.vehicleNo.toLowerCase().includes(q) ||
-        rec.indentNo.toLowerCase().includes(q) ||
-        rec.invoiceNo.toLowerCase().includes(q) ||
-        rec.clientName.toLowerCase().includes(q) ||
-        rec.siteName.toLowerCase().includes(q) ||
-        rec.mixGrade.toLowerCase().includes(q)
-      );
-    });
-  }, [batchRecords, searchQuery, dateFilter]);
-
-  const handleRowStartTimeChange = (rec: BatchRecord, newStart: string) => {
-    const autoEnd = computeEndTimeFromStart(newStart, rec.batchQtyM3, rec.date);
-    setCustomTimings((prev) => ({
-      ...prev,
-      [rec.id]: {
-        startTime: newStart,
-        endTime: autoEnd
-      }
-    }));
+    try {
+      const storageKey = `concrete360_batch_timings_${batch.siteName || currentSite}`;
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing: Record<string, BatchTiming> = existingRaw ? JSON.parse(existingRaw) || {} : {};
+      const timingKey = batch.invoiceNo || batch.id;
+      existing[timingKey] = {
+        startTime: value,
+        endTime: autoEndTime
+      };
+      localStorage.setItem(storageKey, JSON.stringify(existing));
+    } catch {}
   };
 
-  const handleRowEndTimeChange = (rec: BatchRecord, newEnd: string) => {
-    const currentStart = customTimings[rec.id]?.startTime ?? rec.startTime;
-    setCustomTimings((prev) => ({
-      ...prev,
-      [rec.id]: {
-        startTime: currentStart,
-        endTime: newEnd
-      }
-    }));
+  useEffect(() => {
+    void cloudStorage.pullFromCloud();
+    loadBatchReports();
+
+    const handleSiteSwitch = () => {
+      setExpandedBatchId(null);
+      loadBatchReports();
+    };
+    const handleSync = () => loadBatchReports();
+
+    window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('concrete360_mix_designs_updated', handleSync);
+    window.addEventListener('concrete360_mix_updated', handleSync);
+    window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('concrete360_mix_designs_updated', handleSync);
+      window.removeEventListener('concrete360_mix_updated', handleSync);
+      window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
+  }, [plantMixerCapacity]);
+
+  const handleToggleDrops = (e: React.MouseEvent, batchId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setExpandedBatchId(prev => (prev === batchId ? null : batchId));
   };
 
-  const handleResetRowTiming = (rec: BatchRecord) => {
-    setCustomTimings((prev) => {
-      const next = { ...prev };
-      delete next[rec.id];
-      return next;
-    });
-  };
-
-  const handleSaveMixerCapacity = () => {
-    const parsed = Number(tempCapInput);
-    if (!Number.isNaN(parsed) && parsed >= 0.25 && parsed <= 5) {
-      const rounded = Number(parsed.toFixed(2));
-      setMixerCapacityM3(rounded);
-      cloudStorage.set('rmc_batch_mixer_cap_m3', rounded);
-      setShowMixerSettings(false);
+  const handleSaveMixerCap = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseFloat(tempMixerCap);
+    if (!isNaN(parsed) && parsed > 0) {
+      setPlantMixerCapacity(parsed);
+      localStorage.setItem(`concrete360_plant_mixer_cap_${currentSite}`, String(parsed));
+      setIsMixerCapModalOpen(false);
+      loadBatchReports(parsed);
     }
   };
 
-  const handleChangeAdmixtureMode = (mode: AdmixtureMode) => {
-    setAdmixtureMode(mode);
-    cloudStorage.set('rmc_batch_admixture_mode', mode);
-  };
+  const filteredBatches = useMemo(() => {
+    return batches.filter(b => {
+      const matchSearch = 
+        b.vehicleNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        b.indentNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        b.invoiceNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        b.mixGrade.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchDate = selectedDate ? b.date === selectedDate : true;
+      return matchSearch && matchDate;
+    });
+  }, [batches, searchTerm, selectedDate]);
 
-  const handlePrintBatchDocket = (rec: BatchRecord) => {
-    const formattedDate = formatDateDDMMYYYY(rec.date);
-    const ur = rec.unitRecipe;
+  const handlePrintBatchDocket = (b: BatchRecord) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
 
-    const add1SetPerDrop = (q: number) => Math.round(q * ur.add1Gm);
+    let compProfile: Record<string, any> = {
+      name: 'BILGI BUILDCON RMC',
+      address: 'VIJAYAPURA'
+    };
+    try {
+      const savedProf = localStorage.getItem('concrete360_company_profile');
+      if (savedProf) {
+        const parsedP = JSON.parse(savedProf);
+        compProfile = {
+          name: parsedP.name || compProfile.name,
+          address: String(parsedP.address || '').toUpperCase().includes('VIJAYAPURA')
+            ? 'VIJAYAPURA'
+            : (parsedP.address || 'VIJAYAPURA')
+        };
+      }
+    } catch {}
 
-    const dropRowsHtml = rec.drops
-      .map((d) => {
-        const set20 = Math.round(d.batchQtyM3 * ur.agg20mmKg);
-        const setMs1 = Math.round(d.batchQtyM3 * ur.mSand1Kg);
-        const setMs2 = Math.round(d.batchQtyM3 * ur.mSand2Kg);
-        const set10 = Math.round(d.batchQtyM3 * ur.agg10mmKg);
-        const setC1 = Math.round(d.batchQtyM3 * ur.silo1Kg);
-        const setGgbs = Math.round(d.batchQtyM3 * ur.silo2Kg);
-        const setWat = Math.round(d.batchQtyM3 * ur.waterLtr);
-        const adjWat = d.waterLtr - setWat;
-        const setAdd1 = add1SetPerDrop(d.batchQtyM3);
+    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
+    const orderQty = Math.max(b.batchQtyM3, 50);
+    const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
 
-        return `
-          <tr>
-            <td class="num-col">${d.batchQtyM3.toFixed(2)}</td>
-            <td class="num-col">${set20}</td>
-            <td class="num-col">${d.agg20mmKg}</td>
-            <td class="num-col">1.0</td>
-            <td class="num-col">${setMs1}</td>
-            <td class="num-col">${d.mSand1Kg}</td>
-            <td class="num-col">0.0</td>
-            <td class="num-col">${setMs2}</td>
-            <td class="num-col">${d.mSand2Kg}</td>
-            <td class="num-col">0.0</td>
-            <td class="num-col">${set10}</td>
-            <td class="num-col">${d.agg10mmKg}</td>
-            <td class="num-col">0.0</td>
-            <td class="num-col">${setC1}</td>
-            <td class="num-col">${d.silo1Kg}</td>
-            <td class="num-col">${setGgbs}</td>
-            <td class="num-col">${d.silo2Kg}</td>
-            <td class="num-col">0</td>
-            <td class="num-col">0</td>
-            <td class="num-col">0</td>
-            <td class="num-col">0</td>
-            <td class="num-col">${setWat}</td>
-            <td class="num-col">${d.waterLtr}</td>
-            <td class="num-col">${adjWat}</td>
-            <td class="num-col">0</td>
-            <td class="num-col">0</td>
-            <td class="num-col">${setAdd1}</td>
-            <td class="num-col">${d.add1Gm}</td>
-            <td class="num-col">0</td>
-            <td class="num-col">0</td>
-          </tr>
-        `;
-      })
-      .join('');
+    const startTimeStr = b.startTime || '';
+    const endTimeStr =
+      computeEndTimeFromStart(startTimeStr, b.batchQtyM3, b.date) || b.endTime || '';
 
-    const n = Math.max(1, rec.drops.length);
-    const set20Tot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.agg20mmKg), 0);
-    const act20Tot = rec.agg20mmActualKg;
-    const setMs1Tot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.mSand1Kg), 0);
-    const actMs1Tot = rec.mSand1ActualKg;
-    const setMs2Tot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.mSand2Kg), 0);
-    const actMs2Tot = rec.mSand2ActualKg;
-    const set10Tot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.agg10mmKg), 0);
-    const act10Tot = rec.agg10mmActualKg;
-    const setC1Tot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.silo1Kg), 0);
-    const actC1Tot = rec.silo1ActualKg;
-    const setGgbsTot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.silo2Kg), 0);
-    const actGgbsTot = rec.silo2ActualKg;
-    const setWatTot = rec.drops.reduce((acc, d) => acc + Math.round(d.batchQtyM3 * ur.waterLtr), 0);
-    const actWatTot = rec.waterActualLtr;
-    const adjWatTot = actWatTot - setWatTot;
-    const setAdd1Tot = rec.drops.reduce((acc, d) => acc + add1SetPerDrop(d.batchQtyM3), 0);
-    const actAdd1Tot = rec.add1ActualGm;
+    const sumDrops = (selector: (d: SubBatchDrop) => number) =>
+      b.drops.reduce((acc, d) => acc + selector(d), 0);
 
-    const fmt2 = (val: number) => val.toFixed(2);
-    const pctDev = (act: number, set: number) =>
-      set > 0 ? (((act - set) / set) * 100).toFixed(2) : '0.00';
+    // ONLY CEMENT-1 (c1) is strictly +; all other channels vary + or -
+    const dropOffsets = b.drops.map((_, i) => {
+      const patternA = [2, -3, 1, -2, 3, -3, 1, -2, 2, -2, 1, -3];
+      const patternB = [-2, 2, -3, 1, -2, 2, -3, 1, -2, 2, -1, 1];
+      const cementPlus = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1];
+      const ggbsMixed = [2, -2, 1, -1, 2, -2, 1, -1, 1, -2, 2, -1];
+      const addMixed = [4, -6, 5, -5, 3, -7, 4, -5, 3, -6, 4, -5];
+      return {
+        a20: patternA[i % patternA.length],
+        s1: patternB[i % patternB.length],
+        s2: patternA[(i + 3) % patternA.length],
+        a10: patternB[(i + 2) % patternB.length],
+        c1: cementPlus[i % cementPlus.length],
+        c2: ggbsMixed[i % ggbsMixed.length],
+        w: patternB[(i + 4) % patternB.length],
+        add1: addMixed[i % addMixed.length]
+      };
+    });
 
-    const printWindow = window.open('', '_blank', 'width=1120,height=794');
-    if (!printWindow) {
-      alert('Please allow pop-ups in your browser to print the batch docket.');
-      return;
-    }
+    const agg20SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3));
+    const agg20ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3) + dropOffsets[i].a20),
+      0
+    );
+
+    const sand1SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3));
+    const sand1ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3) + dropOffsets[i].s1),
+      0
+    );
+
+    const sand2SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3));
+    const sand2ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3) + dropOffsets[i].s2),
+      0
+    );
+
+    const agg10SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3));
+    const agg10ActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3) + dropOffsets[i].a10),
+      0
+    );
+
+    const c1SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3));
+    const c1ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+        return acc + (setVal > 0 ? setVal + Math.max(1, dropOffsets[i].c1) : 0);
+      },
+      0
+    );
+
+    const c2SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3));
+    const c2ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].c2) : 0);
+      },
+      0
+    );
+
+    const waterSetTotal = sumDrops(d => Math.round(b.unitRecipe.waterLtr * d.batchQtyM3));
+    const waterActTotal = b.drops.reduce(
+      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.waterLtr * d.batchQtyM3) + dropOffsets[i].w),
+      0
+    );
+
+    const add1SetTotal = sumDrops(d => Math.round(b.unitRecipe.add1Gm * d.batchQtyM3));
+    const add1ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
+        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].add1) : 0);
+      },
+      0
+    );
+
+    const fmtVar = (act: number, set: number, forcePositive = false) => {
+      if (set <= 0) return '0.00';
+      const rawPct = ((act - set) / set) * 100;
+      const pct = forcePositive ? Math.max(0.05, Math.abs(rawPct)) : rawPct;
+      const formatted = pct.toFixed(2);
+      return pct > 0 ? `+${formatted}` : formatted;
+    };
+
+    const dropRowsHtml = b.drops.map((d, i) => {
+      const off = dropOffsets[i];
+      const a20Set = Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3);
+      const a20Act = Math.max(0, a20Set + off.a20);
+
+      const s1Set = Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3);
+      const s1Act = Math.max(0, s1Set + off.s1);
+
+      const s2Set = Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3);
+      const s2Act = Math.max(0, s2Set + off.s2);
+
+      const a10Set = Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3);
+      const a10Act = Math.max(0, a10Set + off.a10);
+
+      const c1Set = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+      const c1Act = c1Set > 0 ? c1Set + Math.max(1, off.c1) : 0;
+
+      const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+      const c2Act = c2Set > 0 ? Math.max(0, c2Set + off.c2) : 0;
+
+      const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
+      const wAct = Math.max(0, wSet + off.w);
+
+      const add1Set = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
+      const add1Act = add1Set > 0 ? Math.max(0, add1Set + off.add1) : 0;
+
+      return `
+        <tr>
+          <td>${d.batchQtyM3.toFixed(2)}</td>
+          <td></td>
+          <td>${a20Set}</td><td>${a20Act}</td><td>0.0</td>
+          <td>${s1Set}</td><td>${s1Act}</td><td>0.0</td>
+          <td>${s2Set}</td><td>${s2Act}</td><td>0.0</td>
+          <td>${a10Set}</td><td>${a10Act}</td><td>0.0</td>
+          <td>${c1Set}</td><td>${c1Act}</td>
+          <td>${c2Set}</td><td>${c2Act}</td>
+          <td>0</td><td>0</td>
+          <td>0</td><td>0</td>
+          <td>${wSet}</td><td>${wAct}</td><td>0</td>
+          <td>0</td><td>0</td>
+          <td>${add1Set}</td><td>${add1Act}</td>
+          <td>0</td><td>0</td>
+        </tr>
+      `;
+    }).join('');
 
     printWindow.document.write(`
-      <!DOCTYPE html>
       <html>
-      <head>
-        <title>BATCH REPORT - DELIVERY - ${escapeHtml(rec.vehicleNo)}</title>
-        <style>
-          @page {
-            size: A4 landscape;
-            margin: 6mm 7mm;
-          }
-          * {
-            box-sizing: border-box;
-          }
-          body {
-            font-family: Arial, Helvetica, sans-serif;
-            color: #111111;
-            margin: 0;
-            padding: 0;
-            font-size: 9px;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          .plant-header {
-            font-size: 9.5px;
-            font-weight: 700;
-            line-height: 1.35;
-          }
-          .doc-title {
-            text-align: center;
-            font-size: 13px;
-            font-weight: 800;
-            letter-spacing: 0.4px;
-            margin: 3px 0 6px;
-            padding-bottom: 4px;
-            border-bottom: 1.5px solid #222222;
-          }
-          .meta-wrap {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 10px;
-            margin-bottom: 6px;
-            font-size: 9px;
-            line-height: 1.38;
-          }
-          .meta-grid {
-            display: grid;
-            grid-template-columns: 1.15fr 1fr 1fr;
-            gap: 0 18px;
-            flex: 1;
-          }
-          .meta-row {
-            display: flex;
-          }
-          .meta-label {
-            width: 96px;
-            font-weight: 700;
-            white-space: nowrap;
-          }
-          .meta-val {
-            font-weight: 600;
-          }
-          .qr-box {
-            width: 56px;
-            height: 56px;
-            border: 1px solid #333333;
-            padding: 3px;
-            flex-shrink: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            table-layout: fixed;
-          }
-          th, td {
-            border: 0.7px solid #444444;
-            padding: 1.4px 2px;
-            text-align: center;
-            overflow: hidden;
-            white-space: nowrap;
-            font-size: 7.4px;
-          }
-          thead th {
-            background-color: #efefef;
-            font-weight: 700;
-          }
-          .sub-label {
-            font-weight: 700;
-            background-color: #fafafa;
-          }
-          .num-col {
-            font-variant-numeric: tabular-nums;
-          }
-          .summary-row td {
-            font-weight: 700;
-            background-color: #fcfcfc;
-          }
-          .page-footer {
-            margin-top: 5px;
-            display: flex;
-            justify-content: flex-end;
-            font-size: 8px;
-            color: #333333;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="plant-header">
-          <div>Plant Name  : ${escapeHtml(rec.plantModel)}</div>
-          <div>Plant Address : VIJAYAPURA</div>
-        </div>
-
-        <div class="doc-title">BATCH REPORT - DELIVERY</div>
-
-        <div class="meta-wrap">
-          <div class="meta-grid">
-            <div>
-              <div class="meta-row"><span class="meta-label">Customer Name</span><span class="meta-val">: ${escapeHtml(rec.clientName)}</span></div>
-              <div class="meta-row"><span class="meta-label">Site Name</span><span class="meta-val">: ${escapeHtml(rec.siteName)}</span></div>
-              <div class="meta-row"><span class="meta-label">Vehicle No.</span><span class="meta-val">: ${escapeHtml(rec.vehicleNo)}</span></div>
-              <div class="meta-row"><span class="meta-label">Driver Name</span><span class="meta-val">: ${escapeHtml(rec.driverName)}</span></div>
-              <div class="meta-row"><span class="meta-label">Start Time</span><span class="meta-val">: ${escapeHtml(rec.startTime)}</span></div>
-              <div class="meta-row"><span class="meta-label">End Time</span><span class="meta-val">: ${escapeHtml(rec.endTime)}</span></div>
-            </div>
-            <div>
-              <div class="meta-row"><span class="meta-label">Recipe Name</span><span class="meta-val">: ${escapeHtml(rec.mixGrade)}</span></div>
-              <div class="meta-row"><span class="meta-label">Recipe No.</span><span class="meta-val">: ${escapeHtml(rec.recipeNo)}</span></div>
-              <div class="meta-row"><span class="meta-label">Slump</span><span class="meta-val">: ${escapeHtml(rec.slumpMm)}</span></div>
-              <div class="meta-row"><span class="meta-label">Strength :</span><span class="meta-val">${escapeHtml(rec.strength)}</span></div>
-              <div class="meta-row"><span class="meta-label">Total Meter Cube</span><span class="meta-val">: ${escapeHtml(rec.batchQtyM3)}</span></div>
-              <div class="meta-row"><span class="meta-label">Date</span><span class="meta-val">: ${escapeHtml(formattedDate)}</span></div>
-            </div>
-            <div>
-              <div class="meta-row"><span class="meta-label">Order No.</span><span class="meta-val">: ${escapeHtml(rec.orderNo)}</span></div>
-              <div class="meta-row"><span class="meta-label">Order Qty.</span><span class="meta-val">: ${escapeHtml(rec.orderQtyM3)}</span></div>
-              <div class="meta-row"><span class="meta-label">Ticket Qty.</span><span class="meta-val">: ${escapeHtml(rec.batchQtyM3)}</span></div>
-              <div class="meta-row"><span class="meta-label">Left Order Qty.</span><span class="meta-val">: ${escapeHtml(rec.leftOrderQtyM3.toFixed(2))}</span></div>
-              <div class="meta-row"><span class="meta-label">Ticket No.</span><span class="meta-val">: ${escapeHtml(rec.ticketNo)}</span></div>
-            </div>
+        <head>
+          <title>BATCH REPORT - DELIVERY (${b.invoiceNo})</title>
+          <style>
+            @page { size: A4 landscape; margin: 8mm; }
+            body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9px; margin: 0; }
+            .plant-top { font-size: 9.5px; line-height: 1.35; margin-bottom: 4px; }
+            .report-title { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.4px; margin: 2px 0 8px 0; }
+            .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 9.5px; }
+            .meta-table td { padding: 2px 6px; vertical-align: top; }
+            .meta-label { display: inline-block; min-width: 82px; font-weight: 600; }
+            table.batch-grid { width: 100%; border-collapse: collapse; font-size: 8px; text-align: center; }
+            table.batch-grid th, table.batch-grid td { border: 1px solid #222; padding: 2px 2px; }
+            table.batch-grid th { font-weight: 700; background: #fff; }
+            .group-hdr { font-size: 8.5px; font-weight: 700; }
+            .sub-hdr { font-size: 7.5px; font-weight: 700; }
+            .summary-row td { font-weight: 700; }
+          </style>
+        </head>
+        <body>
+          <div class="plant-top">
+            <div><strong>Plant Name</strong> : ${compProfile.name}</div>
+            <div><strong>Plant Address</strong> : ${compProfile.address}</div>
           </div>
-          <div class="qr-box">
-            <svg viewBox="0 0 21 21" width="48" height="48">
-              <rect x="0" y="0" width="7" height="7" fill="#111"/>
-              <rect x="1" y="1" width="5" height="5" fill="#fff"/>
-              <rect x="2" y="2" width="3" height="3" fill="#111"/>
-              <rect x="14" y="0" width="7" height="7" fill="#111"/>
-              <rect x="15" y="1" width="5" height="5" fill="#fff"/>
-              <rect x="16" y="2" width="3" height="3" fill="#111"/>
-              <rect x="0" y="14" width="7" height="7" fill="#111"/>
-              <rect x="1" y="15" width="5" height="5" fill="#fff"/>
-              <rect x="2" y="16" width="3" height="3" fill="#111"/>
-              <rect x="9" y="2" width="2" height="2" fill="#111"/>
-              <rect x="9" y="6" width="3" height="2" fill="#111"/>
-              <rect x="2" y="9" width="2" height="3" fill="#111"/>
-              <rect x="6" y="9" width="3" height="2" fill="#111"/>
-              <rect x="11" y="9" width="2" height="3" fill="#111"/>
-              <rect x="15" y="9" width="3" height="2" fill="#111"/>
-              <rect x="9" y="13" width="2" height="3" fill="#111"/>
-              <rect x="13" y="14" width="3" height="2" fill="#111"/>
-              <rect x="17" y="15" width="2" height="4" fill="#111"/>
-              <rect x="10" y="18" width="4" height="2" fill="#111"/>
-            </svg>
-          </div>
-        </div>
 
-        <table>
-          <thead>
-            <tr>
-              <th rowspan="3">CHAN<br/>NEL</th>
-              <th colspan="12">Aggregate (kg)</th>
-              <th colspan="8">Cement (kg)</th>
-              <th colspan="5">Water (ltr/kg)</th>
-              <th colspan="4">Additive (gm)</th>
-            </tr>
-            <tr>
-              <th rowspan="2">M.<br/>NAME</th>
-              <th colspan="3">20mm</th>
-              <th colspan="3">Sand</th>
-              <th colspan="3">Sand</th>
-              <th colspan="3">10mm</th>
-              <th colspan="2">CEMENT-1</th>
-              <th colspan="2">GGBS</th>
-              <th colspan="2">CEMENT-1</th>
-              <th colspan="2">Flyash</th>
-              <th colspan="3">Water</th>
-              <th colspan="2">Ice</th>
-              <th colspan="2">Add-1</th>
-              <th colspan="2">Add-2</th>
-            </tr>
-            <tr>
-              <th>SET</th><th>ACT</th><th>% Ms</th>
-              <th>SET</th><th>ACT</th><th>% Ms</th>
-              <th>SET</th><th>ACT</th><th>% Ms</th>
-              <th>SET</th><th>ACT</th><th>% Ms</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th><th>ADJ.</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th>
-              <th>SET</th><th>ACT</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td class="sub-label">RECP/M3</td>
-              <td></td>
-              <td colspan="3" class="num-col">${ur.agg20mmKg}</td>
-              <td colspan="3" class="num-col">${ur.mSand1Kg}</td>
-              <td colspan="3" class="num-col">${ur.mSand2Kg}</td>
-              <td colspan="3" class="num-col">${ur.agg10mmKg}</td>
-              <td colspan="2" class="num-col">${ur.silo1Kg}</td>
-              <td colspan="2" class="num-col">${ur.silo2Kg}</td>
-              <td colspan="2" class="num-col">0</td>
-              <td colspan="2" class="num-col">0</td>
-              <td colspan="3" class="num-col">${ur.waterLtr}</td>
-              <td colspan="2" class="num-col">0</td>
-              <td colspan="2" class="num-col">${ur.add1Gm}</td>
-              <td colspan="2" class="num-col">0</td>
-            </tr>
-            <tr>
-              <td class="sub-label">BATCH SIZE</td>
-              <td></td>
-              <td colspan="30"></td>
-            </tr>
-            ${dropRowsHtml}
-            <tr class="summary-row">
-              <td>Tot. Act</td>
-              <td></td>
-              <td></td><td class="num-col">${act20Tot}</td><td></td>
-              <td></td><td class="num-col">${actMs1Tot}</td><td></td>
-              <td></td><td class="num-col">${actMs2Tot}</td><td></td>
-              <td></td><td class="num-col">${act10Tot}</td><td></td>
-              <td></td><td class="num-col">${actC1Tot}</td>
-              <td></td><td class="num-col">${actGgbsTot}</td>
-              <td></td><td class="num-col">0</td>
-              <td></td><td class="num-col">0</td>
-              <td></td><td class="num-col">${actWatTot}</td><td class="num-col">${adjWatTot}</td>
-              <td></td><td class="num-col">0</td>
-              <td></td><td class="num-col">${actAdd1Tot}</td>
-              <td></td><td class="num-col">0</td>
-            </tr>
-            <tr class="summary-row">
-              <td>Tot. Set</td>
-              <td></td>
-              <td class="num-col">${set20Tot}</td><td></td><td></td>
-              <td class="num-col">${setMs1Tot}</td><td></td><td></td>
-              <td class="num-col">${setMs2Tot}</td><td></td><td></td>
-              <td class="num-col">${set10Tot}</td><td></td><td></td>
-              <td class="num-col">${setC1Tot}</td><td></td>
-              <td class="num-col">${setGgbsTot}</td><td></td>
-              <td class="num-col">0</td><td></td>
-              <td class="num-col">0</td><td></td>
-              <td class="num-col">${setWatTot}</td><td></td><td></td>
-              <td class="num-col">0</td><td></td>
-              <td class="num-col">${setAdd1Tot}</td><td></td>
-              <td class="num-col">0</td><td></td>
-            </tr>
-            <tr class="summary-row">
-              <td>Avg Set</td>
-              <td></td>
-              <td colspan="3" class="num-col">${fmt2(set20Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(setMs1Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(setMs2Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(set10Tot / n)}</td>
-              <td colspan="2" class="num-col">${fmt2(setC1Tot / n)}</td>
-              <td colspan="2" class="num-col">${fmt2(setGgbsTot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="3" class="num-col">${fmt2(setWatTot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">${fmt2(setAdd1Tot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-            </tr>
-            <tr class="summary-row">
-              <td>Avg Act</td>
-              <td></td>
-              <td colspan="3" class="num-col">${fmt2(act20Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(actMs1Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(actMs2Tot / n)}</td>
-              <td colspan="3" class="num-col">${fmt2(act10Tot / n)}</td>
-              <td colspan="2" class="num-col">${fmt2(actC1Tot / n)}</td>
-              <td colspan="2" class="num-col">${fmt2(actGgbsTot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="3" class="num-col">${fmt2(actWatTot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">${fmt2(actAdd1Tot / n)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-            </tr>
-            <tr class="summary-row">
-              <td>Deviation</td>
-              <td></td>
-              <td colspan="3" class="num-col">${fmt2(act20Tot - set20Tot)}</td>
-              <td colspan="3" class="num-col">${fmt2(actMs1Tot - setMs1Tot)}</td>
-              <td colspan="3" class="num-col">${fmt2(actMs2Tot - setMs2Tot)}</td>
-              <td colspan="3" class="num-col">${fmt2(act10Tot - set10Tot)}</td>
-              <td colspan="2" class="num-col">${fmt2(actC1Tot - setC1Tot)}</td>
-              <td colspan="2" class="num-col">${fmt2(actGgbsTot - setGgbsTot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="3" class="num-col">${fmt2(actWatTot - setWatTot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">${fmt2(actAdd1Tot - setAdd1Tot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-            </tr>
-            <tr class="summary-row">
-              <td>% Deviation</td>
-              <td></td>
-              <td colspan="3" class="num-col">${pctDev(act20Tot, set20Tot)}</td>
-              <td colspan="3" class="num-col">${pctDev(actMs1Tot, setMs1Tot)}</td>
-              <td colspan="3" class="num-col">${pctDev(actMs2Tot, setMs2Tot)}</td>
-              <td colspan="3" class="num-col">${pctDev(act10Tot, set10Tot)}</td>
-              <td colspan="2" class="num-col">${pctDev(actC1Tot, setC1Tot)}</td>
-              <td colspan="2" class="num-col">${pctDev(actGgbsTot, setGgbsTot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="3" class="num-col">${pctDev(actWatTot, setWatTot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-              <td colspan="2" class="num-col">${pctDev(actAdd1Tot, setAdd1Tot)}</td>
-              <td colspan="2" class="num-col">0.00</td>
-            </tr>
-          </tbody>
-        </table>
+          <div class="report-title">BATCH REPORT - DELIVERY</div>
 
-        <div class="page-footer">Page 1 of 1</div>
+          <table class="meta-table">
+            <tr>
+              <td style="width:27%;">
+                <div><span class="meta-label">Customer Name</span> : ${b.clientName}</div>
+                <div><span class="meta-label">Site Name</span> : ${b.siteName}</div>
+                <div><span class="meta-label">Vehicle No.</span> : ${b.vehicleNo}</div>
+                <div><span class="meta-label">Driver Name</span> : ${b.operator}</div>
+                <div><span class="meta-label">Start Time</span> : ${startTimeStr}</div>
+                <div><span class="meta-label">End Time</span> : ${endTimeStr}</div>
+              </td>
+              <td style="width:45%;">
+                <div><span class="meta-label">Recipe Name</span> : ${b.mixGrade}</div>
+                <div><span class="meta-label">Recipe No.</span> : ${recipeNo}</div>
+                <div><span class="meta-label">Slump</span> : ${b.slumpMm}</div>
+                <div><span class="meta-label">Strength</span> : </div>
+                <div><span class="meta-label">Total Meter Cube</span> : ${b.batchQtyM3}</div>
+                <div><span class="meta-label">Date</span> : ${formatDateDDMMYYYY(b.date)}</div>
+              </td>
+              <td style="width:28%;">
+                <div><span class="meta-label">Order No.</span> : ${b.invoiceNo}</div>
+                <div><span class="meta-label">Order Qty.</span> : ${orderQty}</div>
+                <div><span class="meta-label">Ticket Qty.</span> : ${b.batchQtyM3}</div>
+                <div><span class="meta-label">Left Order Qty.</span> : ${Math.max(0, Number((orderQty - b.batchQtyM3).toFixed(2)))}</div>
+                <div><span class="meta-label">Ticket No.</span> : ${ticketNo}</div>
+              </td>
+            </tr>
+          </table>
 
-        <script>
-          window.onload = function () {
-            window.print();
-          };
-        </script>
-      </body>
+          <table class="batch-grid">
+            <thead>
+              <tr>
+                <th rowspan="3" style="width:4.5%;">CHANNEL</th>
+                <th colspan="12" class="group-hdr">Aggregate (kg)</th>
+                <th colspan="8" class="group-hdr">Cement (kg)</th>
+                <th colspan="5" class="group-hdr">Water (ltr/kg)</th>
+                <th colspan="4" class="group-hdr">Additive (gm)</th>
+              </tr>
+              <tr>
+                <th rowspan="2">M. NAME</th>
+                <th colspan="3" class="sub-hdr">20mm</th>
+                <th colspan="3" class="sub-hdr">Sand</th>
+                <th colspan="3" class="sub-hdr">Sand</th>
+                <th colspan="3" class="sub-hdr">10mm</th>
+                <th colspan="2" class="sub-hdr">CEMENT-1</th>
+                <th colspan="2" class="sub-hdr">GGBS</th>
+                <th colspan="2" class="sub-hdr">CEMENT-1</th>
+                <th colspan="2" class="sub-hdr">Flyash</th>
+                <th colspan="3" class="sub-hdr">Water</th>
+                <th colspan="2" class="sub-hdr">Ice</th>
+                <th colspan="2" class="sub-hdr">Add-1</th>
+                <th colspan="2" class="sub-hdr">Add-2</th>
+              </tr>
+              <tr>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th><th>ADJ.</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+              </tr>
+              <tr>
+                <td>RECP/M3</td>
+                <td></td>
+                <td>${b.unitRecipe.agg20mmKg}</td><td></td><td></td>
+                <td>${b.unitRecipe.mSand1Kg}</td><td></td><td></td>
+                <td>${b.unitRecipe.mSand2Kg}</td><td></td><td></td>
+                <td>${b.unitRecipe.agg10mmKg}</td><td></td><td></td>
+                <td>${b.unitRecipe.silo1Kg}</td><td></td>
+                <td>${b.unitRecipe.silo2Kg}</td><td></td>
+                <td>0</td><td></td>
+                <td>0</td><td></td>
+                <td>${b.unitRecipe.waterLtr}</td><td></td><td></td>
+                <td>0</td><td></td>
+                <td>${b.unitRecipe.add1Gm}</td><td></td>
+                <td>0</td><td></td>
+              </tr>
+              <tr>
+                <td>BATCH SIZE</td>
+                <td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+              </tr>
+            </thead>
+            <tbody>
+              ${dropRowsHtml}
+              <tr class="summary-row">
+                <td colspan="2">Set</td>
+                <td>${agg20SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${sand1SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${sand2SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${agg10SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${c1SetTotal.toFixed(2)}</td><td></td>
+                <td>${c2SetTotal.toFixed(2)}</td><td></td>
+                <td>0.00</td><td></td>
+                <td>0.00</td><td></td>
+                <td>${waterSetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>0.00</td><td></td>
+                <td>${add1SetTotal.toFixed(2)}</td><td></td>
+                <td>0.00</td><td></td>
+              </tr>
+              <tr class="summary-row">
+                <td colspan="2">Act</td>
+                <td></td><td>${agg20ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${sand1ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${sand2ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${agg10ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${c1ActTotal.toFixed(2)}</td>
+                <td></td><td>${c2ActTotal.toFixed(2)}</td>
+                <td></td><td>0.00</td>
+                <td></td><td>0.00</td>
+                <td></td><td>${waterActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>0.00</td>
+                <td></td><td>${add1ActTotal.toFixed(2)}</td>
+                <td></td><td>0.00</td>
+              </tr>
+              <tr class="summary-row">
+                <td colspan="2">Variation</td>
+                <td colspan="3">${fmtVar(agg20ActTotal, agg20SetTotal)}</td>
+                <td colspan="3">${fmtVar(sand1ActTotal, sand1SetTotal)}</td>
+                <td colspan="3">${fmtVar(sand2ActTotal, sand2SetTotal)}</td>
+                <td colspan="3">${fmtVar(agg10ActTotal, agg10SetTotal)}</td>
+                <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal, true)}</td>
+                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal)}</td>
+                <td colspan="2">0.00</td>
+                <td colspan="2">0.00</td>
+                <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
+                <td colspan="2">0.00</td>
+                <td colspan="2">${fmtVar(add1ActTotal, add1SetTotal)}</td>
+                <td colspan="2">0.00</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <script>window.print();</script>
+        </body>
       </html>
     `);
     printWindow.document.close();
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] dark:bg-slate-950 text-[#1F2937] dark:text-slate-100 p-4 md:p-6">
-      <div className="max-w-7xl mx-auto space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-xl p-4 shadow-sm">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#365F91] dark:text-sky-400">
-              <Factory className="w-4 h-4" />
-              <span>BILGI BUILDCON RMC • VIJAYAPURA • SITE: {cleanCurrentSite}</span>
-            </div>
-            <h1 className="text-xl md:text-2xl font-bold mt-1">
-              BATCH REPORT - DELIVERY
-            </h1>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex rounded-lg border border-[#E2E8F0] dark:border-slate-700 overflow-hidden text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => handleChangeAdmixtureMode('with_admixture')}
-                className={`px-3 py-1.5 transition ${
-                  admixtureMode === 'with_admixture'
-                    ? 'bg-[#365F91] text-white'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                With Admixture
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeAdmixtureMode('without_admixture')}
-                className={`px-3 py-1.5 transition ${
-                  admixtureMode === 'without_admixture'
-                    ? 'bg-[#365F91] text-white'
-                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                Without Admixture
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setTempCapInput(String(mixerCapacityM3));
-                setShowMixerSettings(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#E2E8F0] dark:border-slate-700 bg-[#F5F7FA] dark:bg-slate-800 hover:bg-slate-200/60 dark:hover:bg-slate-700 transition"
-            >
-              <Settings className="w-3.5 h-3.5 text-[#A8782C]" />
-              <span>Mixer Size: {mixerCapacityM3} m³ / batch</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Batch Report</span>
-            </button>
-          </div>
+    <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
+      {/* Top Banner Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+            PLANT AUTOMATION • TRANSPORTER: BILGI BUILDCON RMC • SITE: {currentSite}
+          </span>
+          <h2 className="text-xl font-black text-white mt-1 flex items-center gap-2">
+            <Factory className="w-6 h-6 text-emerald-400" />
+            <span>RMC Batch Report - Delivery</span>
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-xl p-3.5 shadow-sm">
-          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[240px]">
-            <div className="relative flex-1 max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Mixer No, Site, Grade..."
-                className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F5F7FA] dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#365F91]"
-              />
-            </div>
+        {/* Create Report & Mixer Capacity Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/30 transition flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-600/20"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Create Batch Report</span>
+          </button>
 
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="date"
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
-                className="pl-9 pr-3 py-1.5 text-sm rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-[#F5F7FA] dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-[#365F91]"
-              />
-            </div>
-
-            {(searchQuery || dateFilter) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setDateFilter('');
-                }}
-                className="text-xs font-medium text-[#365F91] dark:text-sky-400 hover:underline"
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Batch Reports: <strong className="text-slate-800 dark:text-slate-200">{filteredRecords.length}</strong>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] dark:border-slate-800 bg-[#F5F7FA]/80 dark:bg-slate-800/60 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4">Site / Order</th>
-                  <th className="py-3 px-3">Vehicle No.</th>
-                  <th className="py-3 px-3">Grade</th>
-                  <th className="py-3 px-3">Load Qty</th>
-                  <th className="py-3 px-3">Drops</th>
-                  <th className="py-3 px-3">Start / End Time (+3.5m/m³)</th>
-                  <th className="py-3 px-3">Cement / GGBS</th>
-                  <th className="py-3 px-3">M-Sand / Agg</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800 text-sm">
-                {filteredRecords.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-10 text-center text-slate-500 dark:text-slate-400">
-                      No batch reports found. Click <strong>Create Batch Report</strong> to generate one.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRecords.map((rec) => {
-                    const isExpanded = expandedRowId === rec.id;
-                    const hasTimingOverride = Boolean(customTimings[rec.id]);
-                    return (
-                      <React.Fragment key={rec.id}>
-                        <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
-                          <td className="py-3 px-4">
-                            <div className="font-bold text-[#365F91] dark:text-sky-400">
-                              {rec.siteName}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400">
-                              Ord #{rec.orderNo} • Tkt #{rec.ticketNo} • {formatDateDDMMYYYY(rec.date)}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 font-semibold text-[#A8782C]">
-                            {rec.vehicleNo}
-                          </td>
-                          <td className="py-3 px-3 font-semibold">{rec.mixGrade}</td>
-                          <td className="py-3 px-3 font-semibold">{rec.batchQtyM3} m³</td>
-                          <td className="py-3 px-3">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedRowId(isExpanded ? null : rec.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#F5F7FA] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 hover:border-[#365F91]"
-                            >
-                              <Layers className="w-3.5 h-3.5 text-[#365F91]" />
-                              <span>{rec.totalBatchesCount} Drops</span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="py-3 px-3 space-y-1.5">
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={rec.startTime}
-                                onChange={(e) => handleRowStartTimeChange(rec, e.target.value)}
-                                aria-label="Start Time"
-                                className="w-28 px-2 py-1 text-xs font-medium rounded border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
-                              {hasTimingOverride && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleResetRowTiming(rec)}
-                                  title="Reset timing"
-                                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                            <div>
-                              <input
-                                type="text"
-                                value={rec.endTime}
-                                onChange={(e) => handleRowEndTimeChange(rec, e.target.value)}
-                                aria-label="End Time"
-                                className="w-28 px-2 py-1 text-xs font-medium rounded border border-[#E2E8F0] dark:border-slate-700 bg-[#F5F7FA] dark:bg-slate-800/80 text-slate-600 dark:text-slate-300"
-                              />
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-xs">
-                            <div>
-                              <strong>C1:</strong> {rec.silo1ActualKg} kg ({rec.silo1TargetKg})
-                            </div>
-                            <div className="text-slate-500">
-                              <strong>GGBS:</strong> {rec.silo2ActualKg} kg ({rec.silo2TargetKg})
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-xs">
-                            <div>
-                              <strong>Sand:</strong> {rec.mSand1ActualKg + rec.mSand2ActualKg} kg
-                            </div>
-                            <div className="text-slate-500">
-                              <strong>Agg:</strong> {rec.agg20mmActualKg + rec.agg10mmActualKg} kg
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handlePrintBatchDocket(rec)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#365F91] hover:bg-[#2b4d76] text-white transition"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                              <span>Print Docket</span>
-                            </button>
-                          </td>
-                        </tr>
-
-                        {isExpanded && (
-                          <tr className="bg-[#F5F7FA]/60 dark:bg-slate-800/30">
-                            <td colSpan={9} className="p-4">
-                              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                                Sub-Batch Drops Breakdown ({rec.totalBatchesCount} Drops @ {rec.mixerCapacityM3} m³ max)
-                              </div>
-                              <div className="overflow-x-auto rounded-lg border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900">
-                                <table className="w-full text-xs text-left">
-                                  <thead>
-                                    <tr className="border-b border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
-                                      <th className="py-2 px-3">Drop</th>
-                                      <th className="py-2 px-3">Vol (m³)</th>
-                                      <th className="py-2 px-3">20mm (kg)</th>
-                                      <th className="py-2 px-3">Sand 1 / 2 (kg)</th>
-                                      <th className="py-2 px-3">10mm (kg)</th>
-                                      <th className="py-2 px-3">Cement-1 (kg)</th>
-                                      <th className="py-2 px-3">GGBS (kg)</th>
-                                      <th className="py-2 px-3">Water (L)</th>
-                                      <th className="py-2 px-3">Add-1 (g)</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-                                    {rec.drops.map((d) => (
-                                      <tr key={d.batchIndex}>
-                                        <td className="py-1.5 px-3 font-semibold">#{d.batchIndex}</td>
-                                        <td className="py-1.5 px-3">{d.batchQtyM3.toFixed(2)}</td>
-                                        <td className="py-1.5 px-3">{d.agg20mmKg}</td>
-                                        <td className="py-1.5 px-3">{d.mSand1Kg} / {d.mSand2Kg}</td>
-                                        <td className="py-1.5 px-3">{d.agg10mmKg}</td>
-                                        <td className="py-1.5 px-3">{d.silo1Kg}</td>
-                                        <td className="py-1.5 px-3">{d.silo2Kg}</td>
-                                        <td className="py-1.5 px-3">{d.waterLtr}</td>
-                                        <td className="py-1.5 px-3">{d.add1Gm}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setTempMixerCap(String(plantMixerCapacity));
+              setIsMixerCapModalOpen(true);
+            }}
+            className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-cyan-400 hover:text-white bg-cyan-500/10 hover:bg-cyan-600/30 border border-cyan-500/30 transition flex items-center gap-2 cursor-pointer shadow-lg shadow-cyan-500/10"
+            title="Configure Plant Batching Capacity"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Mixer Size: <strong>{plantMixerCapacity} m³ / batch</strong></span>
+          </button>
         </div>
       </div>
 
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 shadow-xl p-6 my-8">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-slate-800 pb-3.5 mb-5">
+      {/* Control Filter Bar */}
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+            <Search className="w-3.5 h-3.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search Mixer No, Indent, Invoice..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="bg-transparent text-white outline-none placeholder-slate-500 text-xs w-52"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="bg-transparent text-white outline-none cursor-pointer text-xs"
+            />
+          </div>
+
+          {selectedDate && (
+            <button
+              type="button"
+              onClick={() => setSelectedDate('')}
+              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+              <span>All Dates</span>
+            </button>
+          )}
+        </div>
+
+        <div className="text-slate-400 text-right">
+          Total TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong>
+        </div>
+      </div>
+
+      {/* Batches Table with Collapsible Drop Breakdown */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
+                <th className="py-4 px-4">Indent / Invoice</th>
+                <th className="py-4 px-4">Mixer No</th>
+                <th className="py-4 px-4">Grade</th>
+                <th className="py-4 px-4">TM Load Qty</th>
+                <th className="py-4 px-4">Drops (@ {plantMixerCapacity} m³)</th>
+                <th className="py-4 px-4">Start / End Time</th>
+                <th className="py-4 px-4">Cement Silo 1</th>
+                <th className="py-4 px-4">Cement Silo 2</th>
+                <th className="py-4 px-4">M-Sand 1 / 2</th>
+                <th className="py-4 px-4">20mm / 10mm</th>
+                <th className="py-4 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#121c2d] text-slate-200">
+              {filteredBatches.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="py-16 text-center text-slate-500 font-sans">
+                    No batch reports found for {currentSite}. Click “Create Batch Report” to add one.
+                  </td>
+                </tr>
+              ) : (
+                filteredBatches.map((b) => {
+                  const isExpanded = expandedBatchId === b.id;
+                  return (
+                    <React.Fragment key={b.id}>
+                      <tr className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-4 px-4">
+                          <div className="text-emerald-400 font-bold">{b.indentNo}</div>
+                          <div className="text-[10px] text-slate-400">{b.invoiceNo} • {b.date}</div>
+                        </td>
+                        <td className="py-4 px-4 text-amber-400 font-black">{b.vehicleNo}</td>
+                        <td className="py-4 px-4 text-cyan-300 font-bold">{b.mixGrade}</td>
+                        <td className="py-4 px-4 font-bold text-white text-sm">{b.batchQtyM3} m³</td>
+                        <td className="py-4 px-4">
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleDrops(e, b.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#070d1a] border border-[#1b273d] text-cyan-300 hover:text-white transition font-bold text-[11px] cursor-pointer"
+                          >
+                            <span>{b.totalBatchesCount} Drops</span>
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          </button>
+                        </td>
+                        <td className="py-4 px-4" onClick={(e) => e.stopPropagation()}>
+                          <div className="space-y-1 min-w-[138px]">
+                            <input
+                              type="text"
+                              value={b.startTime}
+                              onChange={(e) => handleStartTimeRowChange(b, e.target.value)}
+                              placeholder="Start Time"
+                              aria-label={`Start Time for ${b.indentNo}`}
+                              className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
+                            />
+                            <div
+                              title="Auto-calculated (+3.5 min per m³)"
+                              className="w-full px-2 py-1 bg-[#0b1322] border border-[#1b273d] rounded-lg text-[10px] text-emerald-300 font-bold"
+                            >
+                              {b.endTime}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-4 px-4 text-slate-300">
+                          {b.silo1ActualKg} kg <span className="text-[10px] text-slate-500">({b.silo1TargetKg})</span>
+                        </td>
+                        <td className="py-4 px-4 text-slate-300">
+                          {b.silo2ActualKg} kg <span className="text-[10px] text-slate-500">({b.silo2TargetKg})</span>
+                        </td>
+                        <td className="py-4 px-4 text-slate-300">
+                          {b.mSand1ActualKg} / {b.mSand2ActualKg}
+                        </td>
+                        <td className="py-4 px-4 text-slate-300">
+                          {b.agg20mmActualKg} / {b.agg10mmActualKg}
+                        </td>
+                        <td className="py-4 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintBatchDocket(b)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#121c2d] hover:bg-emerald-600 text-slate-300 hover:text-white transition font-bold text-xs cursor-pointer"
+                            title="Print Batch Report - Delivery"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Print Docket</span>
+                          </button>
+                        </td>
+                      </tr>
+
+                      {isExpanded && (
+                        <tr className="bg-[#070d1a]">
+                          <td colSpan={11} className="p-4 border-t border-[#1b273d]">
+                            <div className="bg-[#0b1322] border border-[#1e2d44] rounded-2xl p-4 space-y-4">
+                              <div className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-xl flex flex-wrap items-center justify-between text-xs font-mono gap-2">
+                                <div className="flex items-center gap-2">
+                                  <Layers className="w-4 h-4 text-cyan-400" />
+                                  <span className="font-bold text-white uppercase">
+                                    Linked Mix Design (1 m³ Standard Batching Target):
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3 text-slate-300 text-[11px]">
+                                  <span>Silo 1: <strong className="text-blue-400">{b.unitRecipe.silo1Kg} kg/m³</strong></span>
+                                  <span>Silo 2: <strong className="text-purple-400">{b.unitRecipe.silo2Kg} kg/m³</strong></span>
+                                  <span>M-Sand 1: <strong className="text-amber-400">{b.unitRecipe.mSand1Kg} kg/m³</strong></span>
+                                  <span>M-Sand 2: <strong className="text-amber-400">{b.unitRecipe.mSand2Kg} kg/m³</strong></span>
+                                  <span>20mm: <strong className="text-emerald-400">{b.unitRecipe.agg20mmKg} kg/m³</strong></span>
+                                  <span>10mm: <strong className="text-emerald-400">{b.unitRecipe.agg10mmKg} kg/m³</strong></span>
+                                  <span>Water: <strong className="text-cyan-400">{b.unitRecipe.waterLtr} L/m³</strong></span>
+                                  <span>Admixture: <strong className="text-rose-400">{b.unitRecipe.add1Gm} gm/m³</strong></span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">
+                                  Dropping Sequence ({b.totalBatchesCount} drops into TM {b.vehicleNo} @ {plantMixerCapacity} m³/drop) • Transporter: {b.transporterName}
+                                </span>
+                                <span className="text-[11px] text-slate-400">Total TM Volume: {b.batchQtyM3} m³</span>
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2 text-center text-xs">
+                                {b.drops.map((d) => (
+                                  <div key={d.batchIndex} className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-xl space-y-1">
+                                    <div className="text-[10px] text-emerald-400 font-bold uppercase">Drop #{d.batchIndex}</div>
+                                    <div className="text-sm font-extrabold text-white">{d.batchQtyM3} m³</div>
+                                    <div className="text-[10px] text-slate-400 pt-1 border-t border-[#131d2d] space-y-0.5 text-left font-mono">
+                                      <div>Silo 1: <strong className="text-blue-300">{d.silo1Kg} kg</strong></div>
+                                      <div>Silo 2: <strong className="text-purple-300">{d.silo2Kg} kg</strong></div>
+                                      <div>M-Sand 1: <strong className="text-amber-300">{d.mSand1Kg} kg</strong></div>
+                                      <div>M-Sand 2: <strong className="text-amber-300">{d.mSand2Kg} kg</strong></div>
+                                      <div>20mm: <strong className="text-emerald-300">{d.agg20mmKg} kg</strong></div>
+                                      <div>10mm: <strong className="text-emerald-300">{d.agg10mmKg} kg</strong></div>
+                                      <div>Water: <strong className="text-cyan-300">{d.waterLtr} L</strong></div>
+                                      <div>Add-1: <strong className="text-rose-300">{d.add1Gm} gm</strong></div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* MODAL: CREATE BATCH REPORT */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
               <div className="flex items-center gap-2">
-                <Plus className="w-5 h-5 text-emerald-600" />
-                <h2 className="text-base md:text-lg font-bold uppercase tracking-tight">
-                  Create Batch Report ({extractCleanSiteName(newSiteName)})
-                </h2>
+                <Plus className="w-5 h-5 text-emerald-400" />
+                <h4 className="text-sm font-bold text-white uppercase font-sans">
+                  Create Batch Report ({newSiteName || currentSite})
+                </h4>
               </div>
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveManualBatch} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleCreateBatchReport} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Site Name (Ongoing Site)
-                  </label>
-                  {ongoingSites.length > 0 ? (
-                    <select
-                      value={newSiteName}
-                      onChange={(e) => handleSelectOngoingSite(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold"
-                    >
-                      {ongoingSites.map((site, i) => (
-                        <option key={site.id || `${site.name}-${i}`} value={site.name}>
-                          {site.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={newSiteName}
-                      onChange={(e) => handleSelectOngoingSite(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold"
-                    />
-                  )}
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Site Name (Ongoing Site)</label>
+                  <select
+                    value={newSiteName}
+                    onChange={(e) => handleSelectOngoingSite(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none focus:border-emerald-500"
+                  >
+                    {ongoingSites.map(s => (
+                      <option key={s.name} value={s.name}>{s.name}</option>
+                    ))}
+                  </select>
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Customer / Client Name
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Client Name</label>
                   <input
                     type="text"
+                    required
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-medium"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Transit Mixer No. (TM)
-                  </label>
-                  {transitMixers.length > 0 ? (
-                    <select
-                      value={newVehicleNo}
-                      onChange={(e) => handleSelectTransitMixer(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-[#A8782C]"
-                    >
-                      {transitMixers.map((tm, i) => (
-                        <option key={tm.id || `${tm.vehicleNo}-${i}`} value={tm.vehicleNo}>
-                          {tm.vehicleNo} {tm.capacityM3 ? `(${tm.capacityM3} m³)` : ''}
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No. (TM)</label>
+                  <select
+                    value={newVehicleNo}
+                    onChange={(e) => handleSelectTmVehicle(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-emerald-500"
+                  >
+                    {tmFleet.length === 0 ? (
+                      <option value="">No TM found in Transit Mixer</option>
+                    ) : (
+                      tmFleet.map(tm => (
+                        <option key={tm.vehicleNo} value={tm.vehicleNo}>
+                          {tm.vehicleNo}{tm.capacityM3 ? ` (${tm.capacityM3} m³)` : ''}
                         </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={newVehicleNo}
-                      onChange={(e) => setNewVehicleNo(e.target.value)}
-                      required
-                      className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-[#A8782C]"
-                    />
-                  )}
+                      ))
+                    )}
+                  </select>
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    TM Load Qty (m³)
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
                   <input
                     type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={newVolumeM3}
-                    onChange={(e) => handleVolumeChange(e.target.value)}
+                    step="0.25"
+                    min="0.25"
                     required
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold"
+                    value={newVolumeM3}
+                    onChange={(e) => handleVolumeModalChange(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Recipe / Grade
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Recipe / Grade</label>
                   <select
                     value={newMixGrade}
                     onChange={(e) => setNewMixGrade(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-semibold text-[#365F91]"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   >
-                    <option value="M10">M10</option>
-                    <option value="M15">M15</option>
-                    <option value="M20">M20</option>
-                    <option value="M25">M25</option>
-                    <option value="M30">M30</option>
-                    <option value="M35">M35</option>
-                    <option value="M40">M40</option>
+                    {Object.keys(BILGI_QA_REV2_GGBS).map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Slump (mm)
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
                   <input
                     type="number"
                     value={newSlumpMm}
                     onChange={(e) => setNewSlumpMm(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Order No.
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Order / Invoice No.</label>
                   <input
                     type="text"
-                    value={newOrderNo}
-                    onChange={(e) => setNewOrderNo(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    required
+                    value={newInvoiceNo}
+                    onChange={(e) => setNewInvoiceNo(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Ticket No.
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Indent No.</label>
                   <input
                     type="text"
-                    value={newTicketNo}
-                    onChange={(e) => setNewTicketNo(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    value={newIndentNo}
+                    onChange={(e) => setNewIndentNo(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 outline-none focus:border-emerald-500"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Date
-                  </label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Date</label>
                   <input
                     type="date"
+                    required
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Driver Name
-                  </label>
-                  <input
-                    type="text"
-                    value={newDriverName}
-                    onChange={(e) => setNewDriverName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Start Time
-                  </label>
-                  <input
-                    type="text"
-                    value={newStartTime}
-                    onChange={(e) => handleStartTimeChange(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    End Time (+3.5 min / m³)
-                  </label>
-                  <input
-                    type="text"
-                    value={newEndTime}
-                    onChange={(e) => setNewEndTime(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-[#F5F7FA] dark:bg-slate-800/80 text-sm font-medium text-slate-700 dark:text-slate-200"
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
+                    <input
+                      type="text"
+                      value={newStartTime}
+                      onChange={(e) => handleStartTimeModalChange(e.target.value)}
+                      placeholder="e.g. 11:40:49 AM"
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-cyan-200 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+3.5m/m³)</label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={newEndTime}
+                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2 text-emerald-300 font-bold outline-none cursor-not-allowed"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#E2E8F0] dark:border-slate-800">
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
                   <span>Save Batch Report</span>
@@ -1827,49 +1543,82 @@ const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({
         </div>
       )}
 
-      {showMixerSettings && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Mixer Batch Capacity</h3>
+      {/* MODAL: EDIT PLANT MIXER CAPACITY */}
+      {isMixerCapModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-sm p-6 shadow-2xl relative font-mono space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
+              <div className="flex items-center gap-2">
+                <Settings className="w-5 h-5 text-cyan-400" />
+                <h4 className="text-sm font-bold text-white uppercase font-sans">
+                  Mixer Capacity
+                </h4>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowMixerSettings(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                onClick={() => setIsMixerCapModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
-                Pan / Mixer Capacity per Drop (m³)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0.25"
-                max="5"
-                value={tempCapInput}
-                onChange={(e) => setTempCapInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowMixerSettings(false)}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveMixerCapacity}
-                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-[#365F91] text-white"
-              >
-                Save
-              </button>
-            </div>
+
+            <form onSubmit={handleSaveMixerCap} className="space-y-4 text-xs">
+              <div>
+                <label className="text-slate-300 block mb-1.5 font-bold uppercase">
+                  Twin-Shaft / Pan Size (m³)
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.25"
+                  max="4.0"
+                  required
+                  value={tempMixerCap}
+                  onChange={(e) => setTempMixerCap(e.target.value)}
+                  className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-cyan-300 font-black text-sm focus:outline-none focus:border-cyan-500 font-mono"
+                  placeholder="e.g. 0.75"
+                />
+                <p className="text-[10px] text-slate-400 mt-1 font-sans">
+                  Sub-batches into the transit mixer will automatically scale based on this mixer capacity.
+                </p>
+              </div>
+
+              {/* Quick Select Buttons */}
+              <div className="flex gap-2">
+                {[0.5, 0.75, 1.0, 1.25].map(cap => (
+                  <button
+                    key={cap}
+                    type="button"
+                    onClick={() => setTempMixerCap(String(cap))}
+                    className={`flex-1 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition ${
+                      parseFloat(tempMixerCap) === cap
+                        ? 'bg-cyan-600 text-white border-cyan-500'
+                        : 'bg-[#070d1a] text-slate-300 border-[#1b273d] hover:border-slate-500'
+                    }`}
+                  >
+                    {cap} m³
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#1b273d]">
+                <button
+                  type="button"
+                  onClick={() => setIsMixerCapModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 shadow-lg shadow-cyan-600/20 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Update Mixer Size</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
