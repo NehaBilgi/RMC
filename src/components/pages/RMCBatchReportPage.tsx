@@ -149,16 +149,51 @@ const formatTimeHHMMSS12Hr = (dateObj: Date): string => {
   return `${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
 };
 
-const getDefaultTimingForIndex = (idx: number): BatchTiming => {
+const parseTime12HrToDate = (timeStr: string, baseDateStr?: string): Date | null => {
+  if (!timeStr) return null;
+  const trimmed = timeStr.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!match) return null;
+
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const seconds = match[3] ? parseInt(match[3], 10) : 0;
+  const meridiem = match[4] ? match[4].toUpperCase() : null;
+
+  if (minutes < 0 || minutes > 59 || seconds < 0 || seconds > 59) return null;
+
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiem === 'PM' && hours !== 12) hours += 12;
+    if (meridiem === 'AM' && hours === 12) hours = 0;
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+
+  const base = new Date();
+  if (baseDateStr && /^\d{4}-\d{2}-\d{2}$/.test(baseDateStr)) {
+    const [y, m, d] = baseDateStr.split('-').map(Number);
+    base.setFullYear(y, m - 1, d);
+  }
+  base.setHours(hours, minutes, seconds, 0);
+  return base;
+};
+
+const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr?: string): string => {
+  const startDate = parseTime12HrToDate(startStr, baseDateStr);
+  if (!startDate) return '';
+  const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
+  const durationMs = safeVol * 7.5 * 60 * 1000;
+  return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
+};
+
+const getDefaultTimingForIndex = (idx: number, volumeM3 = 8): BatchTiming => {
   const now = new Date();
   const minutesBack = 38 + idx * 15;
-  const durationMins = 12;
   const startObj = new Date(now.getTime() - minutesBack * 60 * 1000);
-  const endObj = new Date(startObj.getTime() + durationMins * 60 * 1000);
-  return {
-    startTime: formatTimeHHMMSS12Hr(startObj),
-    endTime: formatTimeHHMMSS12Hr(endObj)
-  };
+  const startTime = formatTimeHHMMSS12Hr(startObj);
+  const endTime = computeEndTimeFromStart(startTime, volumeM3);
+  return { startTime, endTime };
 };
 
 const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] => {
@@ -295,6 +330,7 @@ export const RMCBatchReportPage: React.FC = () => {
   const [tempMixerCap, setTempMixerCap] = useState<string>(String(plantMixerCapacity));
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
 
+  const initialTiming = getDefaultTimingForIndex(0, loadTransitMixersFromStorage()[0]?.capacityM3 || 8);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newSiteName, setNewSiteName] = useState<string>(getActiveSite());
   const [newClientName, setNewClientName] = useState<string>(getActiveSite());
@@ -305,8 +341,8 @@ export const RMCBatchReportPage: React.FC = () => {
   const [newIndentNo, setNewIndentNo] = useState('');
   const [newDate, setNewDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [newSlumpMm, setNewSlumpMm] = useState('120');
-  const [newStartTime, setNewStartTime] = useState(() => getDefaultTimingForIndex(0).startTime);
-  const [newEndTime, setNewEndTime] = useState(() => getDefaultTimingForIndex(0).endTime);
+  const [newStartTime, setNewStartTime] = useState(initialTiming.startTime);
+  const [newEndTime, setNewEndTime] = useState(initialTiming.endTime);
 
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -535,8 +571,14 @@ export const RMCBatchReportPage: React.FC = () => {
         const indentNo = inv.indentNo || `IND-${siteKey.slice(0, 3)}-${1001 + idx}`;
         const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${invoiceNo}-${idx}`;
         const timingKey = String(inv.id || invoiceNo);
-        const fallbackTiming = getDefaultTimingForIndex(idx);
+        const fallbackTiming = getDefaultTimingForIndex(idx, totalLoadVol);
         const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
+        const resolvedStart = storedTiming?.startTime ?? inv.startTime ?? fallbackTiming.startTime;
+        const resolvedEnd =
+          computeEndTimeFromStart(resolvedStart, totalLoadVol, inv.date) ||
+          storedTiming?.endTime ||
+          inv.endTime ||
+          fallbackTiming.endTime;
 
         const resolvedSite = extractCleanSiteName(inv.siteName || siteKey);
         const matchedSiteObj = sitesList.find(s => s.name === resolvedSite);
@@ -577,8 +619,8 @@ export const RMCBatchReportPage: React.FC = () => {
           add1ActualGm: add1Target,
           slumpMm: Number(inv.slumpMm) || 120,
           operator: 'adminbilgi',
-          startTime: storedTiming?.startTime ?? inv.startTime ?? fallbackTiming.startTime,
-          endTime: storedTiming?.endTime ?? inv.endTime ?? fallbackTiming.endTime
+          startTime: resolvedStart,
+          endTime: resolvedEnd
         };
       });
 
@@ -603,19 +645,21 @@ export const RMCBatchReportPage: React.FC = () => {
 
     const activeSiteObj = sitesList.find(s => s.name === currentSite) || sitesList[0];
     const firstTm = fleetList[0];
-    const timing = getDefaultTimingForIndex(0);
+    const initialVol = firstTm?.capacityM3 || 8;
+    const dateVal = new Date().toISOString().split('T')[0];
+    const timing = getDefaultTimingForIndex(0, initialVol);
 
     setNewSiteName(activeSiteObj?.name || currentSite);
     setNewClientName(activeSiteObj?.clientName || currentSite);
     setNewVehicleNo(firstTm?.vehicleNo || '');
     setNewMixGrade('M25');
-    setNewVolumeM3(String(firstTm?.capacityM3 || 8));
+    setNewVolumeM3(String(initialVol));
     setNewInvoiceNo(`INV-2026-${Math.floor(100 + Math.random() * 899)}`);
     setNewIndentNo(`IND-${(activeSiteObj?.name || currentSite).slice(0, 3)}-${1001 + batches.length}`);
-    setNewDate(new Date().toISOString().split('T')[0]);
+    setNewDate(dateVal);
     setNewSlumpMm('120');
     setNewStartTime(timing.startTime);
-    setNewEndTime(timing.endTime);
+    setNewEndTime(computeEndTimeFromStart(timing.startTime, initialVol, dateVal) || timing.endTime);
     setIsCreateModalOpen(true);
   };
 
@@ -634,7 +678,18 @@ export const RMCBatchReportPage: React.FC = () => {
     const foundTm = tmFleet.find(tm => tm.vehicleNo === cleanVeh);
     if (foundTm?.capacityM3) {
       setNewVolumeM3(String(foundTm.capacityM3));
+      setNewEndTime(computeEndTimeFromStart(newStartTime, foundTm.capacityM3, newDate));
     }
+  };
+
+  const handleStartTimeModalChange = (val: string) => {
+    setNewStartTime(val);
+    setNewEndTime(computeEndTimeFromStart(val, parseFloat(newVolumeM3) || 0, newDate));
+  };
+
+  const handleVolumeModalChange = (val: string) => {
+    setNewVolumeM3(val);
+    setNewEndTime(computeEndTimeFromStart(newStartTime, parseFloat(val) || 0, newDate));
   };
 
   const handleCreateBatchReport = (e: React.FormEvent) => {
@@ -643,12 +698,14 @@ export const RMCBatchReportPage: React.FC = () => {
     if (isNaN(vol) || vol <= 0) return;
 
     const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
+    const dateVal = newDate || new Date().toISOString().split('T')[0];
+    const computedEnd = computeEndTimeFromStart(newStartTime, vol, dateVal) || newEndTime.trim();
     const id = `MANUAL-${Date.now()}`;
     const entry: ManualBatchInput = {
       id,
       indentNo: newIndentNo.trim() || `IND-${targetSiteKey.slice(0, 3)}-${1001 + batches.length}`,
       invoiceNo: newInvoiceNo.trim() || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
-      date: newDate || new Date().toISOString().split('T')[0],
+      date: dateVal,
       siteName: targetSiteKey,
       clientName: newClientName.trim() || targetSiteKey,
       vehicleNo: newVehicleNo.trim().toUpperCase(),
@@ -656,7 +713,7 @@ export const RMCBatchReportPage: React.FC = () => {
       volumeM3: vol,
       slumpMm: Number(newSlumpMm) || 120,
       startTime: newStartTime.trim(),
-      endTime: newEndTime.trim()
+      endTime: computedEnd
     };
 
     try {
@@ -670,7 +727,7 @@ export const RMCBatchReportPage: React.FC = () => {
       const timings: Record<string, BatchTiming> = timingsRaw ? JSON.parse(timingsRaw) || {} : {};
       timings[id] = {
         startTime: entry.startTime || '',
-        endTime: entry.endTime || ''
+        endTime: computedEnd
       };
       localStorage.setItem(timingKey, JSON.stringify(timings));
     } catch {}
@@ -679,9 +736,13 @@ export const RMCBatchReportPage: React.FC = () => {
     loadBatchReports();
   };
 
-  const handleTimingChange = (batch: BatchRecord, field: 'startTime' | 'endTime', value: string) => {
+  const handleStartTimeRowChange = (batch: BatchRecord, value: string) => {
+    const autoEndTime = computeEndTimeFromStart(value, batch.batchQtyM3, batch.date) || batch.endTime;
+
     setBatches(prev =>
-      prev.map(item => (item.id === batch.id ? { ...item, [field]: value } : item))
+      prev.map(item =>
+        item.id === batch.id ? { ...item, startTime: value, endTime: autoEndTime } : item
+      )
     );
 
     try {
@@ -689,13 +750,9 @@ export const RMCBatchReportPage: React.FC = () => {
       const existingRaw = localStorage.getItem(storageKey);
       const existing: Record<string, BatchTiming> = existingRaw ? JSON.parse(existingRaw) || {} : {};
       const timingKey = batch.rawInvoiceId || batch.invoiceNo || batch.id;
-      const currentEntry = existing[timingKey] || {
-        startTime: batch.startTime,
-        endTime: batch.endTime
-      };
       existing[timingKey] = {
-        ...currentEntry,
-        [field]: value
+        startTime: value,
+        endTime: autoEndTime
       };
       localStorage.setItem(storageKey, JSON.stringify(existing));
     } catch {}
@@ -794,7 +851,8 @@ export const RMCBatchReportPage: React.FC = () => {
     });
 
     const startTimeStr = b.startTime || '';
-    const endTimeStr = b.endTime || '';
+    const endTimeStr =
+      computeEndTimeFromStart(startTimeStr, b.batchQtyM3, b.date) || b.endTime || '';
 
     const sumDrops = (selector: (d: SubBatchDrop) => number) =>
       b.drops.reduce((acc, d) => acc + selector(d), 0);
@@ -1247,23 +1305,21 @@ export const RMCBatchReportPage: React.FC = () => {
                           </button>
                         </td>
                         <td className="py-4 px-4" onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-1 min-w-[132px]">
+                          <div className="space-y-1 min-w-[138px]">
                             <input
                               type="text"
                               value={b.startTime}
-                              onChange={(e) => handleTimingChange(b, 'startTime', e.target.value)}
+                              onChange={(e) => handleStartTimeRowChange(b, e.target.value)}
                               placeholder="Start Time"
                               aria-label={`Start Time for ${b.indentNo}`}
                               className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
                             />
-                            <input
-                              type="text"
-                              value={b.endTime}
-                              onChange={(e) => handleTimingChange(b, 'endTime', e.target.value)}
-                              placeholder="End Time"
-                              aria-label={`End Time for ${b.indentNo}`}
-                              className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-emerald-200 outline-none"
-                            />
+                            <div
+                              title="Auto-calculated (+7.5 min per m³)"
+                              className="w-full px-2 py-1 bg-[#0b1322] border border-[#1b273d] rounded-lg text-[10px] text-emerald-300 font-bold"
+                            >
+                              {b.endTime}
+                            </div>
                           </div>
                         </td>
                         <td className="py-4 px-4 text-slate-300">
@@ -1423,7 +1479,7 @@ export const RMCBatchReportPage: React.FC = () => {
                     min="0.25"
                     required
                     value={newVolumeM3}
-                    onChange={(e) => setNewVolumeM3(e.target.value)}
+                    onChange={(e) => handleVolumeModalChange(e.target.value)}
                     className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -1483,17 +1539,18 @@ export const RMCBatchReportPage: React.FC = () => {
                     <input
                       type="text"
                       value={newStartTime}
-                      onChange={(e) => setNewStartTime(e.target.value)}
+                      onChange={(e) => handleStartTimeModalChange(e.target.value)}
+                      placeholder="e.g. 11:40:49 AM"
                       className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-cyan-200 outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time</label>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+7.5m/m³)</label>
                     <input
                       type="text"
+                      readOnly
                       value={newEndTime}
-                      onChange={(e) => setNewEndTime(e.target.value)}
-                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-emerald-200 outline-none focus:border-emerald-500"
+                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2 text-emerald-300 font-bold outline-none cursor-not-allowed"
                     />
                   </div>
                 </div>
