@@ -742,7 +742,6 @@ export const BillingRMC: React.FC = () => {
       } catch {}
     }
 
-    // Build header GSTIN & Contact line based on whether GST is applied
     const headerGstinAndContact = [
       isGstActive ? `Company GSTIN: <strong>${compProfile.gstin}</strong>` : '',
       companyContactNumbers ? `Contact: <strong>${companyContactNumbers}</strong>` : ''
@@ -772,7 +771,7 @@ export const BillingRMC: React.FC = () => {
             th { background: #0f172a; color: #ffffff; font-size: 9px; font-weight: bold; text-transform: uppercase; padding: 6px 8px; text-align: left; border: 1px solid #0f172a; }
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
-            .summary-section { display: flex; justify-content: space-between; margin-bottom: 25px; }
+            .summary-section { display: flex; justify-content: ${isGstActive ? 'space-between' : 'flex-end'}; margin-bottom: 25px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 8px; background: #f8fafc; font-size: 9px; }
             .totals-box { width: 42%; border: 1px solid #cbd5e1; }
             .totals-row { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
@@ -863,13 +862,15 @@ export const BillingRMC: React.FC = () => {
         </table>
 
         <div class="summary-section">
-          <div class="bank-box">
-            <strong>COMPANY REMITTANCE BANK ACCOUNT:</strong><br/>
-            Bank Name: ${compProfile.bankName}<br/>
-            Account Name: ${compProfile.accountName}<br/>
-            Account Number: ${compProfile.accountNo}<br/>
-            IFSC / Swift: ${compProfile.ifscSwift} | Branch: ${compProfile.branch}
-          </div>
+          ${isGstActive ? `
+            <div class="bank-box">
+              <strong>COMPANY REMITTANCE BANK ACCOUNT:</strong><br/>
+              Bank Name: ${compProfile.bankName}<br/>
+              Account Name: ${compProfile.accountName}<br/>
+              Account Number: ${compProfile.accountNo}<br/>
+              IFSC / Swift: ${compProfile.ifscSwift} | Branch: ${compProfile.branch}
+            </div>
+          ` : ''}
           <div class="totals-box">
             <div class="totals-row"><span>Taxable Subtotal:</span><span>₹${Math.round(taxableVal).toLocaleString('en-IN')}</span></div>
             ${isGstActive ? `
