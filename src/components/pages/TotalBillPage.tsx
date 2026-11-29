@@ -281,7 +281,9 @@ export const TotalBillPage: React.FC = () => {
       const targetId = item.id || item.originalData?.id;
       const savedTrips = JSON.parse(localStorage.getItem(`concrete360_site_haulage_trips_${currentSiteKey}`) || '[]');
       const updatedTrips = savedTrips.filter((t: any) => t.id !== item.id && t.id !== item.originalData?.id);
-      localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
+      cloudStorage.runWithoutCloudQueue(() => {
+        localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
+      });
       
       if (supabase && targetId) {
         await (supabase as any).from('haulage_trips').delete().eq('id', targetId);
@@ -311,8 +313,11 @@ export const TotalBillPage: React.FC = () => {
           targetTrip = {
             ...t,
             date: tripData.trip_date,
+            tripDate: tripData.trip_date,
             vehicle: selectedVehicleNo,
+            vehicleNumber: selectedVehicleNo,
             pumpType: tripData.pump_type,
+            materialName: tripData.pump_type || 'Pump Rental',
             rentAmount: tripData.rent,
             totalAmount: totalAmount
           };
@@ -324,8 +329,11 @@ export const TotalBillPage: React.FC = () => {
       targetTrip = {
         id: 'TRIP-' + Date.now(),
         date: tripData.trip_date,
+        tripDate: tripData.trip_date,
         vehicle: selectedVehicleNo,
+        vehicleNumber: selectedVehicleNo,
         rawMaterial: 'Pump Rental',
+        materialName: tripData.pump_type || 'Pump Rental',
         pumpType: tripData.pump_type,
         rentAmount: tripData.rent,
         totalAmount: totalAmount
@@ -333,7 +341,9 @@ export const TotalBillPage: React.FC = () => {
       updatedTrips = [targetTrip, ...savedTrips];
     }
 
-    localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
+    });
 
     if (supabase && targetTrip) {
       await (supabase as any).from('haulage_trips').upsert({
@@ -347,6 +357,7 @@ export const TotalBillPage: React.FC = () => {
         brass_per_trip: 0,
         rate_per_brass: targetTrip.rentAmount,
         total_amount: targetTrip.totalAmount,
+        raw_data: targetTrip,
         updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
       await cloudStorage.pullFromCloud();
