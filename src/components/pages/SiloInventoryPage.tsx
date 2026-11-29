@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Database,
   Plus,
+  Minus,
   Trash2,
   Pencil,
   Printer,
@@ -30,6 +31,7 @@ export interface SiloInwardEntry {
   remarks?: string;
   deviceId?: string;
   siteName?: string;
+  entryType?: 'INWARD' | 'DEDUCTION';
 }
 
 const SILO_ENTRIES_STORAGE_KEY = 'concrete360_silo_inward_entries';
@@ -107,6 +109,7 @@ export const SiloInventoryPage: React.FC = () => {
   });
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'INWARD' | 'DEDUCTION'>('INWARD');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [filterSilo, setFilterSilo] = useState<'ALL' | 'SILO_1_CEMENT' | 'SILO_2_GGBS'>('ALL');
@@ -162,39 +165,42 @@ export const SiloInventoryPage: React.FC = () => {
     setSilo(selected);
     if (!editingEntryId) {
       if (selected === 'SILO_1_CEMENT') {
-        setQuantityMT(30);
+        setQuantityMT(modalMode === 'DEDUCTION' ? 1 : 30);
         setRatePerTon(6800);
       } else {
-        setQuantityMT(30);
+        setQuantityMT(modalMode === 'DEDUCTION' ? 1 : 30);
         setRatePerTon(3800);
       }
     }
   };
 
-  const handleOpenAddModal = () => {
+  const handleOpenAddModal = (mode: 'INWARD' | 'DEDUCTION' = 'INWARD') => {
+    setModalMode(mode);
     setEditingEntryId(null);
     setDate(new Date().toISOString().split('T')[0]);
     setSilo('SILO_1_CEMENT');
-    setSupplierName('');
+    setSupplierName(mode === 'DEDUCTION' ? 'Site / Batch Usage Reduction' : '');
     setVehicleOrChallanNo('');
-    setQuantityMT(30);
+    setQuantityMT(mode === 'DEDUCTION' ? 1 : 30);
     setRatePerTon(6800);
     setRemarks('');
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (entry: SiloInwardEntry) => {
+    const isDeduction = entry.entryType === 'DEDUCTION' || Number(entry.quantityKg) < 0;
+    setModalMode(isDeduction ? 'DEDUCTION' : 'INWARD');
     setEditingEntryId(entry.id);
     setDate(entry.date || new Date().toISOString().split('T')[0]);
     setSilo(entry.silo);
     setSupplierName(entry.supplierName || '');
     setVehicleOrChallanNo(entry.vehicleOrChallanNo === 'N/A' ? '' : (entry.vehicleOrChallanNo || ''));
-    setQuantityMT(Number(((Number(entry.quantityKg) || 0) / 1000).toFixed(2)));
+    setQuantityMT(Number((Math.abs(Number(entry.quantityKg) || 0) / 1000).toFixed(2)));
     const derivedRatePerTon =
       Number(entry.ratePerKg) > 0
         ? Math.round(Number(entry.ratePerKg) * 1000)
-        : Number(entry.quantityKg) > 0
-          ? Math.round(((Number(entry.totalAmount) || 0) / Number(entry.quantityKg)) * 1000)
+        : Math.abs(Number(entry.quantityKg)) > 0
+          ? Math.round((Math.abs(Number(entry.totalAmount) || 0) / Math.abs(Number(entry.quantityKg))) * 1000)
           : entry.silo === 'SILO_1_CEMENT'
             ? 6800
             : 3800;
@@ -203,7 +209,6 @@ export const SiloInventoryPage: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  // Separate inward entries per device when in DEVICE_SEPARATE mode
   const scopedInwardEntries = useMemo(() => {
     if (calculationScope === 'ALL_SITES') return inwardEntries;
     const exactDevice = inwardEntries.filter((e) => e.deviceId === deviceId);
@@ -214,16 +219,30 @@ export const SiloInventoryPage: React.FC = () => {
   const inwardSummary = useMemo(() => {
     let silo1InwardKg = 0;
     let silo1PurchaseExpense = 0;
+    let silo1ManualDeductedKg = 0;
     let silo2InwardKg = 0;
     let silo2PurchaseExpense = 0;
+    let silo2ManualDeductedKg = 0;
 
     scopedInwardEntries.forEach((entry) => {
+      const rawKg = Number(entry.quantityKg) || 0;
+      const amt = Number(entry.totalAmount) || 0;
+      const isDed = entry.entryType === 'DEDUCTION' || rawKg < 0;
+
       if (entry.silo === 'SILO_1_CEMENT') {
-        silo1InwardKg += Number(entry.quantityKg) || 0;
-        silo1PurchaseExpense += Number(entry.totalAmount) || 0;
+        if (isDed) {
+          silo1ManualDeductedKg += Math.abs(rawKg);
+        } else {
+          silo1InwardKg += rawKg;
+          silo1PurchaseExpense += amt;
+        }
       } else {
-        silo2InwardKg += Number(entry.quantityKg) || 0;
-        silo2PurchaseExpense += Number(entry.totalAmount) || 0;
+        if (isDed) {
+          silo2ManualDeductedKg += Math.abs(rawKg);
+        } else {
+          silo2InwardKg += rawKg;
+          silo2PurchaseExpense += amt;
+        }
       }
     });
 
@@ -233,18 +252,19 @@ export const SiloInventoryPage: React.FC = () => {
     return {
       silo1InwardKg,
       silo1PurchaseExpense: Math.round(silo1PurchaseExpense),
+      silo1ManualDeductedKg: Math.round(silo1ManualDeductedKg),
       avgSilo1RatePerKg,
       silo2InwardKg,
       silo2PurchaseExpense: Math.round(silo2PurchaseExpense),
+      silo2ManualDeductedKg: Math.round(silo2ManualDeductedKg),
       avgSilo2RatePerKg,
       totalPurchaseExpense: Math.round(silo1PurchaseExpense + silo2PurchaseExpense),
     };
   }, [scopedInwardEntries]);
 
-  // Separate calculation per device & site, and reduced/deducted stock balance
   const consumptionSummary = useMemo(() => {
-    let totalCementUsedKg = 0;
-    let totalGgbsUsedKg = 0;
+    let invoiceCementUsedKg = 0;
+    let invoiceGgbsUsedKg = 0;
     let totalBatchedVolumeM3 = 0;
 
     const separateUnits: Record<
@@ -285,14 +305,15 @@ export const SiloInventoryPage: React.FC = () => {
 
               const includeInScope =
                 calculationScope === 'ALL_SITES' ||
-                (activeSiteName
-                  ? siteKey.trim().toLowerCase() === activeSiteName.trim().toLowerCase()
-                  : invDevice === deviceId);
+                invDevice === deviceId ||
+                invDevice === 'UNASSIGNED-DEVICE' ||
+                (activeSiteName &&
+                  siteKey.trim().toLowerCase() === activeSiteName.trim().toLowerCase());
 
               if (includeInScope) {
                 totalBatchedVolumeM3 += vol;
-                totalCementUsedKg += usedC;
-                totalGgbsUsedKg += usedG;
+                invoiceCementUsedKg += usedC;
+                invoiceGgbsUsedKg += usedG;
               }
 
               if (!separateUnits[unitKey]) {
@@ -318,10 +339,9 @@ export const SiloInventoryPage: React.FC = () => {
       }
     } catch {}
 
-    const cementUsedRounded = Math.round(totalCementUsedKg);
-    const ggbsUsedRounded = Math.round(totalGgbsUsedKg);
+    const cementUsedRounded = Math.round(invoiceCementUsedKg + inwardSummary.silo1ManualDeductedKg);
+    const ggbsUsedRounded = Math.round(invoiceGgbsUsedKg + inwardSummary.silo2ManualDeductedKg);
 
-    // Reduced / remaining balance after deducting consumed quantities
     const silo1LeftKg = inwardSummary.silo1InwardKg - cementUsedRounded;
     const silo2LeftKg = inwardSummary.silo2InwardKg - ggbsUsedRounded;
 
@@ -343,12 +363,16 @@ export const SiloInventoryPage: React.FC = () => {
 
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    const qtyKg = Math.round((Number(quantityMT) || 0) * 1000);
+    const absQtyKg = Math.round((Number(quantityMT) || 0) * 1000);
     const rateTon = Number(ratePerTon) || 0;
     const rateKg = rateTon / 1000;
-    const totalAmt = Math.round((Number(quantityMT) || 0) * rateTon);
+    const absAmt = Math.round((Number(quantityMT) || 0) * rateTon);
 
-    if (qtyKg <= 0) return;
+    if (absQtyKg <= 0) return;
+
+    const isDeduction = modalMode === 'DEDUCTION';
+    const signedQtyKg = isDeduction ? -absQtyKg : absQtyKg;
+    const signedAmt = isDeduction ? 0 : absAmt;
 
     const existingEntry = editingEntryId
       ? inwardEntries.find((i) => String(i.id) === String(editingEntryId))
@@ -361,14 +385,19 @@ export const SiloInventoryPage: React.FC = () => {
       silo,
       supplierName:
         supplierName.trim() ||
-        (silo === 'SILO_1_CEMENT' ? 'OPC 53 Bulker Supply' : 'JSW / Local GGBS Supply'),
+        (isDeduction
+          ? 'Manual Usage Reduction'
+          : silo === 'SILO_1_CEMENT'
+            ? 'OPC 53 Bulker Supply'
+            : 'JSW / Local GGBS Supply'),
       vehicleOrChallanNo: vehicleOrChallanNo.trim().toUpperCase() || 'N/A',
-      quantityKg: qtyKg,
+      quantityKg: signedQtyKg,
       ratePerKg: Number(rateKg.toFixed(2)),
-      totalAmount: totalAmt,
+      totalAmount: signedAmt,
       remarks: remarks.trim(),
       deviceId: existingEntry?.deviceId || deviceId,
       siteName: existingEntry?.siteName || activeSiteName || undefined,
+      entryType: isDeduction ? 'DEDUCTION' : 'INWARD',
     };
 
     const updated = editingEntryId
@@ -410,9 +439,9 @@ export const SiloInventoryPage: React.FC = () => {
     setVehicleOrChallanNo('');
     setRemarks('');
     showToast(
-      `${editingEntryId ? 'Updated' : 'Added'} ${(qtyKg / 1000).toFixed(2)} MT in ${
-        silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'
-      } (${deviceId})`
+      `${isDeduction ? 'Reduced' : editingEntryId ? 'Updated' : 'Added'} ${(absQtyKg / 1000).toFixed(2)} MT ${
+        isDeduction ? 'from' : 'in'
+      } ${silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'}`
     );
   };
 
@@ -437,7 +466,7 @@ export const SiloInventoryPage: React.FC = () => {
       await cloudStorage.pullFromCloud();
     }
 
-    showToast('Deleted silo inward entry');
+    showToast('Deleted silo entry');
   };
 
   const filteredEntries = useMemo(() => {
@@ -470,21 +499,23 @@ export const SiloInventoryPage: React.FC = () => {
       .join('');
 
     const ledgerRows = filteredEntries
-      .map(
-        (entry, i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${formatDateDDMMYYYY(entry.date)}</td>
-          <td><strong>${entry.silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'}</strong></td>
-          <td>${entry.supplierName}</td>
-          <td>${entry.vehicleOrChallanNo}</td>
-          <td>${entry.deviceId || deviceId}</td>
-          <td class="right">${(entry.quantityKg / 1000).toFixed(2)} MT (${entry.quantityKg.toLocaleString('en-IN')} kg)</td>
-          <td class="right">₹${(entry.ratePerKg * 1000).toLocaleString('en-IN')} / MT</td>
-          <td class="right"><strong>₹${entry.totalAmount.toLocaleString('en-IN')}</strong></td>
-        </tr>
-      `
-      )
+      .map((entry, i) => {
+        const isDed = entry.entryType === 'DEDUCTION' || Number(entry.quantityKg) < 0;
+        const absKg = Math.abs(Number(entry.quantityKg) || 0);
+        return `
+          <tr>
+            <td>${i + 1}</td>
+            <td>${formatDateDDMMYYYY(entry.date)}</td>
+            <td><strong>${entry.silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'}</strong></td>
+            <td>${entry.supplierName}</td>
+            <td>${entry.vehicleOrChallanNo}</td>
+            <td>${entry.deviceId || deviceId}</td>
+            <td class="right">${isDed ? '−' : '+'}${(absKg / 1000).toFixed(2)} MT (${absKg.toLocaleString('en-IN')} kg)</td>
+            <td class="right">₹${(entry.ratePerKg * 1000).toLocaleString('en-IN')} / MT</td>
+            <td class="right"><strong>₹${entry.totalAmount.toLocaleString('en-IN')}</strong></td>
+          </tr>
+        `;
+      })
       .join('');
 
     win.document.write(`
@@ -520,7 +551,7 @@ export const SiloInventoryPage: React.FC = () => {
               <tr>
                 <th>Storage Silo</th>
                 <th class="right">Total Inward Stock</th>
-                <th class="right">Total Consumed</th>
+                <th class="right">Total Used / Reduced</th>
                 <th class="right">Balance Left in Silo</th>
                 <th class="right">Total Inward Expense</th>
                 <th class="right">Consumed Material Cost</th>
@@ -565,14 +596,14 @@ export const SiloInventoryPage: React.FC = () => {
               : ''
           }
 
-          <div class="section-title">3. Silo Inward Purchase & Unload Ledger</div>
+          <div class="section-title">3. Silo Stock & Reduction Ledger</div>
           <table>
             <thead>
               <tr>
                 <th>#</th>
                 <th>Date</th>
                 <th>Silo</th>
-                <th>Supplier</th>
+                <th>Supplier / Reason</th>
                 <th>Vehicle / Challan</th>
                 <th>Device ID</th>
                 <th class="right">Quantity</th>
@@ -581,7 +612,7 @@ export const SiloInventoryPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              ${ledgerRows || '<tr><td colspan="9" style="text-align:center;">No inward entries recorded.</td></tr>'}
+              ${ledgerRows || '<tr><td colspan="9" style="text-align:center;">No entries recorded.</td></tr>'}
             </tbody>
           </table>
           <script>window.print();</script>
@@ -647,7 +678,16 @@ export const SiloInventoryPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={handleOpenAddModal}
+            onClick={() => handleOpenAddModal('DEDUCTION')}
+            className="px-4 py-2.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <Minus className="w-4 h-4 stroke-[3]" />
+            <span>Reduce Usage</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenAddModal('INWARD')}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer transition active:scale-95"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
@@ -826,7 +866,7 @@ export const SiloInventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Filter Tabs & Inward Ledger Table */}
+      {/* Filter Tabs & Ledger Table */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
         <div className="p-4 border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3 bg-[#070d1a]">
           <div className="flex items-center gap-2">
@@ -841,12 +881,12 @@ export const SiloInventoryPage: React.FC = () => {
                     : 'bg-[#0b1322] text-slate-400 hover:text-white border border-[#1b273d]'
                 }`}
               >
-                {tab === 'ALL' ? 'All Silo Purchases' : tab === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53)' : 'Silo 2 (GGBS)'}
+                {tab === 'ALL' ? 'All Silo Entries' : tab === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53)' : 'Silo 2 (GGBS)'}
               </button>
             ))}
           </div>
           <span className="text-xs text-slate-400">
-            Showing <strong className="text-white">{filteredEntries.length}</strong> inward stock entries ({calculationScope === 'DEVICE_SEPARATE' ? deviceId : 'All Sites'})
+            Showing <strong className="text-white">{filteredEntries.length}</strong> entries ({calculationScope === 'DEVICE_SEPARATE' ? deviceId : 'All Sites'})
           </span>
         </div>
 
@@ -856,8 +896,8 @@ export const SiloInventoryPage: React.FC = () => {
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
                 <th className="py-4 px-5">Date</th>
                 <th className="py-4 px-5">Silo / Material</th>
-                <th className="py-4 px-5">Supplier & Challan</th>
-                <th className="py-4 px-5">Inward Qty</th>
+                <th className="py-4 px-5">Supplier / Reason & Challan</th>
+                <th className="py-4 px-5">Qty Change</th>
                 <th className="py-4 px-5">Rate / MT</th>
                 <th className="py-4 px-5">Total Expense</th>
                 <th className="py-4 px-5 text-right">Action</th>
@@ -867,80 +907,94 @@ export const SiloInventoryPage: React.FC = () => {
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-14 text-center text-slate-500 font-sans">
-                    No silo inward stock entries recorded yet. Click "+ Add Silo Stock / Expense" to log cement or GGBS deliveries.
+                    No silo entries recorded yet. Click "+ Add Silo Stock / Expense" or "Reduce Usage".
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry, idx) => (
-                  <tr key={entry.id || `silo-row-${idx}`} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-4 px-5 font-bold text-slate-300">{formatDateDDMMYYYY(entry.date)}</td>
-                    <td className="py-4 px-5">
-                      <span
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
-                          entry.silo === 'SILO_1_CEMENT'
-                            ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
-                            : 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
-                        }`}
-                      >
-                        {entry.silo === 'SILO_1_CEMENT' ? 'SILO 1 • OPC 53 CEMENT' : 'SILO 2 • GGBS'}
-                      </span>
-                    </td>
-                    <td className="py-4 px-5 font-sans">
-                      <div className="font-bold text-white">{entry.supplierName}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">
-                        Challan / Bulker: {entry.vehicleOrChallanNo} • Device: {entry.deviceId || deviceId}
-                        {entry.remarks ? ` • ${entry.remarks}` : ''}
-                      </div>
-                    </td>
-                    <td className="py-4 px-5 font-bold text-cyan-300">
-                      {(entry.quantityKg / 1000).toFixed(2)} MT{' '}
-                      <span className="text-[10px] text-slate-400">({entry.quantityKg.toLocaleString('en-IN')} kg)</span>
-                    </td>
-                    <td className="py-4 px-5">₹{(entry.ratePerKg * 1000).toLocaleString('en-IN')}</td>
-                    <td className="py-4 px-5 font-extrabold text-emerald-400">
-                      ₹{entry.totalAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-4 px-5 text-right">
-                      <div className="inline-flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditModal(entry)}
-                          className="text-slate-400 hover:text-cyan-400 p-1.5 transition cursor-pointer"
-                          title="Edit Inward Entry"
-                          aria-label={`Edit ${entry.supplierName}`}
+                filteredEntries.map((entry, idx) => {
+                  const isDed = entry.entryType === 'DEDUCTION' || Number(entry.quantityKg) < 0;
+                  const absKg = Math.abs(Number(entry.quantityKg) || 0);
+                  return (
+                    <tr key={entry.id || `silo-row-${idx}`} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-4 px-5 font-bold text-slate-300">{formatDateDDMMYYYY(entry.date)}</td>
+                      <td className="py-4 px-5">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                            entry.silo === 'SILO_1_CEMENT'
+                              ? 'bg-blue-500/10 text-blue-400 border border-blue-500/30'
+                              : 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
+                          }`}
                         >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteEntry(entry.id, idx)}
-                          className="text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
-                          title="Delete Inward Entry"
-                          aria-label={`Delete ${entry.supplierName}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          {entry.silo === 'SILO_1_CEMENT' ? 'SILO 1 • OPC 53 CEMENT' : 'SILO 2 • GGBS'}
+                        </span>
+                      </td>
+                      <td className="py-4 px-5 font-sans">
+                        <div className="font-bold text-white">{entry.supplierName}</div>
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          Challan / Bulker: {entry.vehicleOrChallanNo} • Device: {entry.deviceId || deviceId}
+                          {entry.remarks ? ` • ${entry.remarks}` : ''}
+                        </div>
+                      </td>
+                      <td className={`py-4 px-5 font-bold ${isDed ? 'text-amber-400' : 'text-cyan-300'}`}>
+                        {isDed ? '−' : '+'}{(absKg / 1000).toFixed(2)} MT{' '}
+                        <span className="text-[10px] text-slate-400">({absKg.toLocaleString('en-IN')} kg)</span>
+                      </td>
+                      <td className="py-4 px-5">₹{(entry.ratePerKg * 1000).toLocaleString('en-IN')}</td>
+                      <td className="py-4 px-5 font-extrabold text-emerald-400">
+                        ₹{entry.totalAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-4 px-5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditModal(entry)}
+                            className="text-slate-400 hover:text-cyan-400 p-1.5 transition cursor-pointer"
+                            title="Edit Entry"
+                            aria-label={`Edit ${entry.supplierName}`}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteEntry(entry.id, idx)}
+                            className="text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
+                            title="Delete Entry"
+                            aria-label={`Delete ${entry.supplierName}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Add / Edit Silo Inward Stock / Expense Modal */}
+      {/* Add / Reduce Silo Stock Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-5 font-mono">
             <div className="flex items-center justify-between border-b border-[#1b273d] pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  {editingEntryId ? <Pencil className="w-4 h-4 text-cyan-400" /> : <PackagePlus className="w-4 h-4" />}
+                  {modalMode === 'DEDUCTION' ? (
+                    <Minus className="w-4 h-4 text-amber-400" />
+                  ) : editingEntryId ? (
+                    <Pencil className="w-4 h-4 text-cyan-400" />
+                  ) : (
+                    <PackagePlus className="w-4 h-4" />
+                  )}
                 </div>
                 <h3 className="text-sm font-black text-white uppercase font-sans">
-                  {editingEntryId ? 'Edit Silo Stock & Expense' : 'Log Silo Stock & Expense'}
+                  {modalMode === 'DEDUCTION'
+                    ? 'Reduce Silo Cement / GGBS Usage'
+                    : editingEntryId
+                      ? 'Edit Silo Stock & Expense'
+                      : 'Log Silo Stock & Expense'}
                 </h3>
               </div>
               <button
@@ -956,6 +1010,33 @@ export const SiloInventoryPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveEntry} className="space-y-4 text-xs">
+              {!editingEntryId && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalMode('INWARD')}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                      modalMode === 'INWARD'
+                        ? 'bg-blue-600/20 border-blue-500 text-blue-300'
+                        : 'bg-[#070d1a] border-[#1b273d] text-slate-400'
+                    }`}
+                  >
+                    + Add Stock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalMode('DEDUCTION')}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                      modalMode === 'DEDUCTION'
+                        ? 'bg-amber-600/20 border-amber-500 text-amber-300'
+                        : 'bg-[#070d1a] border-[#1b273d] text-slate-400'
+                    }`}
+                  >
+                    − Reduce / Deduct Usage
+                  </button>
+                </div>
+              )}
+
               <div>
                 <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1.5">Select Target Silo</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -988,7 +1069,7 @@ export const SiloInventoryPage: React.FC = () => {
                 <div>
                   <label className="text-slate-300 font-bold uppercase text-[10px] flex items-center gap-1 mb-1">
                     <Calendar className="w-3 h-3 text-cyan-400" />
-                    <span>Unload Date</span>
+                    <span>Date</span>
                   </label>
                   <input
                     type="date"
@@ -999,7 +1080,7 @@ export const SiloInventoryPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1">Bulker / Challan No</label>
+                  <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1">Bulker / Challan / Ref</label>
                   <input
                     type="text"
                     placeholder="e.g. KA28B1234"
@@ -1011,10 +1092,18 @@ export const SiloInventoryPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1">Supplier / Brand Name</label>
+                <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1">
+                  {modalMode === 'DEDUCTION' ? 'Reason / Site Name' : 'Supplier / Brand Name'}
+                </label>
                 <input
                   type="text"
-                  placeholder={silo === 'SILO_1_CEMENT' ? 'e.g. UltraTech / Dalmia OPC 53' : 'e.g. JSW GGBS'}
+                  placeholder={
+                    modalMode === 'DEDUCTION'
+                      ? 'e.g. Batching Adjustment / Site Usage'
+                      : silo === 'SILO_1_CEMENT'
+                        ? 'e.g. UltraTech / Dalmia OPC 53'
+                        : 'e.g. JSW GGBS'
+                  }
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
                   className="w-full px-3 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none font-sans"
@@ -1027,7 +1116,7 @@ export const SiloInventoryPage: React.FC = () => {
                   <input
                     type="number"
                     step="0.01"
-                    min="0.1"
+                    min="0.01"
                     required
                     value={quantityMT}
                     onChange={(e) => setQuantityMT(e.target.value === '' ? '' : Number(e.target.value))}
@@ -1042,7 +1131,7 @@ export const SiloInventoryPage: React.FC = () => {
                   <input
                     type="number"
                     step="any"
-                    min="1"
+                    min="0"
                     required
                     value={ratePerTon}
                     onChange={(e) => setRatePerTon(e.target.value === '' ? '' : Number(e.target.value))}
@@ -1055,9 +1144,13 @@ export const SiloInventoryPage: React.FC = () => {
               </div>
 
               <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl flex items-center justify-between">
-                <span className="text-slate-400 font-bold">Total Purchase Expense:</span>
-                <span className="text-base font-black text-emerald-400">
-                  ₹{Math.round((Number(quantityMT) || 0) * (Number(ratePerTon) || 0)).toLocaleString('en-IN')}
+                <span className="text-slate-400 font-bold">
+                  {modalMode === 'DEDUCTION' ? 'Stock Reduction:' : 'Total Purchase Expense:'}
+                </span>
+                <span className={`text-base font-black ${modalMode === 'DEDUCTION' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  {modalMode === 'DEDUCTION'
+                    ? `−${(Number(quantityMT) || 0).toFixed(2)} MT (${Math.round((Number(quantityMT) || 0) * 1000).toLocaleString('en-IN')} kg)`
+                    : `₹${Math.round((Number(quantityMT) || 0) * (Number(ratePerTon) || 0)).toLocaleString('en-IN')}`}
                 </span>
               </div>
 
@@ -1074,9 +1167,17 @@ export const SiloInventoryPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer"
+                  className={`px-5 py-2.5 text-white font-bold rounded-xl shadow-lg cursor-pointer ${
+                    modalMode === 'DEDUCTION'
+                      ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/30'
+                      : 'bg-blue-600 hover:bg-blue-500 shadow-blue-600/30'
+                  }`}
                 >
-                  {editingEntryId ? 'Update Silo Entry' : 'Save Silo Entry'}
+                  {modalMode === 'DEDUCTION'
+                    ? 'Confirm Reduction'
+                    : editingEntryId
+                      ? 'Update Silo Entry'
+                      : 'Save Silo Entry'}
                 </button>
               </div>
             </form>
