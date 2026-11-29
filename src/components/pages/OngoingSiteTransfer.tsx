@@ -266,12 +266,14 @@ export const OngoingSiteTransfer: React.FC = () => {
           location: siteObj.location,
           supervisor: siteObj.supervisor,
           client_name: siteObj.clientName,
+          phone: siteObj.phone || '',
           gstin: siteObj.gstin,
           scope: siteObj.detail,
           assigned_fleet: siteObj.assignedFleet || 4,
           status: 'active',
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
+      await cloudStorage.pullFromCloud();
     } catch (err) {
       console.warn('Supabase site upsert skipped:', err);
     }
@@ -389,12 +391,15 @@ export const OngoingSiteTransfer: React.FC = () => {
     const updated = latestList.filter(s => extractCleanSiteName(s.name || s.siteName || s.id) !== targetName);
 
     setSites(updated);
-    localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(updated));
-    localStorage.setItem('concrete360_sites', JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(updated));
+      localStorage.setItem('concrete360_sites', JSON.stringify(updated));
+    });
 
     if (supabase) {
       try {
         await (supabase as any).from('sites').delete().or(`id.eq.${targetName},name.eq.${targetName}`);
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
 
