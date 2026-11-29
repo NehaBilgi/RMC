@@ -117,18 +117,18 @@ export const TransitMixerPage: React.FC = () => {
 
     try {
       const siteRaw = localStorage.getItem(siteSpecificKey);
-      if (siteRaw) {
+      if (siteRaw !== null) {
         const parsed = JSON.parse(siteRaw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           setMixers(parsed);
           return;
         }
       }
 
       const globalRaw = localStorage.getItem(globalKey);
-      if (globalRaw) {
+      if (globalRaw !== null) {
         const parsed = JSON.parse(globalRaw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           setMixers(parsed);
           return;
         }
@@ -147,12 +147,14 @@ export const TransitMixerPage: React.FC = () => {
     const handleSync = () => loadMixers();
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
 
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -219,7 +221,9 @@ export const TransitMixerPage: React.FC = () => {
     }
     if (window.confirm('Are you sure you want to remove this Transit Mixer from the site fleet?')) {
       const updated = mixers.filter(m => m.id !== id);
-      saveToStorage(updated);
+      cloudStorage.runWithoutCloudQueue(() => {
+        saveToStorage(updated);
+      });
 
       if (supabase) {
         await (supabase as any).from('transit_mixers').delete().eq('id', id);
@@ -251,7 +255,9 @@ export const TransitMixerPage: React.FC = () => {
         isActive: formData.status !== 'Inactive',
         siteKey: currentSiteKey
       } : m);
-      saveToStorage(updated);
+      cloudStorage.runWithoutCloudQueue(() => {
+        saveToStorage(updated);
+      });
 
       if (supabase) {
         const target = updated.find(m => m.id === editingMixerId);
@@ -287,7 +293,9 @@ export const TransitMixerPage: React.FC = () => {
         notes: formData.notes,
         siteKey: currentSiteKey
       };
-      saveToStorage([newMixer, ...mixers]);
+      cloudStorage.runWithoutCloudQueue(() => {
+        saveToStorage([newMixer, ...mixers]);
+      });
 
       if (supabase) {
         await (supabase as any).from('transit_mixers').upsert({
