@@ -292,6 +292,7 @@ export const SiteMeasurementStudio: React.FC<Props> = ({
   const [editingItem, setEditingItem] = useState<ConcreteItem | null>(null);
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud();
     loadRegisteredSites();
     const siteKey = getActiveSiteKey();
     setCurrentSiteKey(siteKey);
@@ -308,10 +309,16 @@ export const SiteMeasurementStudio: React.FC<Props> = ({
     };
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('concrete360_cloud_synced', handleSiteSwitch);
+    window.addEventListener('concrete360_measurement_updated', handleSiteSwitch);
     window.addEventListener('storage', handleSiteSwitch);
+    window.addEventListener('focus', handleSiteSwitch);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('concrete360_cloud_synced', handleSiteSwitch);
+      window.removeEventListener('concrete360_measurement_updated', handleSiteSwitch);
       window.removeEventListener('storage', handleSiteSwitch);
+      window.removeEventListener('focus', handleSiteSwitch);
     };
   }, [isModalOpen]);
 
@@ -785,26 +792,28 @@ export const SiteMeasurementStudio: React.FC<Props> = ({
       updatedTargetList = [itemToSave, ...existingTargetList];
     }
 
-    try {
-      localStorage.setItem(targetStorageKey, JSON.stringify(updatedTargetList));
-      saveDimensionsBackup(cleanTargetKey, updatedTargetList);
-      if (updatedTargetList.length > 0 && updatedTargetList[0].mixGrade) {
-        localStorage.setItem(`concrete360_active_mix_grade_${cleanTargetKey}`, updatedTargetList[0].mixGrade);
-      }
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(targetStorageKey, JSON.stringify(updatedTargetList));
+        saveDimensionsBackup(cleanTargetKey, updatedTargetList);
+        if (updatedTargetList.length > 0 && updatedTargetList[0].mixGrade) {
+          localStorage.setItem(`concrete360_active_mix_grade_${cleanTargetKey}`, updatedTargetList[0].mixGrade);
+        }
+      } catch {}
 
-    if (cleanTargetKey !== activeKey) {
-      if (editingItem) {
-        const remainingCurrent = readStoredMeasurements(activeKey).filter(it => it.id !== editingItem.id);
-        setItems(remainingCurrent);
-        try {
-          localStorage.setItem(`concrete360_advanced_measurements_${activeKey}`, JSON.stringify(remainingCurrent));
-        } catch {}
+      if (cleanTargetKey !== activeKey) {
+        if (editingItem) {
+          const remainingCurrent = readStoredMeasurements(activeKey).filter(it => it.id !== editingItem.id);
+          setItems(remainingCurrent);
+          try {
+            localStorage.setItem(`concrete360_advanced_measurements_${activeKey}`, JSON.stringify(remainingCurrent));
+          } catch {}
+        }
+      } else {
+        setCurrentSiteKey(cleanTargetKey);
+        setItems(updatedTargetList);
       }
-    } else {
-      setCurrentSiteKey(cleanTargetKey);
-      setItems(updatedTargetList);
-    }
+    });
 
     window.dispatchEvent(new CustomEvent('concrete360_measurement_updated', { detail: updatedTargetList }));
     setIsModalOpen(false);
@@ -824,10 +833,11 @@ export const SiteMeasurementStudio: React.FC<Props> = ({
           volume_m3: itemToSave.volumeM3,
           remarks: itemToSave.breakdownText,
           date: itemToSave.date,
+          raw_data: itemToSave,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
-        await cloudStorage.pushAllLocalToCloud();
-        // Re-assert dimensions backup after cloud push so local dimensions stay intact
+        await cloudStorage.pullFromCloud();
+        // Re-assert dimensions backup after cloud pull so local dimensions stay intact
         saveDimensionsBackup(cleanTargetKey, updatedTargetList);
       } catch {}
     }
@@ -842,19 +852,22 @@ export const SiteMeasurementStudio: React.FC<Props> = ({
       const activeKey = getActiveSiteKey();
       const nextItems = readStoredMeasurements(activeKey).filter((it) => it.id !== id);
       setItems(nextItems);
-      try {
-        localStorage.setItem(`concrete360_advanced_measurements_${activeKey}`, JSON.stringify(nextItems));
-        const backupRaw = localStorage.getItem(`concrete360_dimensions_backup_${activeKey}`);
-        if (backupRaw) {
-          const backupMap = JSON.parse(backupRaw);
-          delete backupMap[id];
-          localStorage.setItem(`concrete360_dimensions_backup_${activeKey}`, JSON.stringify(backupMap));
-        }
-        window.dispatchEvent(new CustomEvent('concrete360_measurement_updated', { detail: nextItems }));
-      } catch {}
+      cloudStorage.runWithoutCloudQueue(() => {
+        try {
+          localStorage.setItem(`concrete360_advanced_measurements_${activeKey}`, JSON.stringify(nextItems));
+          const backupRaw = localStorage.getItem(`concrete360_dimensions_backup_${activeKey}`);
+          if (backupRaw) {
+            const backupMap = JSON.parse(backupRaw);
+            delete backupMap[id];
+            localStorage.setItem(`concrete360_dimensions_backup_${activeKey}`, JSON.stringify(backupMap));
+          }
+        } catch {}
+      });
+      window.dispatchEvent(new CustomEvent('concrete360_measurement_updated', { detail: nextItems }));
       if (supabase) {
         try {
           await (supabase as any).from('site_measurements').delete().eq('id', id);
+          await cloudStorage.pullFromCloud();
         } catch {}
       }
     }
