@@ -442,7 +442,9 @@ export const RMCBatchReportPage: React.FC = () => {
         const parsedP = JSON.parse(savedProf);
         compProfile = {
           name: parsedP.name || compProfile.name,
-          address: parsedP.address || compProfile.address
+          address: String(parsedP.address || '').toUpperCase().includes('VIJAYAPURA')
+            ? 'VIJAYAPURA'
+            : (parsedP.address || 'VIJAYAPURA')
         };
       }
     } catch {}
@@ -493,34 +495,19 @@ export const RMCBatchReportPage: React.FC = () => {
       return `
         <tr>
           <td>${d.batchQtyM3.toFixed(2)}</td>
-          <td>${a20Set}</td>
-          <td>${d.agg20mmKg}</td>
-          <td>0.0</td>
-          <td>${s1Set}</td>
-          <td>${d.mSand1Kg}</td>
-          <td>0.0</td>
-          <td>${s2Set}</td>
-          <td>${d.mSand2Kg}</td>
-          <td>0.0</td>
-          <td>${a10Set}</td>
-          <td>${d.agg10mmKg}</td>
-          <td>0.0</td>
-          <td>${c1Set}</td>
-          <td>${d.silo1Kg}</td>
-          <td>${c2Set}</td>
-          <td>${d.silo2Kg}</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
-          <td>${wSet}</td>
-          <td>${d.waterLtr}</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
-          <td>0</td>
+          <td></td>
+          <td>${a20Set}</td><td>${d.agg20mmKg}</td><td>0.0</td>
+          <td>${s1Set}</td><td>${d.mSand1Kg}</td><td>0.0</td>
+          <td>${s2Set}</td><td>${d.mSand2Kg}</td><td>0.0</td>
+          <td>${a10Set}</td><td>${d.agg10mmKg}</td><td>0.0</td>
+          <td>${c1Set}</td><td>${d.silo1Kg}</td>
+          <td>${c2Set}</td><td>${d.silo2Kg}</td>
+          <td>0</td><td>0</td>
+          <td>0</td><td>0</td>
+          <td>${wSet}</td><td>${d.waterLtr}</td><td>0</td>
+          <td>0</td><td>0</td>
+          <td>0</td><td>0</td>
+          <td>0</td><td>0</td>
         </tr>
       `;
     }).join('');
