@@ -42,6 +42,35 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const writeMixesToLocalStorage = (siteKey: string, updatedMixes: Record<string, MixRecipe>) => {
+  localStorage.setItem(`concrete360_mixes_${siteKey}_GGBS`, JSON.stringify(updatedMixes));
+  localStorage.setItem('concrete360_mixes_GGBS', JSON.stringify(updatedMixes));
+  localStorage.setItem(`concrete360_admixture_mode_${siteKey}`, 'GGBS');
+  localStorage.setItem('concrete360_admixture_mode', 'GGBS');
+
+  const arr = Object.values(updatedMixes).map(m => ({
+    grade: m.grade,
+    code: m.grade,
+    admixtureMode: 'GGBS',
+    siteKey,
+    cementKgPerM3: m.cementKg,
+    flyAshKgPerM3: 0,
+    ggbsKgPerM3: m.mineralAdmixtureKg,
+    mineralAdmixtureKg: m.mineralAdmixtureKg,
+    waterLitresPerM3: m.waterLitres,
+    mSandKgPerM3: m.mSandKg,
+    agg20mmKgPerM3: m.agg20mmKg,
+    agg10mmKgPerM3: m.agg10mmKg,
+    admixtureKgPerM3: m.admixtureKg,
+    totalDensity: m.totalDensity
+  }));
+
+  localStorage.setItem('concrete360_mix_designs', JSON.stringify(arr));
+  localStorage.setItem(`concrete360_mix_designs_${siteKey}`, JSON.stringify(arr));
+  window.dispatchEvent(new CustomEvent('concrete360_mix_designs_updated', { detail: arr }));
+  window.dispatchEvent(new CustomEvent('concrete360_mix_updated', { detail: { siteKey, mixes: updatedMixes } }));
+};
+
 export const MixDesignModule: React.FC = () => {
   const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
     try {
@@ -84,10 +113,12 @@ export const MixDesignModule: React.FC = () => {
 
   const getInitialMixes = (site: string): Record<string, MixRecipe> => {
     try {
-      const saved = localStorage.getItem(getSiteMixKey(site));
+      const saved = localStorage.getItem(getSiteMixKey(site)) || localStorage.getItem('concrete360_mixes_GGBS');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+          return { ...BILGI_QA_REV2_GGBS, ...parsed };
+        }
       }
     } catch {}
     return { ...BILGI_QA_REV2_GGBS };
@@ -98,6 +129,49 @@ export const MixDesignModule: React.FC = () => {
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editForm, setEditForm] = useState<any>(mixes['M35'] || BILGI_QA_REV2_GGBS['M35']);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const pullMixesFromSupabase = async (site: string) => {
+    if (!supabase || isEditing) return;
+    try {
+      const { data, error } = await (supabase as any)
+        .from('mix_designs')
+        .select('*');
+
+      if (error || !Array.isArray(data) || data.length === 0) return;
+
+      const base = getInitialMixes(site);
+      const merged: Record<string, MixRecipe> = { ...base };
+
+      // Prefer site-specific rows first, then fallback to global grade rows
+      const siteRows = data.filter(
+        (row: any) => extractCleanSiteName(row.site_name || row.site_key || '') === site
+      );
+      const rowsToApply = siteRows.length > 0 ? siteRows : data;
+
+      rowsToApply.forEach((row: any) => {
+        const g = String(row.grade || '').toUpperCase();
+        if (!g || !BILGI_QA_REV2_GGBS[g]) return;
+        const fb = BILGI_QA_REV2_GGBS[g];
+        merged[g] = {
+          grade: g,
+          targetMpa: Number(row.target_mpa ?? fb.targetMpa),
+          wcr: Number(row.wcr ?? fb.wcr),
+          cementKg: Number(row.cement_kg ?? fb.cementKg),
+          mineralAdmixtureKg: Number(row.mineral_admixture_kg ?? fb.mineralAdmixtureKg),
+          waterLitres: Number(row.water_litres ?? fb.waterLitres),
+          mSandKg: Number(row.m_sand_kg ?? fb.mSandKg),
+          agg20mmKg: Number(row.agg_20mm_kg ?? fb.agg20mmKg),
+          agg10mmKg: Number(row.agg_10mm_kg ?? fb.agg10mmKg),
+          admixtureKg: Number(row.admixture_kg ?? fb.admixtureKg),
+          totalDensity: Number(row.total_density ?? fb.totalDensity)
+        };
+      });
+
+      setMixes(merged);
+      writeMixesToLocalStorage(site, merged);
+      setEditForm(merged[activeGrade] || BILGI_QA_REV2_GGBS[activeGrade]);
+    } catch {}
+  };
 
   const syncActiveState = () => {
     if (isEditing) return;
@@ -120,9 +194,20 @@ export const MixDesignModule: React.FC = () => {
       localStorage.setItem('concrete360_admixture_mode', 'GGBS');
     } catch {}
 
+    void pullMixesFromSupabase(currentSiteKey);
+
+    const handleCloudSync = () => {
+      syncActiveState();
+      void pullMixesFromSupabase(getActiveSiteKey());
+    };
+
     window.addEventListener('concrete360_site_switched', syncActiveState);
+    window.addEventListener('concrete360_cloud_synced', handleCloudSync);
+    window.addEventListener('storage', syncActiveState);
     return () => {
       window.removeEventListener('concrete360_site_switched', syncActiveState);
+      window.removeEventListener('concrete360_cloud_synced', handleCloudSync);
+      window.removeEventListener('storage', syncActiveState);
     };
   }, [activeGrade, isEditing, currentSiteKey]);
 
@@ -189,34 +274,13 @@ export const MixDesignModule: React.FC = () => {
     setIsEditing(false);
 
     try {
-      localStorage.setItem(getSiteMixKey(currentSiteKey), JSON.stringify(updatedMixes));
-      localStorage.setItem(getSiteModeKey(currentSiteKey), 'GGBS');
-      localStorage.setItem('concrete360_admixture_mode', 'GGBS');
-
-      const arr = Object.values(updatedMixes).map(m => ({
-        grade: m.grade,
-        code: m.grade,
-        admixtureMode: 'GGBS',
-        siteKey: currentSiteKey,
-        cementKgPerM3: m.cementKg,
-        flyAshKgPerM3: 0,
-        ggbsKgPerM3: m.mineralAdmixtureKg,
-        mineralAdmixtureKg: m.mineralAdmixtureKg,
-        waterLitresPerM3: m.waterLitres,
-        mSandKgPerM3: m.mSandKg,
-        agg20mmKgPerM3: m.agg20mmKg,
-        agg10mmKgPerM3: m.agg10mmKg,
-        admixtureKgPerM3: m.admixtureKg,
-        totalDensity: m.totalDensity
-      }));
-
-      localStorage.setItem('concrete360_mix_designs', JSON.stringify(arr));
-      localStorage.setItem(`concrete360_mix_designs_${currentSiteKey}`, JSON.stringify(arr));
-      window.dispatchEvent(new CustomEvent('concrete360_mix_designs_updated', { detail: arr }));
+      writeMixesToLocalStorage(currentSiteKey, updatedMixes);
     } catch {}
 
     if (supabase) {
-      await (supabase as any).from('mix_designs').upsert({
+      const payload = {
+        id: `${currentSiteKey}_${finalForm.grade}`,
+        site_name: currentSiteKey,
         grade: finalForm.grade,
         target_mpa: finalForm.targetMpa,
         wcr: finalForm.wcr,
@@ -230,22 +294,70 @@ export const MixDesignModule: React.FC = () => {
         total_density: finalForm.totalDensity,
         mode: 'GGBS',
         updated_at: new Date().toISOString()
-      }, { onConflict: 'grade' });
-      await cloudStorage.pullFromCloud();
+      };
+
+      const { error } = await (supabase as any)
+        .from('mix_designs')
+        .upsert(payload, { onConflict: 'id' });
+
+      // Fallback if table only has a unique constraint on `grade`
+      if (error) {
+        await (supabase as any)
+          .from('mix_designs')
+          .upsert({
+            grade: finalForm.grade,
+            target_mpa: finalForm.targetMpa,
+            wcr: finalForm.wcr,
+            cement_kg: finalForm.cementKg,
+            mineral_admixture_kg: finalForm.mineralAdmixtureKg,
+            water_litres: finalForm.waterLitres,
+            m_sand_kg: finalForm.mSandKg,
+            agg_20mm_kg: finalForm.agg20mmKg,
+            agg_10mm_kg: finalForm.agg10mmKg,
+            admixture_kg: finalForm.admixtureKg,
+            total_density: finalForm.totalDensity,
+            mode: 'GGBS',
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'grade' });
+      }
+
+      void cloudStorage.pullFromCloud();
     }
 
-    setSuccessMessage(`Mix design for ${activeGrade} saved successfully!`);
+    setSuccessMessage(`Mix design for ${activeGrade} saved & synced!`);
     setTimeout(() => setSuccessMessage(null), 3000);
   };
 
-  const handleForceResetAll = () => {
+  const handleForceResetAll = async () => {
     if (!canModifyMixes) return;
     if (window.confirm(`Reset all grade proportions to Bilgi QA Cards (Rev. 2) for ${currentSiteKey}?`)) {
       const freshMixes = { ...BILGI_QA_REV2_GGBS };
       setMixes(freshMixes);
-      localStorage.setItem(getSiteMixKey(currentSiteKey), JSON.stringify(freshMixes));
+      writeMixesToLocalStorage(currentSiteKey, freshMixes);
       setEditForm(freshMixes[activeGrade]);
       setIsEditing(false);
+
+      if (supabase) {
+        const rows = Object.values(freshMixes).map(m => ({
+          id: `${currentSiteKey}_${m.grade}`,
+          site_name: currentSiteKey,
+          grade: m.grade,
+          target_mpa: m.targetMpa,
+          wcr: m.wcr,
+          cement_kg: m.cementKg,
+          mineral_admixture_kg: m.mineralAdmixtureKg,
+          water_litres: m.waterLitres,
+          m_sand_kg: m.mSandKg,
+          agg_20mm_kg: m.agg20mmKg,
+          agg_10mm_kg: m.agg10mmKg,
+          admixture_kg: m.admixtureKg,
+          total_density: m.totalDensity,
+          mode: 'GGBS',
+          updated_at: new Date().toISOString()
+        }));
+        await (supabase as any).from('mix_designs').upsert(rows, { onConflict: 'id' });
+      }
+
       setSuccessMessage('Successfully loaded Bilgi Buildcon RMC QA Cards (Rev. 2)!');
       setTimeout(() => setSuccessMessage(null), 3500);
     }
@@ -267,7 +379,7 @@ export const MixDesignModule: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleForceResetAll}
+            onClick={() => void handleForceResetAll()}
             className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-amber-400 hover:text-white bg-amber-500/10 hover:bg-amber-600/30 border border-amber-500/30 transition flex items-center gap-1.5 cursor-pointer"
             title="Reload Bilgi QA Rev. 2 Card Proportions"
           >
