@@ -403,14 +403,21 @@ export const TotalBillPage: React.FC = () => {
       accountNumber: '9449817122',
       ifscSwift: 'KKBK0008324',
       ifsc: 'KKBK0008324',
-      branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101'
+      branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101',
+      nonGstBankName: '',
+      nonGstAccountName: '',
+      nonGstAccountNo: '',
+      nonGstIfscSwift: '',
+      nonGstBranch: ''
     };
 
     try {
       const savedProf = localStorage.getItem('concrete360_company_profile');
       const savedPhones = localStorage.getItem('concrete360_company_phones');
+      const savedNonGstRaw = localStorage.getItem('concrete360_non_gst_bank');
       const parsedP = savedProf ? JSON.parse(savedProf) : {};
       const parsedPhones = savedPhones ? JSON.parse(savedPhones) : {};
+      const parsedNonGst = savedNonGstRaw ? JSON.parse(savedNonGstRaw) : {};
 
       compProfile = {
         ...compProfile,
@@ -424,6 +431,31 @@ export const TotalBillPage: React.FC = () => {
           parsedP.phoneSecondary ||
           parsedP.phone_secondary ||
           parsedPhones.phoneSecondary ||
+          '',
+        nonGstBankName:
+          parsedP.nonGstBankName ||
+          parsedP.non_gst_bank_name ||
+          parsedNonGst.nonGstBankName ||
+          '',
+        nonGstAccountName:
+          parsedP.nonGstAccountName ||
+          parsedP.non_gst_account_name ||
+          parsedNonGst.nonGstAccountName ||
+          '',
+        nonGstAccountNo:
+          parsedP.nonGstAccountNo ||
+          parsedP.non_gst_account_no ||
+          parsedNonGst.nonGstAccountNo ||
+          '',
+        nonGstIfscSwift:
+          parsedP.nonGstIfscSwift ||
+          parsedP.non_gst_ifsc_swift ||
+          parsedNonGst.nonGstIfscSwift ||
+          '',
+        nonGstBranch:
+          parsedP.nonGstBranch ||
+          parsedP.non_gst_branch ||
+          parsedNonGst.nonGstBranch ||
           ''
       };
     } catch {}
@@ -433,8 +465,27 @@ export const TotalBillPage: React.FC = () => {
       .filter(Boolean)
       .join(' / ');
 
-    const resolvedAccountNo = compProfile.accountNo || compProfile.accountNumber || '9449817122';
-    const resolvedIfsc = compProfile.ifscSwift || compProfile.ifsc || 'KKBK0008324';
+    const activeBank = isGstBill
+      ? {
+          title: 'COMPANY REMITTANCE BANK ACCOUNT:',
+          bankName: compProfile.bankName,
+          accountName: compProfile.accountName,
+          accountNo: compProfile.accountNo || compProfile.accountNumber || '',
+          ifscSwift: compProfile.ifscSwift || compProfile.ifsc || '',
+          branch: compProfile.branch
+        }
+      : {
+          title: 'NON-GST REMITTANCE BANK ACCOUNT:',
+          bankName: compProfile.nonGstBankName,
+          accountName: compProfile.nonGstAccountName,
+          accountNo: compProfile.nonGstAccountNo,
+          ifscSwift: compProfile.nonGstIfscSwift,
+          branch: compProfile.nonGstBranch
+        };
+
+    const hasRemittanceBank = Boolean(
+      activeBank.bankName || activeBank.accountName || activeBank.accountNo || activeBank.ifscSwift || activeBank.branch
+    );
 
     const headerGstinAndContact = [
       isGstBill && compProfile.gstin ? `Company GSTIN: <strong>${compProfile.gstin}</strong>` : '',
@@ -464,7 +515,7 @@ export const TotalBillPage: React.FC = () => {
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .bottom-section { display: flex; justify-content: ${isGstBill ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 20px; margin-top: 15px; }
+            .bottom-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 20px; margin-top: 15px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 10px; background: #f8fafc; font-size: 10px; }
             .totals-box { width: 42%; border: 1px solid #cbd5e1; }
             .totals-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
@@ -527,13 +578,13 @@ export const TotalBillPage: React.FC = () => {
           </table>
 
           <div class="bottom-section">
-            ${isGstBill ? `
+            ${hasRemittanceBank ? `
               <div class="bank-box">
-                <div style="font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px;">COMPANY REMITTANCE BANK ACCOUNT:</div>
-                <div>Bank Name: <strong>${compProfile.bankName}</strong></div>
-                <div>Account Name: <strong>${compProfile.accountName}</strong></div>
-                <div>Account Number: <strong>${resolvedAccountNo}</strong></div>
-                <div>IFSC / Swift: <strong>${resolvedIfsc}</strong> | Branch: ${compProfile.branch}</div>
+                <div style="font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px;">${activeBank.title}</div>
+                ${activeBank.bankName ? `<div>Bank Name: <strong>${activeBank.bankName}</strong></div>` : ''}
+                ${activeBank.accountName ? `<div>Account Name: <strong>${activeBank.accountName}</strong></div>` : ''}
+                ${activeBank.accountNo ? `<div>Account Number: <strong>${activeBank.accountNo}</strong></div>` : ''}
+                ${(activeBank.ifscSwift || activeBank.branch) ? `<div>${activeBank.ifscSwift ? `IFSC / Swift: <strong>${activeBank.ifscSwift}</strong>` : ''}${(activeBank.ifscSwift && activeBank.branch) ? ' | ' : ''}${activeBank.branch ? `Branch: ${activeBank.branch}` : ''}</div>` : ''}
               </div>
             ` : ''}
 
