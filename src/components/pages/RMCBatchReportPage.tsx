@@ -16,6 +16,7 @@ import {
   Trash2,
   Sliders
 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
 type AdmixtureMode = 'GGBS' | 'PCE';
@@ -744,36 +745,45 @@ export const RMCBatchReportPage: React.FC = () => {
     setIsCreateModalOpen(true);
   };
 
-  const handleDeleteBatchReport = (b: BatchRecord) => {
+  const handleDeleteBatchReport = async (b: BatchRecord) => {
     if (!window.confirm(`Delete batch report ${b.indentNo} (${b.invoiceNo})?`)) return;
 
     const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
-    try {
-      const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
-      const existingRaw = localStorage.getItem(storageKey);
-      const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
-      const updated = existing.filter(item => {
-        const matchesId = item.id && String(item.id) === b.sourceId;
-        const matchesInvoice = item.invoiceNo === b.invoiceNo && item.date === b.date;
-        return !(matchesId || matchesInvoice);
-      });
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
+        const existingRaw = localStorage.getItem(storageKey);
+        const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+        const updated = existing.filter(item => {
+          const matchesId = item.id && String(item.id) === b.sourceId;
+          const matchesInvoice = item.invoiceNo === b.invoiceNo && item.date === b.date;
+          return !(matchesId || matchesInvoice);
+        });
+        localStorage.setItem(storageKey, JSON.stringify(updated));
 
-      const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
-      const timingsRaw = localStorage.getItem(timingKey);
-      if (timingsRaw) {
-        const timings: Record<string, BatchTiming> = JSON.parse(timingsRaw) || {};
-        delete timings[b.sourceId];
-        delete timings[b.invoiceNo];
-        delete timings[b.id];
-        localStorage.setItem(timingKey, JSON.stringify(timings));
-      }
-    } catch {}
+        const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
+        const timingsRaw = localStorage.getItem(timingKey);
+        if (timingsRaw) {
+          const timings: Record<string, BatchTiming> = JSON.parse(timingsRaw) || {};
+          delete timings[b.sourceId];
+          delete timings[b.invoiceNo];
+          delete timings[b.id];
+          localStorage.setItem(timingKey, JSON.stringify(timings));
+        }
+      } catch {}
+    });
 
     if (expandedBatchId === b.id) {
       setExpandedBatchId(null);
     }
     loadBatchReports();
+
+    if (supabase && b.sourceId) {
+      try {
+        await (supabase as any).from('batch_reports').delete().eq('id', b.sourceId);
+        await cloudStorage.pullFromCloud();
+      } catch {}
+    }
   };
 
   const handleSelectOngoingSite = (selectedName: string) => {
@@ -805,7 +815,7 @@ export const RMCBatchReportPage: React.FC = () => {
     setNewEndTime(computeEndTimeFromStart(newStartTime, parseFloat(val) || 0, newDate));
   };
 
-  const handleCreateBatchReport = (e: React.FormEvent) => {
+  const handleCreateBatchReport = async (e: React.FormEvent) => {
     e.preventDefault();
     const vol = parseFloat(newVolumeM3);
     if (isNaN(vol) || vol <= 0) return;
@@ -829,26 +839,30 @@ export const RMCBatchReportPage: React.FC = () => {
       endTime: computedEnd
     };
 
-    try {
-      const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
-      const existingRaw = localStorage.getItem(storageKey);
-      const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
+        const existingRaw = localStorage.getItem(storageKey);
+        const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
 
-      if (editingBatch) {
-        const nextList = existing.map(item => (String(item.id) === editingBatch.sourceId ? entry : item));
-        localStorage.setItem(storageKey, JSON.stringify(nextList));
-        if (editingBatch.siteKey !== targetSiteKey) {
-          const oldKey = `concrete360_manual_batch_reports_${editingBatch.siteKey}`;
-          const oldRaw = localStorage.getItem(oldKey);
-          if (oldRaw) {
-            const oldList: ManualBatchInput[] = JSON.parse(oldRaw) || [];
-            localStorage.setItem(oldKey, JSON.stringify(oldList.filter(item => String(item.id) !== editingBatch.sourceId)));
+        if (editingBatch) {
+          const nextList = existing.map(item => (String(item.id) === editingBatch.sourceId ? entry : item));
+          localStorage.setItem(storageKey, JSON.stringify(nextList));
+          if (editingBatch.siteKey !== targetSiteKey) {
+            const oldKey = `concrete360_manual_batch_reports_${editingBatch.siteKey}`;
+            const oldRaw = localStorage.getItem(oldKey);
+            if (oldRaw) {
+              const oldList: ManualBatchInput[] = JSON.parse(oldRaw) || [];
+              localStorage.setItem(oldKey, JSON.stringify(oldList.filter(item => String(item.id) !== editingBatch.sourceId)));
+            }
           }
+        } else {
+          localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
         }
-      } else {
-        localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
-      }
+      } catch {}
+    });
 
+    try {
       const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
       const timingsRaw = localStorage.getItem(timingKey);
       const timings: Record<string, BatchTiming> = timingsRaw ? JSON.parse(timingsRaw) || {} : {};
@@ -866,6 +880,28 @@ export const RMCBatchReportPage: React.FC = () => {
     setEditingBatch(null);
     setIsCreateModalOpen(false);
     loadBatchReports();
+
+    if (supabase) {
+      try {
+        await (supabase as any).from('batch_reports').upsert({
+          id: entry.id,
+          site_name: targetSiteKey,
+          indent_no: entry.indentNo || '',
+          invoice_no: entry.invoiceNo,
+          date: entry.date,
+          client_name: entry.clientName,
+          vehicle_no: entry.vehicleNo,
+          mix_grade: entry.mixGrade,
+          volume_m3: entry.volumeM3,
+          slump_mm: entry.slumpMm || 120,
+          start_time: entry.startTime || '',
+          end_time: entry.endTime || '',
+          raw_data: entry,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
+      } catch {}
+    }
   };
 
   const handleStartTimeRowChange = (batch: BatchRecord, value: string) => {
@@ -902,11 +938,13 @@ export const RMCBatchReportPage: React.FC = () => {
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_batch_reports_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_batch_reports_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
