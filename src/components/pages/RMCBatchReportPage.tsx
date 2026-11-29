@@ -93,6 +93,24 @@ const DEFAULT_BATCH_MIX_DESIGNS: Record<string, BatchMixRecipe> = {
     agg10mmKg: 455,
     waterLitres: 148,
     admixtureGm: 2800
+  },
+  M45: {
+    cementKg: 410,
+    mineralAdmixtureKg: 90,
+    mSandKg: 745,
+    agg20mmKg: 680,
+    agg10mmKg: 460,
+    waterLitres: 145,
+    admixtureGm: 3100
+  },
+  M50: {
+    cementKg: 430,
+    mineralAdmixtureKg: 100,
+    mSandKg: 720,
+    agg20mmKg: 685,
+    agg10mmKg: 465,
+    waterLitres: 142,
+    admixtureGm: 3400
   }
 };
 
@@ -1332,7 +1350,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
-                <th className="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">ADJ.</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
@@ -1891,7 +1909,7 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL: BATCH MIX DESIGN (OWN MIX DESIGN) */}
+      {/* MODAL: BATCH MIX DESIGN (M10 TO M50) */}
       {isMixModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
