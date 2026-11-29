@@ -182,7 +182,7 @@ const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr
   const startDate = parseTime12HrToDate(startStr, baseDateStr);
   if (!startDate) return '';
   const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
-  const durationMs = safeVol * 3.5 * 60 * 1000;
+  const durationMs = safeVol * 4 * 60 * 1000;
   return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
 };
 
@@ -505,7 +505,6 @@ export const RMCBatchReportPage: React.FC = () => {
         const recipe = getLinkedMixDesign(siteKey, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
 
-        // Divide M-Sand into two parts (M-Sand 1 + M-Sand 2)
         const mSand1Unit = Number((recipe.mSand / 2).toFixed(1));
         const mSand2Unit = Number((recipe.mSand - mSand1Unit).toFixed(1));
 
@@ -820,16 +819,6 @@ export const RMCBatchReportPage: React.FC = () => {
     const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
     const orderQty = Math.max(b.batchQtyM3, 50);
     const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
-    const printNow = new Date();
-    const printedAt = printNow.toLocaleString('en-GB', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true
-    });
 
     const startTimeStr = b.startTime || '';
     const endTimeStr =
@@ -986,7 +975,6 @@ export const RMCBatchReportPage: React.FC = () => {
             .group-hdr { font-size: 8.5px; font-weight: 700; }
             .sub-hdr { font-size: 7.5px; font-weight: 700; }
             .summary-row td { font-weight: 700; }
-            .footer-time { margin-top: 8px; font-size: 8.5px; }
           </style>
         </head>
         <body>
@@ -1145,8 +1133,6 @@ export const RMCBatchReportPage: React.FC = () => {
               </tr>
             </tbody>
           </table>
-
-          <div class="footer-time">${printedAt}</div>
 
           <script>window.print();</script>
         </body>
@@ -1328,7 +1314,6 @@ export const RMCBatchReportPage: React.FC = () => {
                         </td>
                       </tr>
 
-                      {/* Drop Sub-batches detail row with 1 m3 spec block */}
                       {isExpanded && (
                         <tr className="bg-[#070d1a]">
                           <td colSpan={11} className="p-4 border-t border-[#1b273d]">
