@@ -773,6 +773,7 @@ export const QuotationRMC: React.FC = () => {
   };
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud();
     loadSiteAndQuotes();
 
     const handleSiteSwitch = (e?: any) => {
@@ -783,13 +784,17 @@ export const QuotationRMC: React.FC = () => {
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_measurement_updated', handleSync);
+    window.addEventListener('concrete360_quotations_updated', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_measurement_updated', handleSync);
+      window.removeEventListener('concrete360_quotations_updated', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
     };
   }, []);
 
@@ -939,7 +944,7 @@ export const QuotationRMC: React.FC = () => {
   const allWastageVolume = allSiteSummary.wastageVol;
   const allRoundedVolume = roundToHalfM3(allSiteSummary.grossVol);
 
-  const handleCreateQuotation = (e: React.FormEvent) => {
+  const handleCreateQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const idx = selectedWorkId !== 'ALL' ? measurementItems.findIndex(it => it.id === selectedWorkId) : -1;
@@ -999,7 +1004,44 @@ export const QuotationRMC: React.FC = () => {
 
     const updated = [newQuote, ...quotations];
     setQuotations(updated);
-    localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+    });
+
+    if (supabase) {
+      try {
+        await (supabase as any).from('quotations').upsert({
+          id: newQuote.id,
+          quote_no: newQuote.quoteNo,
+          site_name: currentSiteKey,
+          date: newQuote.date,
+          valid_until: newQuote.validUntil || '',
+          client_name: newQuote.clientName,
+          client_address: newQuote.clientAddress,
+          client_gstin: newQuote.clientGstin,
+          client_phone: newQuote.clientPhone || '',
+          mix_grade: newQuote.mixGrade,
+          grade_items: newQuote.gradeItems || [],
+          estimated_qty_m3: newQuote.estimatedQtyM3,
+          unit_rate: newQuote.unitRate,
+          include_pump: newQuote.includePump,
+          pump_rent_per_shift: newQuote.pumpRentPerShift,
+          pump_shifts: newQuote.pumpShifts,
+          apply_gst: newQuote.applyGst,
+          grand_total: newQuote.grandTotal,
+          status: newQuote.status,
+          remarks: newQuote.remarks || '',
+          terms_list: newQuote.termsList || [],
+          measurement_lines: newQuote.measurementLines || [],
+          raw_data: newQuote,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
+      } catch (err) {
+        console.warn('[QuotationRMC] Supabase quotation upsert warning:', err);
+      }
+    }
+
     setIsModalOpen(false);
     setToastMsg(`Quotation ${newQuote.quoteNo} created for ${currentSiteKey}!`);
     setTimeout(() => setToastMsg(null), 3500);
@@ -1036,14 +1078,17 @@ export const QuotationRMC: React.FC = () => {
     };
 
     const updatedInvoices = [newInvoice, ...existingInvoices];
-    localStorage.setItem(invKey, JSON.stringify(updatedInvoices));
-    window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: currentSiteKey } }));
-
+    const convertedQuote = { ...q, status: 'CONVERTED' as const };
     const updatedQuotes = quotations.map(item =>
-      item.id === q.id ? { ...item, status: 'CONVERTED' as const } : item
+      item.id === q.id ? convertedQuote : item
     );
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(invKey, JSON.stringify(updatedInvoices));
+      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updatedQuotes));
+    });
+    window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: currentSiteKey } }));
     setQuotations(updatedQuotes);
-    localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updatedQuotes));
 
     if (supabase) {
       try {
@@ -1058,9 +1103,19 @@ export const QuotationRMC: React.FC = () => {
           volume_m3: newInvoice.volumeM3,
           rate_per_m3: newInvoice.unitRate,
           total_amount: newInvoice.grandTotal,
-          raw_data: newInvoice
-        });
-        void cloudStorage.pullFromCloud();
+          raw_data: newInvoice,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+        await (supabase as any).from('quotations').upsert({
+          id: convertedQuote.id,
+          quote_no: convertedQuote.quoteNo,
+          site_name: currentSiteKey,
+          date: convertedQuote.date,
+          status: 'CONVERTED',
+          raw_data: convertedQuote,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
 
@@ -1068,12 +1123,20 @@ export const QuotationRMC: React.FC = () => {
     setTimeout(() => setToastMsg(null), 4000);
   };
 
-  const handleDeleteQuote = (id: string) => {
+  const handleDeleteQuote = async (id: string) => {
+    if (!window.confirm('Delete this quotation permanently?')) return;
     const updated = quotations.filter(q => q.id !== id);
     setQuotations(updated);
-    localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+    });
     if (supabase) {
-      void (supabase as any).from('quotations').delete().eq('id', id);
+      try {
+        await (supabase as any).from('quotations').delete().eq('id', id);
+        await cloudStorage.pullFromCloud();
+      } catch (err) {
+        console.warn('[QuotationRMC] Supabase quotation delete warning:', err);
+      }
     }
   };
 
