@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Building2, 
   DollarSign, 
@@ -24,6 +24,37 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const checkIsEmployeeRole = (): boolean => {
+  try {
+    const keys = [
+      'concrete360_user_role',
+      'concrete360_role',
+      'concrete360_active_role',
+      'concrete360_current_user',
+      'concrete360_session',
+      'concrete360_user'
+    ];
+
+    for (const key of keys) {
+      const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        const roleStr = String(
+          parsed?.role || parsed?.userRole || parsed?.accessRole || parsed || ''
+        ).toUpperCase();
+        if (roleStr.includes('EMPLOYEE')) return true;
+        if (roleStr.includes('ADMIN')) return false;
+      } catch {
+        const roleStr = String(raw).toUpperCase();
+        if (roleStr.includes('EMPLOYEE')) return true;
+        if (roleStr.includes('ADMIN')) return false;
+      }
+    }
+  } catch {}
+  return false;
+};
+
 export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const getActiveSiteKey = () => {
     try {
@@ -44,6 +75,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     return 'MBBILGI';
   };
 
+  const [isEmployee, setIsEmployee] = useState<boolean>(() => checkIsEmployeeRole());
   const [activeSiteTitle, setActiveSiteTitle] = useState<string>(getActiveSiteKey());
   const [activeScope, setActiveScope] = useState<string>('Scope: Commercial & Residential Concrete');
   const [totalBilledRevenue, setTotalBilledRevenue] = useState<number>(0);
@@ -61,6 +93,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
 
   // Load site-scoped dashboard telemetry & plant-wide silo stock
   const loadDashboardTelemetry = () => {
+    setIsEmployee(checkIsEmployeeRole());
     const siteKey = getActiveSiteKey();
     setActiveSiteTitle(siteKey);
 
@@ -221,6 +254,11 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     };
   }, []);
 
+  const kpiGridCols = useMemo(
+    () => (isEmployee ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'),
+    [isEmployee]
+  );
+
   return (
     <div className="dashboard-page space-y-6 font-sans text-slate-100 w-full max-w-full">
       {/* Top Banner Card */}
@@ -236,7 +274,9 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </div>
           <h2 className="text-2xl font-black text-white mt-2 tracking-tight">{activeSiteTitle}</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Real-time telemetry, structural material measurements, haulage logistics, and billed tax invoices.
+            {isEmployee
+              ? 'Real-time telemetry, structural material measurements, and haulage logistics.'
+              : 'Real-time telemetry, structural material measurements, haulage logistics, and billed tax invoices.'}
           </p>
         </div>
 
@@ -259,26 +299,28 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Main KPI Stats Cards (4 Columns including Silo 1 & Silo 2 Stock) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Billed Revenue (Invoices Only) */}
-        <div 
-          onClick={() => onNavigate('billing')}
-          className="bg-[#0b1322] border border-[#1b273d] hover:border-blue-500/50 p-5 rounded-2xl shadow-xl cursor-pointer transition group"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 font-mono uppercase font-bold tracking-wider">
-              Total Billed Revenue
+      {/* Main KPI Stats Cards */}
+      <div className={`grid ${kpiGridCols} gap-4`}>
+        {/* Total Billed Revenue (Invoices Only) - Hidden for EMPLOYEE */}
+        {!isEmployee && (
+          <div 
+            onClick={() => onNavigate('billing')}
+            className="bg-[#0b1322] border border-[#1b273d] hover:border-blue-500/50 p-5 rounded-2xl shadow-xl cursor-pointer transition group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-slate-400 font-mono uppercase font-bold tracking-wider">
+                Total Billed Revenue
+              </span>
+              <DollarSign className="w-4 h-4 text-blue-400 group-hover:translate-x-0.5 transition" />
+            </div>
+            <div className="text-2xl font-black text-blue-400 font-mono mt-2">
+              ₹{totalBilledRevenue.toLocaleString('en-IN')}
+            </div>
+            <span className="text-[10px] text-slate-500 font-mono mt-1 block">
+              Pure Customer Tax Invoice Total
             </span>
-            <DollarSign className="w-4 h-4 text-blue-400 group-hover:translate-x-0.5 transition" />
           </div>
-          <div className="text-2xl font-black text-blue-400 font-mono mt-2">
-            ₹{totalBilledRevenue.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 font-mono mt-1 block">
-            Pure Customer Tax Invoice Total
-          </span>
-        </div>
+        )}
 
         {/* Total Haulage & TM Trips */}
         <div 
@@ -404,7 +446,9 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                   Site Reports & Material Used
                 </h3>
-                <p className="text-[11px] text-slate-400">Ledger accounting & design mix sheets</p>
+                <p className="text-[11px] text-slate-400">
+                  {isEmployee ? 'Material consumption & design mix sheets' : 'Ledger accounting & design mix sheets'}
+                </p>
               </div>
             </div>
             <button
@@ -417,16 +461,18 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </div>
 
           <div className="space-y-2 text-xs">
-            <div 
-              onClick={() => onNavigate('billing')}
-              className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] hover:bg-[#0e1728] border border-[#1b273d] cursor-pointer transition"
-            >
-              <div className="flex items-center gap-2 font-mono">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span className="text-slate-300 font-bold">Total Customer Tax Invoiced</span>
+            {!isEmployee && (
+              <div 
+                onClick={() => onNavigate('billing')}
+                className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] hover:bg-[#0e1728] border border-[#1b273d] cursor-pointer transition"
+              >
+                <div className="flex items-center gap-2 font-mono">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="text-slate-300 font-bold">Total Customer Tax Invoiced</span>
+                </div>
+                <span className="text-emerald-400 font-mono font-bold">₹{totalBilledRevenue.toLocaleString('en-IN')}</span>
               </div>
-              <span className="text-emerald-400 font-mono font-bold">₹{totalBilledRevenue.toLocaleString('en-IN')}</span>
-            </div>
+            )}
 
             <div 
               onClick={() => onNavigate('mix-design')}
@@ -440,14 +486,16 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
             </div>
           </div>
 
-          <div className="flex justify-end pt-1">
-            <button
-              onClick={() => onNavigate('billing')}
-              className="px-4 py-2 bg-[#121c2d] hover:bg-[#19273f] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition cursor-pointer"
-            >
-              View Invoices
-            </button>
-          </div>
+          {!isEmployee && (
+            <div className="flex justify-end pt-1">
+              <button
+                onClick={() => onNavigate('billing')}
+                className="px-4 py-2 bg-[#121c2d] hover:bg-[#19273f] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition cursor-pointer"
+              >
+                View Invoices
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
