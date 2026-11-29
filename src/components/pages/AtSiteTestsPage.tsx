@@ -245,7 +245,9 @@ export const AtSiteTestsPage: React.FC = () => {
     if (!canEditOrDelete) return;
     if (!window.confirm('Delete this quality test record?')) return;
     const updated = tests.filter((t) => String(t.id).trim() !== String(id).trim());
-    saveToStorage(updated);
+    cloudStorage.runWithoutCloudQueue(() => {
+      void saveToStorage(updated);
+    });
 
     if (supabase) {
       await (supabase as any).from('site_tests').delete().eq('id', id);
