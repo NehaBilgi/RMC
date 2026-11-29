@@ -50,11 +50,23 @@ interface BatchTiming {
   endTime: string;
 }
 
+interface OngoingSiteItem {
+  name: string;
+  clientName: string;
+  location?: string;
+}
+
+interface TransitMixerItem {
+  vehicleNo: string;
+  capacityM3?: number;
+}
+
 interface ManualBatchInput {
   id: string;
   indentNo?: string;
   invoiceNo: string;
   date: string;
+  siteName?: string;
   clientName: string;
   vehicleNo: string;
   mixGrade: string;
@@ -149,6 +161,105 @@ const getDefaultTimingForIndex = (idx: number): BatchTiming => {
   };
 };
 
+const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] => {
+  const map = new Map<string, OngoingSiteItem>();
+
+  const addSite = (rawName: any, rawClient?: any, rawLoc?: any) => {
+    const cleanName = extractCleanSiteName(String(rawName || ''));
+    if (!cleanName) return;
+    const existing = map.get(cleanName);
+    const cleanClient = String(rawClient || existing?.clientName || cleanName).trim().toUpperCase();
+    map.set(cleanName, {
+      name: cleanName,
+      clientName: cleanClient,
+      location: rawLoc || existing?.location
+    });
+  };
+
+  try {
+    const activeRaw = localStorage.getItem('concrete360_active_site');
+    if (activeRaw) {
+      try {
+        const p = JSON.parse(activeRaw);
+        addSite(p.name || p.siteName || p.id, p.clientName || p.client || p.name, p.location);
+      } catch {
+        addSite(activeRaw, activeRaw);
+      }
+    }
+  } catch {}
+
+  try {
+    const siteKeys = [
+      'concrete360_ongoing_sites',
+      'concrete360_sites',
+      'concrete360_site_list',
+      'concrete360_projects'
+    ];
+    for (const key of siteKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((s: any) => {
+          if (typeof s === 'string') addSite(s, s);
+          else if (s && typeof s === 'object') {
+            addSite(s.name || s.siteName || s.title || s.id, s.clientName || s.client || s.customerName, s.location);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  if (!map.has(activeSiteName)) {
+    addSite(activeSiteName, activeSiteName);
+  }
+
+  return Array.from(map.values());
+};
+
+const loadTransitMixersFromStorage = (): TransitMixerItem[] => {
+  const list: TransitMixerItem[] = [];
+  const seen = new Set<string>();
+
+  const pushTm = (veh: any, cap?: any) => {
+    const cleanVeh = String(veh || '').trim().toUpperCase();
+    if (!cleanVeh || seen.has(cleanVeh)) return;
+    seen.add(cleanVeh);
+    const parsedCap = Number(cap);
+    list.push({
+      vehicleNo: cleanVeh,
+      capacityM3: !Number.isNaN(parsedCap) && parsedCap > 0 ? parsedCap : undefined
+    });
+  };
+
+  try {
+    const tmKeys = [
+      'concrete360_transit_mixers',
+      'concrete360_tm_fleet',
+      'concrete360_vehicles',
+      'concrete360_fleet',
+      'concrete360_mixers'
+    ];
+    for (const key of tmKeys) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((item: any) => {
+          if (typeof item === 'string') pushTm(item);
+          else if (item && typeof item === 'object') {
+            const vNo = item.vehicleNo || item.vehicle_no || item.mixerNo || item.tmNo || item.regNo || item.number || item.name;
+            const cap = item.capacityM3 || item.capacity || item.volumeM3 || item.volM3;
+            pushTm(vNo, cap);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  return list;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -164,6 +275,10 @@ export const RMCBatchReportPage: React.FC = () => {
   };
 
   const [currentSite, setCurrentSite] = useState<string>(getActiveSite());
+  const [ongoingSites, setOngoingSites] = useState<OngoingSiteItem[]>(() =>
+    loadOngoingSitesFromStorage(getActiveSite())
+  );
+  const [tmFleet, setTmFleet] = useState<TransitMixerItem[]>(() => loadTransitMixersFromStorage());
   
   const [plantMixerCapacity, setPlantMixerCapacity] = useState<number>(() => {
     try {
@@ -181,10 +296,11 @@ export const RMCBatchReportPage: React.FC = () => {
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [newVehicleNo, setNewVehicleNo] = useState('KA28AC3086');
+  const [newSiteName, setNewSiteName] = useState<string>(getActiveSite());
+  const [newClientName, setNewClientName] = useState<string>(getActiveSite());
+  const [newVehicleNo, setNewVehicleNo] = useState<string>(() => loadTransitMixersFromStorage()[0]?.vehicleNo || '');
   const [newMixGrade, setNewMixGrade] = useState('M25');
-  const [newVolumeM3, setNewVolumeM3] = useState('8');
+  const [newVolumeM3, setNewVolumeM3] = useState<string>(() => String(loadTransitMixersFromStorage()[0]?.capacityM3 || 8));
   const [newInvoiceNo, setNewInvoiceNo] = useState('');
   const [newIndentNo, setNewIndentNo] = useState('');
   const [newDate, setNewDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
@@ -325,6 +441,10 @@ export const RMCBatchReportPage: React.FC = () => {
   const loadBatchReports = (overrideCap?: number) => {
     const siteKey = getActiveSite();
     setCurrentSite(siteKey);
+    const sitesList = loadOngoingSitesFromStorage(siteKey);
+    setOngoingSites(sitesList);
+    const fleetList = loadTransitMixersFromStorage();
+    setTmFleet(fleetList);
 
     const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
@@ -418,18 +538,21 @@ export const RMCBatchReportPage: React.FC = () => {
         const fallbackTiming = getDefaultTimingForIndex(idx);
         const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
 
+        const resolvedSite = extractCleanSiteName(inv.siteName || siteKey);
+        const matchedSiteObj = sitesList.find(s => s.name === resolvedSite);
+
         return {
           id: uniqueRowId,
           rawInvoiceId: String(inv.id || ''),
           indentNo,
           invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
-          siteName: siteKey,
-          clientName: inv.clientName || siteKey,
+          siteName: resolvedSite,
+          clientName: inv.clientName || matchedSiteObj?.clientName || resolvedSite,
           transporterName: 'BILGI BUILDCON RMC',
           plantModel: 'CONMAT BATCHING PLANT (0.75 m³)',
           mixGrade: inv.mixGrade || 'M30',
-          vehicleNo: inv.vehicleNo || 'KA28AC3087',
+          vehicleNo: inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087',
           batchQtyM3: totalLoadVol,
           mixerCapacityM3: activeCap,
           totalBatchesCount: drops.length,
@@ -473,13 +596,22 @@ export const RMCBatchReportPage: React.FC = () => {
   };
 
   const handleOpenCreateModal = () => {
+    const sitesList = loadOngoingSitesFromStorage(currentSite);
+    const fleetList = loadTransitMixersFromStorage();
+    setOngoingSites(sitesList);
+    setTmFleet(fleetList);
+
+    const activeSiteObj = sitesList.find(s => s.name === currentSite) || sitesList[0];
+    const firstTm = fleetList[0];
     const timing = getDefaultTimingForIndex(0);
-    setNewClientName(currentSite);
-    setNewVehicleNo('KA28AC3086');
+
+    setNewSiteName(activeSiteObj?.name || currentSite);
+    setNewClientName(activeSiteObj?.clientName || currentSite);
+    setNewVehicleNo(firstTm?.vehicleNo || '');
     setNewMixGrade('M25');
-    setNewVolumeM3('8');
+    setNewVolumeM3(String(firstTm?.capacityM3 || 8));
     setNewInvoiceNo(`INV-2026-${Math.floor(100 + Math.random() * 899)}`);
-    setNewIndentNo(`IND-${currentSite.slice(0, 3)}-${1001 + batches.length}`);
+    setNewIndentNo(`IND-${(activeSiteObj?.name || currentSite).slice(0, 3)}-${1001 + batches.length}`);
     setNewDate(new Date().toISOString().split('T')[0]);
     setNewSlumpMm('120');
     setNewStartTime(timing.startTime);
@@ -487,19 +619,39 @@ export const RMCBatchReportPage: React.FC = () => {
     setIsCreateModalOpen(true);
   };
 
+  const handleSelectOngoingSite = (selectedName: string) => {
+    const clean = extractCleanSiteName(selectedName);
+    setNewSiteName(clean);
+    const found = ongoingSites.find(s => s.name === clean);
+    if (found?.clientName) {
+      setNewClientName(found.clientName);
+    }
+  };
+
+  const handleSelectTmVehicle = (selectedVeh: string) => {
+    const cleanVeh = selectedVeh.trim().toUpperCase();
+    setNewVehicleNo(cleanVeh);
+    const foundTm = tmFleet.find(tm => tm.vehicleNo === cleanVeh);
+    if (foundTm?.capacityM3) {
+      setNewVolumeM3(String(foundTm.capacityM3));
+    }
+  };
+
   const handleCreateBatchReport = (e: React.FormEvent) => {
     e.preventDefault();
     const vol = parseFloat(newVolumeM3);
     if (isNaN(vol) || vol <= 0) return;
 
+    const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
     const id = `MANUAL-${Date.now()}`;
     const entry: ManualBatchInput = {
       id,
-      indentNo: newIndentNo.trim() || `IND-${currentSite.slice(0, 3)}-${1001 + batches.length}`,
+      indentNo: newIndentNo.trim() || `IND-${targetSiteKey.slice(0, 3)}-${1001 + batches.length}`,
       invoiceNo: newInvoiceNo.trim() || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
       date: newDate || new Date().toISOString().split('T')[0],
-      clientName: newClientName.trim() || currentSite,
-      vehicleNo: newVehicleNo.trim().toUpperCase() || 'KA28AC3086',
+      siteName: targetSiteKey,
+      clientName: newClientName.trim() || targetSiteKey,
+      vehicleNo: newVehicleNo.trim().toUpperCase(),
       mixGrade: newMixGrade.trim().toUpperCase() || 'M25',
       volumeM3: vol,
       slumpMm: Number(newSlumpMm) || 120,
@@ -508,12 +660,12 @@ export const RMCBatchReportPage: React.FC = () => {
     };
 
     try {
-      const storageKey = `concrete360_manual_batch_reports_${currentSite}`;
+      const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
       const existingRaw = localStorage.getItem(storageKey);
       const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
       localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
 
-      const timingKey = `concrete360_batch_timings_${currentSite}`;
+      const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
       const timingsRaw = localStorage.getItem(timingKey);
       const timings: Record<string, BatchTiming> = timingsRaw ? JSON.parse(timingsRaw) || {} : {};
       timings[id] = {
@@ -533,7 +685,7 @@ export const RMCBatchReportPage: React.FC = () => {
     );
 
     try {
-      const storageKey = `concrete360_batch_timings_${currentSite}`;
+      const storageKey = `concrete360_batch_timings_${batch.siteName || currentSite}`;
       const existingRaw = localStorage.getItem(storageKey);
       const existing: Record<string, BatchTiming> = existingRaw ? JSON.parse(existingRaw) || {} : {};
       const timingKey = batch.rawInvoiceId || batch.invoiceNo || batch.id;
@@ -1209,7 +1361,7 @@ export const RMCBatchReportPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Plus className="w-5 h-5 text-emerald-400" />
                 <h4 className="text-sm font-bold text-white uppercase font-sans">
-                  Create Batch Report ({currentSite})
+                  Create Batch Report ({newSiteName || currentSite})
                 </h4>
               </div>
               <button
@@ -1224,6 +1376,18 @@ export const RMCBatchReportPage: React.FC = () => {
             <form onSubmit={handleCreateBatchReport} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Site Name (Ongoing Site)</label>
+                  <select
+                    value={newSiteName}
+                    onChange={(e) => handleSelectOngoingSite(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none focus:border-emerald-500"
+                  >
+                    {ongoingSites.map(s => (
+                      <option key={s.name} value={s.name}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
                   <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Client Name</label>
                   <input
                     type="text"
@@ -1234,13 +1398,33 @@ export const RMCBatchReportPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No.</label>
-                  <input
-                    type="text"
-                    required
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No. (TM)</label>
+                  <select
                     value={newVehicleNo}
-                    onChange={(e) => setNewVehicleNo(e.target.value)}
+                    onChange={(e) => handleSelectTmVehicle(e.target.value)}
                     className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-emerald-500"
+                  >
+                    {tmFleet.length === 0 ? (
+                      <option value="">No TM found in Transit Mixer</option>
+                    ) : (
+                      tmFleet.map(tm => (
+                        <option key={tm.vehicleNo} value={tm.vehicleNo}>
+                          {tm.vehicleNo}{tm.capacityM3 ? ` (${tm.capacityM3} m³)` : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0.25"
+                    required
+                    value={newVolumeM3}
+                    onChange={(e) => setNewVolumeM3(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -1256,15 +1440,12 @@ export const RMCBatchReportPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
                   <input
                     type="number"
-                    step="0.25"
-                    min="0.25"
-                    required
-                    value={newVolumeM3}
-                    onChange={(e) => setNewVolumeM3(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
+                    value={newSlumpMm}
+                    onChange={(e) => setNewSlumpMm(e.target.value)}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -1296,32 +1477,25 @@ export const RMCBatchReportPage: React.FC = () => {
                     className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
-                  <input
-                    type="number"
-                    value={newSlumpMm}
-                    onChange={(e) => setNewSlumpMm(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
-                  <input
-                    type="text"
-                    value={newStartTime}
-                    onChange={(e) => setNewStartTime(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-200 outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time</label>
-                  <input
-                    type="text"
-                    value={newEndTime}
-                    onChange={(e) => setNewEndTime(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-200 outline-none focus:border-emerald-500"
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
+                    <input
+                      type="text"
+                      value={newStartTime}
+                      onChange={(e) => setNewStartTime(e.target.value)}
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-cyan-200 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time</label>
+                    <input
+                      type="text"
+                      value={newEndTime}
+                      onChange={(e) => setNewEndTime(e.target.value)}
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-emerald-200 outline-none focus:border-emerald-500"
+                    />
+                  </div>
                 </div>
               </div>
 
