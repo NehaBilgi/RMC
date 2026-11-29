@@ -13,13 +13,88 @@ import {
   Layers,
   Plus,
   Pencil,
-  Trash2
+  Trash2,
+  Sliders
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
-import { 
-  BILGI_QA_REV2_GGBS, 
-  AdmixtureMode 
-} from './MixDesignModule';
+
+type AdmixtureMode = 'GGBS' | 'PCE';
+
+interface BatchMixRecipe {
+  cementKg: number;
+  mineralAdmixtureKg: number;
+  mSandKg: number;
+  agg20mmKg: number;
+  agg10mmKg: number;
+  waterLitres: number;
+  admixtureGm: number;
+}
+
+const DEFAULT_BATCH_MIX_DESIGNS: Record<string, BatchMixRecipe> = {
+  M10: {
+    cementKg: 210,
+    mineralAdmixtureKg: 0,
+    mSandKg: 920,
+    agg20mmKg: 680,
+    agg10mmKg: 420,
+    waterLitres: 175,
+    admixtureGm: 1050
+  },
+  M15: {
+    cementKg: 240,
+    mineralAdmixtureKg: 0,
+    mSandKg: 890,
+    agg20mmKg: 670,
+    agg10mmKg: 430,
+    waterLitres: 170,
+    admixtureGm: 1200
+  },
+  M20: {
+    cementKg: 290,
+    mineralAdmixtureKg: 30,
+    mSandKg: 860,
+    agg20mmKg: 660,
+    agg10mmKg: 440,
+    waterLitres: 165,
+    admixtureGm: 1600
+  },
+  M25: {
+    cementKg: 350,
+    mineralAdmixtureKg: 0,
+    mSandKg: 900,
+    agg20mmKg: 680,
+    agg10mmKg: 450,
+    waterLitres: 150,
+    admixtureGm: 2100
+  },
+  M30: {
+    cementKg: 340,
+    mineralAdmixtureKg: 60,
+    mSandKg: 820,
+    agg20mmKg: 665,
+    agg10mmKg: 445,
+    waterLitres: 155,
+    admixtureGm: 2200
+  },
+  M35: {
+    cementKg: 365,
+    mineralAdmixtureKg: 70,
+    mSandKg: 795,
+    agg20mmKg: 670,
+    agg10mmKg: 450,
+    waterLitres: 150,
+    admixtureGm: 2500
+  },
+  M40: {
+    cementKg: 390,
+    mineralAdmixtureKg: 80,
+    mSandKg: 770,
+    agg20mmKg: 675,
+    agg10mmKg: 455,
+    waterLitres: 148,
+    admixtureGm: 2800
+  }
+};
 
 interface SubBatchDrop {
   batchIndex: number;
@@ -297,6 +372,39 @@ const loadTransitMixersFromStorage = (): TransitMixerItem[] => {
   return list;
 };
 
+const loadOwnMixDesigns = (siteKey: string): Record<string, BatchMixRecipe> => {
+  const merged: Record<string, BatchMixRecipe> = Object.fromEntries(
+    Object.entries(DEFAULT_BATCH_MIX_DESIGNS).map(([grade, rec]) => [grade, { ...rec }])
+  );
+
+  try {
+    const raw = localStorage.getItem(`concrete360_rmc_batch_mix_designs_${siteKey}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach((g) => {
+          const upperGrade = g.toUpperCase();
+          const item = parsed[g];
+          if (item && typeof item === 'object') {
+            merged[upperGrade] = {
+              cementKg: pickDefinedNumber(item.cementKg) ?? merged[upperGrade]?.cementKg ?? 300,
+              mineralAdmixtureKg:
+                pickDefinedNumber(item.mineralAdmixtureKg) ?? merged[upperGrade]?.mineralAdmixtureKg ?? 0,
+              mSandKg: pickDefinedNumber(item.mSandKg) ?? merged[upperGrade]?.mSandKg ?? 850,
+              agg20mmKg: pickDefinedNumber(item.agg20mmKg) ?? merged[upperGrade]?.agg20mmKg ?? 670,
+              agg10mmKg: pickDefinedNumber(item.agg10mmKg) ?? merged[upperGrade]?.agg10mmKg ?? 440,
+              waterLitres: pickDefinedNumber(item.waterLitres) ?? merged[upperGrade]?.waterLitres ?? 160,
+              admixtureGm: pickDefinedNumber(item.admixtureGm) ?? merged[upperGrade]?.admixtureGm ?? 1800
+            };
+          }
+        });
+      }
+    }
+  } catch {}
+
+  return merged;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -316,7 +424,16 @@ export const RMCBatchReportPage: React.FC = () => {
     loadOngoingSitesFromStorage(getActiveSite())
   );
   const [tmFleet, setTmFleet] = useState<TransitMixerItem[]>(() => loadTransitMixersFromStorage());
-  
+  const [ownMixDesigns, setOwnMixDesigns] = useState<Record<string, BatchMixRecipe>>(() =>
+    loadOwnMixDesigns(getActiveSite())
+  );
+
+  const [isMixModalOpen, setIsMixModalOpen] = useState(false);
+  const [editingMixGrade, setEditingMixGrade] = useState<string>('M25');
+  const [mixDraft, setMixDraft] = useState<BatchMixRecipe>(() => ({
+    ...loadOwnMixDesigns(getActiveSite())['M25']
+  }));
+
   const [plantMixerCapacity, setPlantMixerCapacity] = useState<number>(() => {
     try {
       const saved = localStorage.getItem(`concrete360_plant_mixer_cap_${getActiveSite()}`);
@@ -351,120 +468,9 @@ export const RMCBatchReportPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>('');
 
-  const getLinkedMixDesign = (siteKey: string, gradeStr: string) => {
-    const gradeKey = (gradeStr || 'M30').substring(0, 3).toUpperCase();
-    const fallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M30'];
-
-    const mapRecordToRecipe = (m: any) => {
-      const cement =
-        pickDefinedNumber(
-          m.cementKg,
-          m.cementKgPerM3,
-          m.cement,
-          m.opc53,
-          m.cementSilo1
-        ) ?? fallback.cementKg;
-
-      const admix =
-        pickDefinedNumber(
-          m.mineralAdmixtureKg,
-          m.ggbsKg,
-          m.ggbsKgPerM3,
-          m.ggbs,
-          m.slag,
-          m.cementSilo2
-        ) ?? fallback.mineralAdmixtureKg;
-
-      const water =
-        pickDefinedNumber(
-          m.waterLitres,
-          m.waterLitresPerM3,
-          m.water,
-          m.freeWater
-        ) ?? fallback.waterLitres;
-
-      const totalSand = pickDefinedNumber(
-        m.mSandKg,
-        m.mSandKgPerM3,
-        m.totalMsand,
-        m.msand,
-        m.fineAggregate,
-        m.sand
-      );
-      const explicitSand1 = pickDefinedNumber(m.mSand1Kg, m.msand1);
-      const explicitSand2 = pickDefinedNumber(m.mSand2Kg, m.msand2);
-
-      const mSand =
-        totalSand !== undefined
-          ? totalSand
-          : explicitSand1 !== undefined || explicitSand2 !== undefined
-            ? (explicitSand1 ?? 0) + (explicitSand2 ?? 0)
-            : fallback.mSandKg;
-
-      const agg20 =
-        pickDefinedNumber(
-          m.agg20mmKg,
-          m.agg20mmKgPerM3,
-          m.ca20mm,
-          m.aggregate20mm
-        ) ?? fallback.agg20mmKg;
-
-      const agg10 =
-        pickDefinedNumber(
-          m.agg10mmKg,
-          m.agg10mmKgPerM3,
-          m.ca10mm,
-          m.aggregate10mm
-        ) ?? fallback.agg10mmKg;
-
-      const explicitAddGm = pickDefinedNumber(m.admixtureGm, m.add1Gm, m.admixtureGmPerM3);
-      const explicitAddKg = pickDefinedNumber(m.admixtureKg, m.admixtureKgPerM3, m.admixture);
-      const admixtureGm =
-        explicitAddGm !== undefined
-          ? explicitAddGm
-          : explicitAddKg !== undefined
-            ? Math.round(explicitAddKg * 1000)
-            : Math.round(fallback.admixtureKg * 1000);
-
-      return { cement, admix, water, mSand, agg20, agg10, admixtureGm };
-    };
-
-    try {
-      const candidateKeys = [
-        `concrete360_mixes_${siteKey}_GGBS`,
-        `concrete360_mixes_${siteKey}_PCE`,
-        `concrete360_mixes_${siteKey}`,
-        'concrete360_mixes_GGBS',
-        'concrete360_mixes_PCE',
-        'concrete360_mix_designs',
-        'concrete360_mix_proportions',
-        'concrete360_custom_mix_designs',
-        `concrete360_mix_designs_${siteKey}`
-      ];
-
-      for (const key of candidateKeys) {
-        const raw = localStorage.getItem(key);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (!parsed) continue;
-
-        if (Array.isArray(parsed)) {
-          const match = parsed.find((it: any) =>
-            String(it?.grade || it?.mixGrade || it?.code || it?.name || '')
-              .toUpperCase()
-              .includes(gradeKey)
-          );
-          if (match && typeof match === 'object') {
-            return mapRecordToRecipe(match);
-          }
-        } else if (typeof parsed === 'object') {
-          const gradeObj = parsed[gradeKey] || parsed[gradeKey.toLowerCase()];
-          if (gradeObj && typeof gradeObj === 'object') {
-            return mapRecordToRecipe(gradeObj);
-          }
-        }
-      }
-    } catch {}
+  const getOwnMixRecipe = (mixMap: Record<string, BatchMixRecipe>, gradeStr: string) => {
+    const gradeKey = (gradeStr || 'M25').substring(0, 3).toUpperCase();
+    const fallback = mixMap[gradeKey] || mixMap['M25'] || DEFAULT_BATCH_MIX_DESIGNS['M25'];
 
     return {
       cement: fallback.cementKg,
@@ -473,17 +479,61 @@ export const RMCBatchReportPage: React.FC = () => {
       mSand: fallback.mSandKg,
       agg20: fallback.agg20mmKg,
       agg10: fallback.agg10mmKg,
-      admixtureGm: Math.round(fallback.admixtureKg * 1000)
+      admixtureGm: fallback.admixtureGm
     };
   };
 
-  const loadBatchReports = (overrideCap?: number) => {
+  const openMixDesignModal = (gradeToSelect?: string) => {
+    const currentMap = loadOwnMixDesigns(currentSite);
+    setOwnMixDesigns(currentMap);
+    const targetGrade = (gradeToSelect || newMixGrade || 'M25').toUpperCase();
+    const resolvedGrade = currentMap[targetGrade] ? targetGrade : 'M25';
+    setEditingMixGrade(resolvedGrade);
+    setMixDraft({ ...currentMap[resolvedGrade] });
+    setIsMixModalOpen(true);
+  };
+
+  const handleSelectMixGradeInModal = (grade: string) => {
+    const upper = grade.toUpperCase();
+    setEditingMixGrade(upper);
+    setMixDraft({
+      ...(ownMixDesigns[upper] || DEFAULT_BATCH_MIX_DESIGNS[upper] || DEFAULT_BATCH_MIX_DESIGNS['M25'])
+    });
+  };
+
+  const handleSaveOwnMixDesign = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updatedMap: Record<string, BatchMixRecipe> = {
+      ...ownMixDesigns,
+      [editingMixGrade]: {
+        cementKg: Math.max(0, Number(mixDraft.cementKg) || 0),
+        mineralAdmixtureKg: Math.max(0, Number(mixDraft.mineralAdmixtureKg) || 0),
+        mSandKg: Math.max(0, Number(mixDraft.mSandKg) || 0),
+        agg20mmKg: Math.max(0, Number(mixDraft.agg20mmKg) || 0),
+        agg10mmKg: Math.max(0, Number(mixDraft.agg10mmKg) || 0),
+        waterLitres: Math.max(0, Number(mixDraft.waterLitres) || 0),
+        admixtureGm: Math.max(0, Number(mixDraft.admixtureGm) || 0)
+      }
+    };
+
+    try {
+      localStorage.setItem(`concrete360_rmc_batch_mix_designs_${currentSite}`, JSON.stringify(updatedMap));
+    } catch {}
+
+    setOwnMixDesigns(updatedMap);
+    setIsMixModalOpen(false);
+    loadBatchReports(plantMixerCapacity, updatedMap);
+  };
+
+  const loadBatchReports = (overrideCap?: number, overrideMixMap?: Record<string, BatchMixRecipe>) => {
     const siteKey = getActiveSite();
     setCurrentSite(siteKey);
     const sitesList = loadOngoingSitesFromStorage(siteKey);
     setOngoingSites(sitesList);
     const fleetList = loadTransitMixersFromStorage();
     setTmFleet(fleetList);
+    const mixMap = overrideMixMap || loadOwnMixDesigns(siteKey);
+    setOwnMixDesigns(mixMap);
 
     const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
@@ -505,8 +555,8 @@ export const RMCBatchReportPage: React.FC = () => {
       const activeAdmixtureMode: AdmixtureMode = 'GGBS';
 
       const generatedBatches: BatchRecord[] = sources.map((inv: any, idx: number) => {
-        const gradeKey = (inv.mixGrade || 'M30').substring(0, 3).toUpperCase();
-        const recipe = getLinkedMixDesign(siteKey, gradeKey);
+        const gradeKey = (inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
+        const recipe = getOwnMixRecipe(mixMap, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
 
         const mSand1Unit = Number((recipe.mSand / 2).toFixed(1));
@@ -590,7 +640,7 @@ export const RMCBatchReportPage: React.FC = () => {
           clientName: inv.clientName || matchedSiteObj?.clientName || resolvedSite,
           transporterName: 'BILGI BUILDCON RMC',
           plantModel: 'CONMAT BATCHING PLANT (0.75 m³)',
-          mixGrade: inv.mixGrade || 'M30',
+          mixGrade: inv.mixGrade || 'M25',
           vehicleNo: inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087',
           batchQtyM3: totalLoadVol,
           mixerCapacityM3: activeCap,
@@ -833,15 +883,11 @@ export const RMCBatchReportPage: React.FC = () => {
     const handleSync = () => loadBatchReports();
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
-    window.addEventListener('concrete360_mix_designs_updated', handleSync);
-    window.addEventListener('concrete360_mix_updated', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
-      window.removeEventListener('concrete360_mix_designs_updated', handleSync);
-      window.removeEventListener('concrete360_mix_updated', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -1286,7 +1332,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
-                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th className="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">ADJ.</th>
                 <th class="sub-col">SET</th><th class="sub-col">ACT</th>
@@ -1417,7 +1463,7 @@ export const RMCBatchReportPage: React.FC = () => {
           </h2>
         </div>
 
-        {/* Create Report & Mixer Capacity Actions */}
+        {/* Create Report, Batch Mix Design & Mixer Capacity Actions */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1426,6 +1472,16 @@ export const RMCBatchReportPage: React.FC = () => {
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Create Batch Report</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openMixDesignModal('M25')}
+            className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-amber-300 hover:text-white bg-amber-500/10 hover:bg-amber-600/30 border border-amber-500/30 transition flex items-center gap-1.5 cursor-pointer"
+            title="Configure Batch Report Mix Designs"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Batch Mix Design</span>
           </button>
 
           <button
@@ -1604,7 +1660,7 @@ export const RMCBatchReportPage: React.FC = () => {
                                 <div className="flex items-center gap-2">
                                   <Layers className="w-4 h-4 text-cyan-400" />
                                   <span className="font-bold text-white uppercase">
-                                    Linked Mix Design (1 m³ Standard Batching Target):
+                                    Batch Mix Design (1 m³ Standard Batching Target):
                                   </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-3 text-slate-300 text-[11px]">
@@ -1745,7 +1801,7 @@ export const RMCBatchReportPage: React.FC = () => {
                     onChange={(e) => setNewMixGrade(e.target.value)}
                     className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   >
-                    {Object.keys(BILGI_QA_REV2_GGBS).map(g => (
+                    {Object.keys(ownMixDesigns).map(g => (
                       <option key={g} value={g}>{g}</option>
                     ))}
                   </select>
@@ -1828,6 +1884,152 @@ export const RMCBatchReportPage: React.FC = () => {
                 >
                   <Check className="w-4 h-4" />
                   <span>{editingBatch ? 'Update Batch Report' : 'Save Batch Report'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: BATCH MIX DESIGN (OWN MIX DESIGN) */}
+      {isMixModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
+              <div className="flex items-center gap-2">
+                <Sliders className="w-5 h-5 text-amber-400" />
+                <h4 className="text-sm font-bold text-white uppercase font-sans">
+                  Batch Mix Design ({currentSite})
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMixModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveOwnMixDesign} className="space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {Object.keys(ownMixDesigns).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => handleSelectMixGradeInModal(g)}
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition ${
+                      editingMixGrade === g
+                        ? 'bg-amber-600 text-white border-amber-400'
+                        : 'bg-[#070d1a] text-slate-300 border-[#1b273d] hover:border-slate-500'
+                    }`}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Cement-1 / Silo 1 (kg/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.cementKg}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, cementKg: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-blue-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">GGBS / Silo 2 (kg/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.mineralAdmixtureKg}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, mineralAdmixtureKg: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-purple-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total M-Sand (kg/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.mSandKg}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, mSandKg: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">20mm Aggregate (kg/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.agg20mmKg}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, agg20mmKg: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">10mm Aggregate (kg/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.agg10mmKg}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, agg10mmKg: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Water (Litres/m³)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={mixDraft.waterLitres}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, waterLitres: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Admixture Add-1 (gm/m³)</label>
+                  <input
+                    type="number"
+                    step="10"
+                    min="0"
+                    required
+                    value={mixDraft.admixtureGm}
+                    onChange={(e) => setMixDraft(prev => ({ ...prev, admixtureGm: Number(e.target.value) }))}
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-rose-300 font-bold outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
+                <button
+                  type="button"
+                  onClick={() => setIsMixModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 shadow-lg shadow-amber-600/20 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Save {editingMixGrade} Mix</span>
                 </button>
               </div>
             </form>
