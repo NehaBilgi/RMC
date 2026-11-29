@@ -75,15 +75,26 @@ export const SiloInventoryPage: React.FC = () => {
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
-    const handleSync = () => setRefreshTick((t) => t + 1);
+    const handleSync = () => {
+      try {
+        const saved = localStorage.getItem(SILO_ENTRIES_STORAGE_KEY);
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setInwardEntries(parsed);
+        }
+      } catch {}
+      setRefreshTick((t) => t + 1);
+    };
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
+    window.addEventListener('concrete360_silo_updated', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
+      window.removeEventListener('concrete360_silo_updated', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -229,7 +240,7 @@ export const SiloInventoryPage: React.FC = () => {
     };
   }, [inwardSummary, refreshTick]);
 
-  const handleSaveEntry = (e: React.FormEvent) => {
+  const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     const qtyKg = Math.round((Number(quantityMT) || 0) * 1000);
     const rateTon = Number(ratePerTon) || 0;
@@ -258,11 +269,13 @@ export const SiloInventoryPage: React.FC = () => {
       : [entryPayload, ...inwardEntries];
 
     setInwardEntries(updated);
-    localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
+    });
     window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
 
     if (supabase) {
-      void (supabase as any)
+      await (supabase as any)
         .from('silo_inward_entries')
         .upsert(
           {
@@ -279,6 +292,7 @@ export const SiloInventoryPage: React.FC = () => {
           },
           { onConflict: 'id' }
         );
+      await cloudStorage.pullFromCloud();
     }
 
     setIsModalOpen(false);
@@ -293,7 +307,7 @@ export const SiloInventoryPage: React.FC = () => {
     );
   };
 
-  const handleDeleteEntry = (id: string, fallbackIndex?: number) => {
+  const handleDeleteEntry = async (id: string, fallbackIndex?: number) => {
     const updated = inwardEntries.filter((item, idx) => {
       if (item.id && String(item.id) === String(id)) return false;
       if (!item.id && fallbackIndex !== undefined && idx === fallbackIndex) return false;
@@ -301,17 +315,17 @@ export const SiloInventoryPage: React.FC = () => {
     });
 
     setInwardEntries(updated);
-    localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
+    });
     window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
 
     if (supabase && id) {
-      void (supabase as any)
+      await (supabase as any)
         .from('silo_inward_entries')
         .delete()
-        .eq('id', id)
-        .then(() => {
-          window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
-        });
+        .eq('id', id);
+      await cloudStorage.pullFromCloud();
     }
 
     showToast('Deleted silo inward entry');
