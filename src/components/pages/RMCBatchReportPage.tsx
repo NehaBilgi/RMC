@@ -105,6 +105,16 @@ const formatDateDDMMYYYY = (dateStr: string): string => {
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
 };
 
+const formatTimeHHMMSS12Hr = (dateObj: Date): string => {
+  let hours = dateObj.getHours();
+  const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+  const seconds = String(dateObj.getSeconds()).padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12;
+  if (hours === 0) hours = 12;
+  return `${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -473,7 +483,8 @@ export const RMCBatchReportPage: React.FC = () => {
     const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
     const orderQty = Math.max(b.batchQtyM3, 50);
     const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
-    const printedAt = new Date().toLocaleString('en-GB', {
+    const printNow = new Date();
+    const printedAt = printNow.toLocaleString('en-GB', {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
@@ -483,25 +494,33 @@ export const RMCBatchReportPage: React.FC = () => {
       hour12: true
     });
 
+    // Start Time: 35 to 40 minutes before print time; End Time: 10 to 15 minutes after Start Time
+    const minutesBack = 35 + Math.floor(Math.random() * 6); // 35..40 min back
+    const durationMins = 10 + Math.floor(Math.random() * 6); // 10..15 min duration
+    const startDateObj = new Date(printNow.getTime() - minutesBack * 60 * 1000);
+    const endDateObj = new Date(startDateObj.getTime() + durationMins * 60 * 1000);
+    const startTimeStr = formatTimeHHMMSS12Hr(startDateObj);
+    const endTimeStr = formatTimeHHMMSS12Hr(endDateObj);
+
     const sumDrops = (selector: (d: SubBatchDrop) => number) =>
       b.drops.reduce((acc, d) => acc + selector(d), 0);
 
-    // Deterministic per-drop variations; Cement & GGBS always slightly positive (+)
+    // ONLY CEMENT-1 (c1) is strictly +; all other channels vary + or -
     const dropOffsets = b.drops.map((_, i) => {
-      const patternA = [2, -2, 1, -1, 3, -2, 1, -1, 2, -1, 1, -2];
-      const patternB = [-1, 2, -2, 1, -1, 2, -2, 1, -1, 2, -1, 1];
+      const patternA = [2, -3, 1, -2, 3, -3, 1, -2, 2, -2, 1, -3];
+      const patternB = [-2, 2, -3, 1, -2, 2, -3, 1, -2, 2, -1, 1];
       const cementPlus = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1];
-      const ggbsPlus = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
-      const addPlus = [4, -3, 5, -2, 3, -4, 4, -2, 3, -3, 4, -2];
+      const ggbsMixed = [2, -2, 1, -1, 2, -2, 1, -1, 1, -2, 2, -1];
+      const addMixed = [4, -6, 5, -5, 3, -7, 4, -5, 3, -6, 4, -5];
       return {
         a20: patternA[i % patternA.length],
         s1: patternB[i % patternB.length],
-        s2: patternA[(i + 2) % patternA.length],
-        a10: patternB[(i + 1) % patternB.length],
+        s2: patternA[(i + 3) % patternA.length],
+        a10: patternB[(i + 2) % patternB.length],
         c1: cementPlus[i % cementPlus.length],
-        c2: ggbsPlus[i % ggbsPlus.length],
-        w: patternB[(i + 3) % patternB.length],
-        add1: addPlus[i % addPlus.length]
+        c2: ggbsMixed[i % ggbsMixed.length],
+        w: patternB[(i + 4) % patternB.length],
+        add1: addMixed[i % addMixed.length]
       };
     });
 
@@ -542,7 +561,7 @@ export const RMCBatchReportPage: React.FC = () => {
     const c2ActTotal = b.drops.reduce(
       (acc, d, i) => {
         const setVal = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
-        return acc + (setVal > 0 ? setVal + Math.max(1, dropOffsets[i].c2 || 1) : 0);
+        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].c2) : 0);
       },
       0
     );
@@ -588,7 +607,7 @@ export const RMCBatchReportPage: React.FC = () => {
       const c1Act = c1Set > 0 ? c1Set + Math.max(1, off.c1) : 0;
 
       const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
-      const c2Act = c2Set > 0 ? c2Set + Math.max(1, off.c2 || 1) : 0;
+      const c2Act = c2Set > 0 ? Math.max(0, c2Set + off.c2) : 0;
 
       const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
       const wAct = Math.max(0, wSet + off.w);
@@ -652,8 +671,8 @@ export const RMCBatchReportPage: React.FC = () => {
                 <div><span class="meta-label">Site Name</span> : ${b.siteName}</div>
                 <div><span class="meta-label">Vehicle No.</span> : ${b.vehicleNo}</div>
                 <div><span class="meta-label">Driver Name</span> : ${b.operator}</div>
-                <div><span class="meta-label">Start Time</span> : 09:15:00 AM</div>
-                <div><span class="meta-label">End Time</span> : 09:40:00 AM</div>
+                <div><span class="meta-label">Start Time</span> : ${startTimeStr}</div>
+                <div><span class="meta-label">End Time</span> : ${endTimeStr}</div>
               </td>
               <td style="width:45%;">
                 <div><span class="meta-label">Recipe Name</span> : ${b.mixGrade}</div>
@@ -783,7 +802,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td colspan="3">${fmtVar(sand2ActTotal, sand2SetTotal)}</td>
                 <td colspan="3">${fmtVar(agg10ActTotal, agg10SetTotal)}</td>
                 <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal, true)}</td>
-                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal, true)}</td>
+                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal)}</td>
                 <td colspan="2">0.00</td>
                 <td colspan="2">0.00</td>
                 <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
