@@ -199,12 +199,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     }
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_FLEET_KEY, JSON.stringify(fleetVehicles));
-    } catch {}
-  }, [fleetVehicles]);
-
   const [dieselLogs, setDieselLogs] = useState<DieselFuelRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_DIESEL_KEY);
@@ -258,16 +252,29 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
       setTrips(loadSiteTrips(siteKey));
+      try {
+        const savedFleet = localStorage.getItem(STORAGE_FLEET_KEY);
+        if (savedFleet) {
+          const parsedF = JSON.parse(savedFleet);
+          if (Array.isArray(parsedF)) setFleetVehicles(parsedF);
+        }
+        const savedDiesel = localStorage.getItem(STORAGE_DIESEL_KEY);
+        if (savedDiesel) setDieselLogs(JSON.parse(savedDiesel));
+        const savedAdv = localStorage.getItem(STORAGE_VENDOR_ADVANCES_KEY);
+        if (savedAdv) setAdvances(JSON.parse(savedAdv));
+      } catch {}
     };
 
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_trips_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
 
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_trips_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -300,15 +307,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       setRatePerBrass(found.rate);
     }
   };
-
-  // Strictly save trips to the active site's storage key
-  useEffect(() => {
-    try {
-      localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(trips));
-    } catch (error) {
-      console.error('Failed saving site trips', error);
-    }
-  }, [trips, currentSiteKey]);
 
   const computedTotalAmount = useMemo(() => {
     const tripsNum = Number(dayTrips) || 0;
@@ -463,9 +461,11 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     if (window.confirm('Delete this trip record for current site?')) {
       const updated = trips.filter((t) => t.id !== id);
       setTrips(updated);
-      try {
-        localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updated));
-      } catch {}
+      cloudStorage.runWithoutCloudQueue(() => {
+        try {
+          localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updated));
+        } catch {}
+      });
 
       if (supabase) {
         await (supabase as any).from('haulage_trips').delete().eq('id', id);
@@ -504,9 +504,11 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       updatedTrips = [record, ...trips];
     }
     setTrips(updatedTrips);
-    try {
-      localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
+      } catch {}
+    });
 
     if (supabase) {
       await (supabase as any).from('haulage_trips').upsert({
@@ -520,6 +522,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
         brass_per_trip: record.brassPerTrip,
         rate_per_brass: record.ratePerBrass,
         total_amount: record.totalAmount,
+        raw_data: record,
         updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
       await cloudStorage.pullFromCloud();
@@ -893,18 +896,22 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                         <div className="flex justify-end gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
                               if (!newVNo.trim()) return;
                               const formatted = newVNo.trim().toUpperCase();
+                              let savedVehicle: FleetVehicle;
+                              let updatedFleet: FleetVehicle[];
                               if (editingVehicleId) {
-                                setFleetVehicles(prev => prev.map(v => v.id === editingVehicleId ? {
-                                  ...v,
+                                const existingV = fleetVehicles.find(v => v.id === editingVehicleId);
+                                savedVehicle = {
+                                  ...(existingV || { id: editingVehicleId, vehicleType: newVOwnership === 'rented' ? 'Tipper (Hired)' : 'Tipper / Dump Truck', category: 'Haulage', metricType: 'KM', rentalRateType: 'per_trip' }),
                                   vehicleNumber: formatted,
                                   ownershipType: newVOwnership,
                                   rentalAmount: Number(newVRentalRate) || 1500
-                                } : v));
+                                };
+                                updatedFleet = fleetVehicles.map(v => v.id === editingVehicleId ? savedVehicle : v);
                               } else {
-                                const newObj: FleetVehicle = {
+                                savedVehicle = {
                                   id: `v-${Date.now()}`,
                                   vehicleNumber: formatted,
                                   vehicleType: newVOwnership === 'rented' ? 'Tipper (Hired)' : 'Tipper / Dump Truck',
@@ -914,8 +921,28 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                                   rentalRateType: 'per_trip',
                                   rentalAmount: Number(newVRentalRate) || 1500
                                 };
-                                setFleetVehicles(prev => [newObj, ...prev]);
+                                updatedFleet = [savedVehicle, ...fleetVehicles];
                                 setVehicleNumber(formatted);
+                              }
+                              setFleetVehicles(updatedFleet);
+                              cloudStorage.runWithoutCloudQueue(() => {
+                                localStorage.setItem(STORAGE_FLEET_KEY, JSON.stringify(updatedFleet));
+                              });
+                              if (supabase) {
+                                try {
+                                  await (supabase as any).from('haulage_vehicles').upsert({
+                                    id: savedVehicle.id,
+                                    vehicle_number: savedVehicle.vehicleNumber,
+                                    vehicle_type: savedVehicle.vehicleType,
+                                    category: savedVehicle.category,
+                                    metric_type: savedVehicle.metricType,
+                                    ownership_type: savedVehicle.ownershipType || 'company',
+                                    rental_rate_type: savedVehicle.rentalRateType || 'per_trip',
+                                    rental_amount: Number(savedVehicle.rentalAmount || 0),
+                                    updated_at: new Date().toISOString()
+                                  }, { onConflict: 'id' });
+                                  void cloudStorage.pullFromCloud();
+                                } catch {}
                               }
                               setIsAddingVehicle(false);
                               setEditingVehicleId(null);
@@ -969,10 +996,20 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={(e) => {
+                                onClick={async (e) => {
                                   e.stopPropagation();
                                   if (window.confirm(`Delete vehicle ${v.vehicleNumber}?`)) {
-                                    setFleetVehicles(prev => prev.filter(item => item.id !== v.id));
+                                    const updatedFleet = fleetVehicles.filter(item => item.id !== v.id);
+                                    setFleetVehicles(updatedFleet);
+                                    cloudStorage.runWithoutCloudQueue(() => {
+                                      localStorage.setItem(STORAGE_FLEET_KEY, JSON.stringify(updatedFleet));
+                                    });
+                                    if (supabase) {
+                                      try {
+                                        await (supabase as any).from('haulage_vehicles').delete().eq('id', v.id);
+                                        void cloudStorage.pullFromCloud();
+                                      } catch {}
+                                    }
                                   }
                                 }}
                                 className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
