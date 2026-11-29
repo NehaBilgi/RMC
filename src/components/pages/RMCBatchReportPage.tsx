@@ -78,7 +78,6 @@ interface ManualBatchInput {
 
 interface BatchRecord {
   id: string;
-  rawInvoiceId: string;
   indentNo: string;
   invoiceNo: string;
   date: string;
@@ -183,7 +182,7 @@ const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr
   const startDate = parseTime12HrToDate(startStr, baseDateStr);
   if (!startDate) return '';
   const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
-  const durationMs = safeVol * 7.5 * 60 * 1000;
+  const durationMs = safeVol * 3.5 * 60 * 1000;
   return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
 };
 
@@ -485,19 +484,13 @@ export const RMCBatchReportPage: React.FC = () => {
     const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
     try {
-      const savedInvoicesRaw = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
-      const invoices = savedInvoicesRaw ? JSON.parse(savedInvoicesRaw) : [];
-
       let manualReports: ManualBatchInput[] = [];
       try {
         const manualRaw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
         if (manualRaw) manualReports = JSON.parse(manualRaw) || [];
       } catch {}
 
-      const combinedSources = [
-        ...(Array.isArray(manualReports) ? manualReports : []),
-        ...(Array.isArray(invoices) ? invoices : [])
-      ];
+      const sources = Array.isArray(manualReports) ? manualReports : [];
 
       let savedTimings: Record<string, BatchTiming> = {};
       try {
@@ -507,7 +500,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
       const activeAdmixtureMode: AdmixtureMode = 'GGBS';
 
-      const generatedBatches: BatchRecord[] = combinedSources.map((inv: any, idx: number) => {
+      const generatedBatches: BatchRecord[] = sources.map((inv: any, idx: number) => {
         const gradeKey = (inv.mixGrade || 'M30').substring(0, 3).toUpperCase();
         const recipe = getLinkedMixDesign(siteKey, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
@@ -585,7 +578,6 @@ export const RMCBatchReportPage: React.FC = () => {
 
         return {
           id: uniqueRowId,
-          rawInvoiceId: String(inv.id || ''),
           indentNo,
           invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
@@ -625,15 +617,6 @@ export const RMCBatchReportPage: React.FC = () => {
       });
 
       setBatches(generatedBatches);
-
-      const highlightedId = sessionStorage.getItem('concrete360_highlight_invoice_id');
-      if (highlightedId) {
-        const matched = generatedBatches.find(b => b.rawInvoiceId === highlightedId || b.id === highlightedId);
-        if (matched) {
-          setExpandedBatchId(matched.id);
-        }
-        sessionStorage.removeItem('concrete360_highlight_invoice_id');
-      }
     } catch {}
   };
 
@@ -749,7 +732,7 @@ export const RMCBatchReportPage: React.FC = () => {
       const storageKey = `concrete360_batch_timings_${batch.siteName || currentSite}`;
       const existingRaw = localStorage.getItem(storageKey);
       const existing: Record<string, BatchTiming> = existingRaw ? JSON.parse(existingRaw) || {} : {};
-      const timingKey = batch.rawInvoiceId || batch.invoiceNo || batch.id;
+      const timingKey = batch.invoiceNo || batch.id;
       existing[timingKey] = {
         startTime: value,
         endTime: autoEndTime
@@ -771,7 +754,6 @@ export const RMCBatchReportPage: React.FC = () => {
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
     window.addEventListener('concrete360_mix_updated', handleSync);
-    window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
@@ -779,7 +761,6 @@ export const RMCBatchReportPage: React.FC = () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
       window.removeEventListener('concrete360_mix_updated', handleSync);
-      window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -1184,7 +1165,7 @@ export const RMCBatchReportPage: React.FC = () => {
           </span>
           <h2 className="text-xl font-black text-white mt-1 flex items-center gap-2">
             <Factory className="w-6 h-6 text-emerald-400" />
-            <span>RMC Batch Report - Delivery (Linked to Billing)</span>
+            <span>RMC Batch Report - Delivery</span>
           </h2>
         </div>
 
@@ -1278,7 +1259,7 @@ export const RMCBatchReportPage: React.FC = () => {
               {filteredBatches.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="py-16 text-center text-slate-500 font-sans">
-                    No batch reports found for {currentSite}. Click “Create Batch Report” or generate an invoice in Billing.
+                    No batch reports found for {currentSite}. Click “Create Batch Report” to add one.
                   </td>
                 </tr>
               ) : (
@@ -1315,7 +1296,7 @@ export const RMCBatchReportPage: React.FC = () => {
                               className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
                             />
                             <div
-                              title="Auto-calculated (+7.5 min per m³)"
+                              title="Auto-calculated (+3.5 min per m³)"
                               className="w-full px-2 py-1 bg-[#0b1322] border border-[#1b273d] rounded-lg text-[10px] text-emerald-300 font-bold"
                             >
                               {b.endTime}
@@ -1545,7 +1526,7 @@ export const RMCBatchReportPage: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+7.5m/m³)</label>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+3.5m/m³)</label>
                     <input
                       type="text"
                       readOnly
