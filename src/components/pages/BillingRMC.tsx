@@ -480,6 +480,7 @@ export const BillingRMC: React.FC = () => {
 
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_fleet_updated', handleSync);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
@@ -490,6 +491,7 @@ export const BillingRMC: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_fleet_updated', handleSync);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
@@ -498,12 +500,6 @@ export const BillingRMC: React.FC = () => {
       window.removeEventListener('focus', handleSync);
     };
   }, [selectedWorkId, isModalOpen]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(invoices));
-    } catch {}
-  }, [invoices, currentSiteKey]);
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
@@ -933,7 +929,7 @@ export const BillingRMC: React.FC = () => {
   printWindow.document.close();
   };
 
-  const handleSaveInvoice = (e: React.FormEvent) => {
+  const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreate) {
       alert('Permission Denied: Read-Only accounts cannot create or modify invoices.');
@@ -978,9 +974,13 @@ export const BillingRMC: React.FC = () => {
         workElementId: selectedWorkId
       } : i);
 
-      try {
-        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
-      } catch {}
+      cloudStorage.runWithoutCloudQueue(() => {
+        try {
+          localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
+        } catch {}
+      });
+      setInvoices(updatedInvoices);
+      setRemainingVolume(prev => Number(Math.max(0, prev - volDiff).toFixed(2)));
 
       if (supabase) {
         const targetInv = updatedInvoices.find(i => i.id === editingInvoiceId);
@@ -989,7 +989,7 @@ export const BillingRMC: React.FC = () => {
           const cgst = targetInv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
           const sgst = targetInv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
           const totalTax = cgst + sgst;
-          void (supabase as any).from('invoices').upsert({
+          await (supabase as any).from('invoices').upsert({
             id: targetInv.id,
             site_name: currentSiteKey,
             invoice_no: targetInv.invoiceNo,
@@ -1009,12 +1009,10 @@ export const BillingRMC: React.FC = () => {
             payment_status: 'UNPAID',
             raw_data: targetInv,
             updated_at: new Date().toISOString()
-          }, { onConflict: 'id' }).then(() => void cloudStorage.pullFromCloud());
+          }, { onConflict: 'id' });
+          await cloudStorage.pullFromCloud();
         }
       }
-
-      setInvoices(updatedInvoices);
-      setRemainingVolume(prev => Number(Math.max(0, prev - volDiff).toFixed(2)));
     } else {
       const newInvoice: RMCInvoice = {
         id: `INV-${Date.now()}`,
@@ -1042,16 +1040,20 @@ export const BillingRMC: React.FC = () => {
       };
 
       const updatedInvoices = [newInvoice, ...invoices];
-      try {
-        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
-      } catch {}
+      cloudStorage.runWithoutCloudQueue(() => {
+        try {
+          localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
+        } catch {}
+      });
+      setInvoices(updatedInvoices);
+      setRemainingVolume(prev => Number(Math.max(0, prev - finalVolume).toFixed(2)));
 
       if (supabase) {
         const basic = Number((taxableSubtotal).toFixed(2));
         const cgst = newInvoice.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
         const sgst = newInvoice.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
         const totalTax = cgst + sgst;
-        void (supabase as any).from('invoices').upsert({
+        await (supabase as any).from('invoices').upsert({
           id: newInvoice.id,
           site_name: currentSiteKey,
           invoice_no: newInvoice.invoiceNo,
@@ -1071,11 +1073,9 @@ export const BillingRMC: React.FC = () => {
           payment_status: 'UNPAID',
           raw_data: newInvoice,
           updated_at: new Date().toISOString()
-        }, { onConflict: 'id' }).then(() => void cloudStorage.pullFromCloud());
+        }, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
       }
-
-      setInvoices(updatedInvoices);
-      setRemainingVolume(prev => Number(Math.max(0, prev - finalVolume).toFixed(2)));
     }
 
     setIsModalOpen(false);
@@ -1089,18 +1089,20 @@ export const BillingRMC: React.FC = () => {
     const deletedVol = invoiceToDelete.volumeM3;
     const updated = invoices.filter(i => i.id !== targetId);
 
-    try {
-      localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updated));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updated));
+      } catch {}
+    });
+
+    setInvoices(updated);
+    setRemainingVolume(prev => Number((prev + deletedVol).toFixed(2)));
+    setInvoiceToDelete(null);
 
     if (supabase) {
       await (supabase as any).from('invoices').delete().eq('id', targetId);
       await cloudStorage.pullFromCloud();
     }
-
-    setInvoices(updated);
-    setRemainingVolume(prev => Number((prev + deletedVol).toFixed(2)));
-    setInvoiceToDelete(null);
   };
 
   return (
