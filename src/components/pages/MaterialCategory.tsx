@@ -75,24 +75,14 @@ export const MaterialCategory: React.FC = () => {
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('concrete360_grades', JSON.stringify(concreteGrades));
-    } catch {}
-  }, [concreteGrades]);
+    void cloudStorage.pullFromCloud();
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('concrete360_raw_materials', JSON.stringify(rawMaterials));
-    } catch {}
-  }, [rawMaterials]);
-
-  useEffect(() => {
     const handleSync = () => {
       try {
         const savedG = localStorage.getItem('concrete360_grades');
-        if (savedG) setConcreteGrades(JSON.parse(savedG));
+        if (savedG !== null) setConcreteGrades(JSON.parse(savedG));
         const savedR = localStorage.getItem('concrete360_raw_materials');
-        if (savedR) setRawMaterials(JSON.parse(savedR));
+        if (savedR !== null) setRawMaterials(JSON.parse(savedR));
       } catch {}
     };
 
@@ -186,9 +176,11 @@ export const MaterialCategory: React.FC = () => {
     }
 
     setConcreteGrades(updated);
-    try {
-      localStorage.setItem('concrete360_grades', JSON.stringify(updated));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem('concrete360_grades', JSON.stringify(updated));
+      } catch {}
+    });
 
     if (supabase) {
       await (supabase as any).from('material_categories').upsert({
@@ -200,7 +192,8 @@ export const MaterialCategory: React.FC = () => {
         rate: targetItem.ratePerM3,
         target_strength: targetItem.targetStrength,
         slump: targetItem.slump,
-        status: targetItem.status || 'Active'
+        status: targetItem.status || 'Active',
+        updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
       await cloudStorage.pullFromCloud();
     }
@@ -216,9 +209,11 @@ export const MaterialCategory: React.FC = () => {
     if (!window.confirm('Are you sure you want to delete this concrete grade?')) return;
     const updated = concreteGrades.filter(c => c.id !== id);
     setConcreteGrades(updated);
-    try {
-      localStorage.setItem('concrete360_grades', JSON.stringify(updated));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem('concrete360_grades', JSON.stringify(updated));
+      } catch {}
+    });
 
     if (supabase) {
       await (supabase as any).from('material_categories').delete().eq('id', id);
@@ -249,9 +244,11 @@ export const MaterialCategory: React.FC = () => {
 
     const updated = [newItem, ...rawMaterials.filter(r => r.id !== newItem.id)];
     setRawMaterials(updated);
-    try {
-      localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
+      } catch {}
+    });
 
     if (supabase) {
       await (supabase as any).from('material_categories').upsert({
@@ -261,7 +258,8 @@ export const MaterialCategory: React.FC = () => {
         name: newItem.name,
         unit: 'Brass',
         rate: newItem.ratePerBrass,
-        status: 'Active'
+        status: 'Active',
+        updated_at: new Date().toISOString()
       }, { onConflict: 'id' });
       await cloudStorage.pullFromCloud();
     }
@@ -279,9 +277,11 @@ export const MaterialCategory: React.FC = () => {
     if (!window.confirm('Are you sure you want to delete this raw material?')) return;
     const updated = rawMaterials.filter(r => r.id !== id);
     setRawMaterials(updated);
-    try {
-      localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
+      } catch {}
+    });
 
     if (supabase) {
       await (supabase as any).from('material_categories').delete().eq('id', id);
