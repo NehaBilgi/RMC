@@ -659,11 +659,19 @@ export const BillingRMC: React.FC = () => {
       accountName: 'M/s MOHAMMED JAFAR BASHEER AHMED BILGI',
       accountNo: '9449817122',
       ifscSwift: 'KKBK0008324',
-      branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101'
+      branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101',
+      nonGstBankName: '',
+      nonGstAccountName: '',
+      nonGstAccountNo: '',
+      nonGstIfscSwift: '',
+      nonGstBranch: ''
     };
 
     try {
       const savedProf = localStorage.getItem('concrete360_company_profile');
+      const savedNonGstRaw = localStorage.getItem('concrete360_non_gst_bank');
+      const parsedNonGst = savedNonGstRaw ? JSON.parse(savedNonGstRaw) : {};
+
       if (savedProf) {
         const parsedP = JSON.parse(savedProf);
         compProfile = {
@@ -671,7 +679,12 @@ export const BillingRMC: React.FC = () => {
           ...parsedP,
           unitSubtitle: parsedP.unitSubtitle || 'Unit of M/S MOHAMMED JAFAR BASHEER AHMED BILGI',
           phonePrimary: parsedP.phonePrimary ?? parsedP.phone_primary ?? '9931175133',
-          phoneSecondary: parsedP.phoneSecondary ?? parsedP.phone_secondary ?? '9591055133'
+          phoneSecondary: parsedP.phoneSecondary ?? parsedP.phone_secondary ?? '9591055133',
+          nonGstBankName: parsedP.nonGstBankName ?? parsedP.non_gst_bank_name ?? parsedNonGst.nonGstBankName ?? '',
+          nonGstAccountName: parsedP.nonGstAccountName ?? parsedP.non_gst_account_name ?? parsedNonGst.nonGstAccountName ?? '',
+          nonGstAccountNo: parsedP.nonGstAccountNo ?? parsedP.non_gst_account_no ?? parsedNonGst.nonGstAccountNo ?? '',
+          nonGstIfscSwift: parsedP.nonGstIfscSwift ?? parsedP.non_gst_ifsc_swift ?? parsedNonGst.nonGstIfscSwift ?? '',
+          nonGstBranch: parsedP.nonGstBranch ?? parsedP.non_gst_branch ?? parsedNonGst.nonGstBranch ?? ''
         };
       }
 
@@ -695,7 +708,12 @@ export const BillingRMC: React.FC = () => {
             accountName: data.account_name || compProfile.accountName,
             accountNo: data.account_no || compProfile.accountNo,
             ifscSwift: data.ifsc_swift || compProfile.ifscSwift,
-            branch: data.branch || compProfile.branch
+            branch: data.branch || compProfile.branch,
+            nonGstBankName: data.non_gst_bank_name ?? compProfile.nonGstBankName,
+            nonGstAccountName: data.non_gst_account_name ?? compProfile.nonGstAccountName,
+            nonGstAccountNo: data.non_gst_account_no ?? compProfile.nonGstAccountNo,
+            nonGstIfscSwift: data.non_gst_ifsc_swift ?? compProfile.nonGstIfscSwift,
+            nonGstBranch: data.non_gst_branch ?? compProfile.nonGstBranch
           };
           localStorage.setItem('concrete360_company_profile', JSON.stringify(compProfile));
         }
@@ -723,6 +741,28 @@ export const BillingRMC: React.FC = () => {
     const cgst = isGstActive ? taxableVal * 0.09 : 0;
     const sgst = isGstActive ? taxableVal * 0.09 : 0;
     const calculatedGrandTotal = taxableVal + cgst + sgst;
+
+    const activeBank = isGstActive
+      ? {
+          title: 'COMPANY REMITTANCE BANK ACCOUNT:',
+          bankName: compProfile.bankName,
+          accountName: compProfile.accountName,
+          accountNo: compProfile.accountNo,
+          ifscSwift: compProfile.ifscSwift,
+          branch: compProfile.branch
+        }
+      : {
+          title: 'NON-GST REMITTANCE BANK ACCOUNT:',
+          bankName: compProfile.nonGstBankName,
+          accountName: compProfile.nonGstAccountName,
+          accountNo: compProfile.nonGstAccountNo,
+          ifscSwift: compProfile.nonGstIfscSwift,
+          branch: compProfile.nonGstBranch
+        };
+
+    const hasRemittanceBank = Boolean(
+      activeBank.bankName || activeBank.accountName || activeBank.accountNo || activeBank.ifscSwift || activeBank.branch
+    );
 
     let linkedReport = null;
     if (inv.workElementId && measurementItems.length > 0) {
@@ -771,7 +811,7 @@ export const BillingRMC: React.FC = () => {
             th { background: #0f172a; color: #ffffff; font-size: 9px; font-weight: bold; text-transform: uppercase; padding: 6px 8px; text-align: left; border: 1px solid #0f172a; }
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
-            .summary-section { display: flex; justify-content: ${isGstActive ? 'space-between' : 'flex-end'}; margin-bottom: 25px; }
+            .summary-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; margin-bottom: 25px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 8px; background: #f8fafc; font-size: 9px; }
             .totals-box { width: 42%; border: 1px solid #cbd5e1; }
             .totals-row { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
@@ -862,13 +902,13 @@ export const BillingRMC: React.FC = () => {
         </table>
 
         <div class="summary-section">
-          ${isGstActive ? `
+          ${hasRemittanceBank ? `
             <div class="bank-box">
-              <strong>COMPANY REMITTANCE BANK ACCOUNT:</strong><br/>
-              Bank Name: ${compProfile.bankName}<br/>
-              Account Name: ${compProfile.accountName}<br/>
-              Account Number: ${compProfile.accountNo}<br/>
-              IFSC / Swift: ${compProfile.ifscSwift} | Branch: ${compProfile.branch}
+              <strong>${activeBank.title}</strong><br/>
+              ${activeBank.bankName ? `Bank Name: ${activeBank.bankName}<br/>` : ''}
+              ${activeBank.accountName ? `Account Name: ${activeBank.accountName}<br/>` : ''}
+              ${activeBank.accountNo ? `Account Number: ${activeBank.accountNo}<br/>` : ''}
+              ${(activeBank.ifscSwift || activeBank.branch) ? `${activeBank.ifscSwift ? `IFSC / Swift: ${activeBank.ifscSwift}` : ''}${(activeBank.ifscSwift && activeBank.branch) ? ' | ' : ''}${activeBank.branch ? `Branch: ${activeBank.branch}` : ''}` : ''}
             </div>
           ` : ''}
           <div class="totals-box">
