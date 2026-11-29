@@ -28,6 +28,7 @@ interface SubBatchDrop {
   agg20mmKg: number;
   agg10mmKg: number;
   waterLtr: number;
+  add1Gm: number;
 }
 
 interface UnitRecipePerM3 {
@@ -39,6 +40,7 @@ interface UnitRecipePerM3 {
   agg20mmKg: number;
   agg10mmKg: number;
   waterLtr: number;
+  add1Gm: number;
   totalDensity: number;
 }
 
@@ -74,6 +76,8 @@ interface BatchRecord {
   agg10mmActualKg: number;
   waterTargetLtr: number;
   waterActualLtr: number;
+  add1TargetGm: number;
+  add1ActualGm: number;
   slumpMm: number;
   operator: string;
 }
@@ -202,7 +206,16 @@ export const RMCBatchReportPage: React.FC = () => {
           m.aggregate10mm
         ) ?? fallback.agg10mmKg;
 
-      return { cement, admix, water, mSand, agg20, agg10 };
+      const explicitAddGm = pickDefinedNumber(m.admixtureGm, m.add1Gm, m.admixtureGmPerM3);
+      const explicitAddKg = pickDefinedNumber(m.admixtureKg, m.admixtureKgPerM3, m.admixture);
+      const admixtureGm =
+        explicitAddGm !== undefined
+          ? explicitAddGm
+          : explicitAddKg !== undefined
+            ? Math.round(explicitAddKg * 1000)
+            : Math.round(fallback.admixtureKg * 1000);
+
+      return { cement, admix, water, mSand, agg20, agg10, admixtureGm };
     };
 
     try {
@@ -248,7 +261,8 @@ export const RMCBatchReportPage: React.FC = () => {
       water: fallback.waterLitres,
       mSand: fallback.mSandKg,
       agg20: fallback.agg20mmKg,
-      agg10: fallback.agg10mmKg
+      agg10: fallback.agg10mmKg,
+      admixtureGm: Math.round(fallback.admixtureKg * 1000)
     };
   };
 
@@ -282,7 +296,10 @@ export const RMCBatchReportPage: React.FC = () => {
           agg20mmKg: recipe.agg20,
           agg10mmKg: recipe.agg10,
           waterLtr: recipe.water,
-          totalDensity: Math.round(recipe.cement + recipe.admix + mSand1Unit + mSand2Unit + recipe.agg20 + recipe.agg10 + recipe.water)
+          add1Gm: recipe.admixtureGm,
+          totalDensity: Math.round(
+            recipe.cement + recipe.admix + mSand1Unit + mSand2Unit + recipe.agg20 + recipe.agg10 + recipe.water + recipe.admixtureGm / 1000
+          )
         };
 
         const drops: SubBatchDrop[] = [];
@@ -304,7 +321,8 @@ export const RMCBatchReportPage: React.FC = () => {
             mSand2Kg: dropSand2,
             agg20mmKg: Math.round(recipe.agg20 * dropQty),
             agg10mmKg: Math.round(recipe.agg10 * dropQty),
-            waterLtr: Math.round(recipe.water * dropQty)
+            waterLtr: Math.round(recipe.water * dropQty),
+            add1Gm: Math.round(recipe.admixtureGm * dropQty)
           });
           remainingVol = Math.max(0, Number((remainingVol - dropQty).toFixed(3)));
           batchNo++;
@@ -318,6 +336,7 @@ export const RMCBatchReportPage: React.FC = () => {
         const a20Target = Math.round(recipe.agg20 * totalLoadVol);
         const a10Target = Math.round(recipe.agg10 * totalLoadVol);
         const waterTarget = Math.round(recipe.water * totalLoadVol);
+        const add1Target = Math.round(recipe.admixtureGm * totalLoadVol);
 
         const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${inv.invoiceNo || idx}-${idx}`;
 
@@ -353,6 +372,8 @@ export const RMCBatchReportPage: React.FC = () => {
           agg10mmActualKg: a10Target - 2,
           waterTargetLtr: waterTarget,
           waterActualLtr: waterTarget,
+          add1TargetGm: add1Target,
+          add1ActualGm: add1Target,
           slumpMm: 120,
           operator: 'adminbilgi'
         };
@@ -471,6 +492,7 @@ export const RMCBatchReportPage: React.FC = () => {
       const patternB = [-1, 2, -2, 1, -1, 2, -2, 1, -1, 2, -1, 1];
       const cementPlus = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1];
       const ggbsPlus = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
+      const addPlus = [4, -3, 5, -2, 3, -4, 4, -2, 3, -3, 4, -2];
       return {
         a20: patternA[i % patternA.length],
         s1: patternB[i % patternB.length],
@@ -478,7 +500,8 @@ export const RMCBatchReportPage: React.FC = () => {
         a10: patternB[(i + 1) % patternB.length],
         c1: cementPlus[i % cementPlus.length],
         c2: ggbsPlus[i % ggbsPlus.length],
-        w: patternB[(i + 3) % patternB.length]
+        w: patternB[(i + 3) % patternB.length],
+        add1: addPlus[i % addPlus.length]
       };
     });
 
@@ -530,6 +553,15 @@ export const RMCBatchReportPage: React.FC = () => {
       0
     );
 
+    const add1SetTotal = sumDrops(d => Math.round(b.unitRecipe.add1Gm * d.batchQtyM3));
+    const add1ActTotal = b.drops.reduce(
+      (acc, d, i) => {
+        const setVal = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
+        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].add1) : 0);
+      },
+      0
+    );
+
     const fmtVar = (act: number, set: number, forcePositive = false) => {
       if (set <= 0) return '0.00';
       const rawPct = ((act - set) / set) * 100;
@@ -561,6 +593,9 @@ export const RMCBatchReportPage: React.FC = () => {
       const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
       const wAct = Math.max(0, wSet + off.w);
 
+      const add1Set = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
+      const add1Act = add1Set > 0 ? Math.max(0, add1Set + off.add1) : 0;
+
       return `
         <tr>
           <td>${d.batchQtyM3.toFixed(2)}</td>
@@ -575,7 +610,7 @@ export const RMCBatchReportPage: React.FC = () => {
           <td>0</td><td>0</td>
           <td>${wSet}</td><td>${wAct}</td><td>0</td>
           <td>0</td><td>0</td>
-          <td>0</td><td>0</td>
+          <td>${add1Set}</td><td>${add1Act}</td>
           <td>0</td><td>0</td>
         </tr>
       `;
@@ -689,7 +724,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td>0</td><td></td>
                 <td>${b.unitRecipe.waterLtr}</td><td></td><td></td>
                 <td>0</td><td></td>
-                <td>0</td><td></td>
+                <td>${b.unitRecipe.add1Gm}</td><td></td>
                 <td>0</td><td></td>
               </tr>
               <tr>
@@ -723,7 +758,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td>0.00</td><td></td>
                 <td>${waterSetTotal.toFixed(2)}</td><td></td><td></td>
                 <td>0.00</td><td></td>
-                <td>0.00</td><td></td>
+                <td>${add1SetTotal.toFixed(2)}</td><td></td>
                 <td>0.00</td><td></td>
               </tr>
               <tr class="summary-row">
@@ -738,7 +773,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td></td><td>0.00</td>
                 <td></td><td>${waterActTotal.toFixed(2)}</td><td></td>
                 <td></td><td>0.00</td>
-                <td></td><td>0.00</td>
+                <td></td><td>${add1ActTotal.toFixed(2)}</td>
                 <td></td><td>0.00</td>
               </tr>
               <tr class="summary-row">
@@ -753,7 +788,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <td colspan="2">0.00</td>
                 <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
                 <td colspan="2">0.00</td>
-                <td colspan="2">0.00</td>
+                <td colspan="2">${fmtVar(add1ActTotal, add1SetTotal)}</td>
                 <td colspan="2">0.00</td>
               </tr>
             </tbody>
@@ -933,6 +968,7 @@ export const RMCBatchReportPage: React.FC = () => {
                                   <span>20mm: <strong className="text-emerald-400">{b.unitRecipe.agg20mmKg} kg/m³</strong></span>
                                   <span>10mm: <strong className="text-emerald-400">{b.unitRecipe.agg10mmKg} kg/m³</strong></span>
                                   <span>Water: <strong className="text-cyan-400">{b.unitRecipe.waterLtr} L/m³</strong></span>
+                                  <span>Admixture: <strong className="text-rose-400">{b.unitRecipe.add1Gm} gm/m³</strong></span>
                                 </div>
                               </div>
 
@@ -956,6 +992,7 @@ export const RMCBatchReportPage: React.FC = () => {
                                       <div>20mm: <strong className="text-emerald-300">{d.agg20mmKg} kg</strong></div>
                                       <div>10mm: <strong className="text-emerald-300">{d.agg10mmKg} kg</strong></div>
                                       <div>Water: <strong className="text-cyan-300">{d.waterLtr} L</strong></div>
+                                      <div>Add-1: <strong className="text-rose-300">{d.add1Gm} gm</strong></div>
                                     </div>
                                   </div>
                                 ))}
