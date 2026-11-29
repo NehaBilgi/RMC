@@ -273,9 +273,11 @@ export const MixDesignModule: React.FC = () => {
     setMixes(updatedMixes);
     setIsEditing(false);
 
-    try {
-      writeMixesToLocalStorage(currentSiteKey, updatedMixes);
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        writeMixesToLocalStorage(currentSiteKey, updatedMixes);
+      } catch {}
+    });
 
     if (supabase) {
       const payload = {
@@ -321,7 +323,7 @@ export const MixDesignModule: React.FC = () => {
           }, { onConflict: 'grade' });
       }
 
-      void cloudStorage.pullFromCloud();
+      await cloudStorage.pullFromCloud();
     }
 
     setSuccessMessage(`Mix design for ${activeGrade} saved & synced!`);
@@ -333,7 +335,9 @@ export const MixDesignModule: React.FC = () => {
     if (window.confirm(`Reset all grade proportions to Bilgi QA Cards (Rev. 2) for ${currentSiteKey}?`)) {
       const freshMixes = { ...BILGI_QA_REV2_GGBS };
       setMixes(freshMixes);
-      writeMixesToLocalStorage(currentSiteKey, freshMixes);
+      cloudStorage.runWithoutCloudQueue(() => {
+        writeMixesToLocalStorage(currentSiteKey, freshMixes);
+      });
       setEditForm(freshMixes[activeGrade]);
       setIsEditing(false);
 
@@ -356,6 +360,7 @@ export const MixDesignModule: React.FC = () => {
           updated_at: new Date().toISOString()
         }));
         await (supabase as any).from('mix_designs').upsert(rows, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
       }
 
       setSuccessMessage('Successfully loaded Bilgi Buildcon RMC QA Cards (Rev. 2)!');
