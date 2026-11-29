@@ -95,6 +95,12 @@ const pickDefinedNumber = (...candidates: any[]): number | undefined => {
   return undefined;
 };
 
+const formatDateDDMMYYYY = (dateStr: string): string => {
+  if (!dateStr) return '';
+  const parts = dateStr.split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -426,170 +432,278 @@ export const RMCBatchReportPage: React.FC = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
-    const s1Var = b.silo1TargetKg > 0 ? Math.max(0.1, Number((((b.silo1ActualKg - b.silo1TargetKg) / b.silo1TargetKg) * 100).toFixed(1))) : 0;
-    const s2Var = b.silo2TargetKg > 0 ? (((b.silo2ActualKg - b.silo2TargetKg) / b.silo2TargetKg) * 100).toFixed(1) : '0.0';
-    const sand1Var = b.mSand1TargetKg > 0 ? (((b.mSand1ActualKg - b.mSand1TargetKg) / b.mSand1TargetKg) * 100).toFixed(1) : '0.0';
-    const sand2Var = b.mSand2TargetKg > 0 ? (((b.mSand2ActualKg - b.mSand2TargetKg) / b.mSand2TargetKg) * 100).toFixed(1) : '0.0';
-    const a20Var = b.agg20mmTargetKg > 0 ? (((b.agg20mmActualKg - b.agg20mmTargetKg) / b.agg20mmTargetKg) * 100).toFixed(1) : '0.0';
-    const a10Var = b.agg10mmTargetKg > 0 ? (((b.agg10mmActualKg - b.agg10mmTargetKg) / b.agg10mmTargetKg) * 100).toFixed(1) : '0.0';
-    const waterVar = b.waterTargetLtr > 0 ? (((b.waterActualLtr - b.waterTargetLtr) / b.waterTargetLtr) * 100).toFixed(1) : '0.0';
+    let compProfile: Record<string, any> = {
+      name: 'BILGI BUILDCON RMC',
+      address: 'VIJAYAPURA'
+    };
+    try {
+      const savedProf = localStorage.getItem('concrete360_company_profile');
+      if (savedProf) {
+        const parsedP = JSON.parse(savedProf);
+        compProfile = {
+          name: parsedP.name || compProfile.name,
+          address: parsedP.address || compProfile.address
+        };
+      }
+    } catch {}
 
-    const subBatchRows = b.drops.map(d => `
-      <tr>
-        <td style="font-weight:bold;">Batch #${d.batchIndex}</td>
-        <td>${d.batchQtyM3.toFixed(2)} m³</td>
-        <td>${d.silo1Kg} kg</td>
-        <td>${d.silo2Kg} kg</td>
-        <td>${d.mSand1Kg} kg</td>
-        <td>${d.mSand2Kg} kg</td>
-        <td>${d.agg20mmKg} kg</td>
-        <td>${d.agg10mmKg} kg</td>
-        <td>${d.waterLtr} L</td>
-      </tr>
-    `).join('');
+    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
+    const orderQty = Math.max(b.batchQtyM3, 50);
+    const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
+    const printedAt = new Date().toLocaleString('en-GB', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    });
+
+    const sumDrops = (selector: (d: SubBatchDrop) => number) =>
+      b.drops.reduce((acc, d) => acc + selector(d), 0);
+
+    const agg20SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3));
+    const agg20ActTotal = sumDrops(d => d.agg20mmKg);
+    const sand1SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3));
+    const sand1ActTotal = sumDrops(d => d.mSand1Kg);
+    const sand2SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3));
+    const sand2ActTotal = sumDrops(d => d.mSand2Kg);
+    const agg10SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3));
+    const agg10ActTotal = sumDrops(d => d.agg10mmKg);
+    const c1SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3));
+    const c1ActTotal = sumDrops(d => d.silo1Kg);
+    const c2SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3));
+    const c2ActTotal = sumDrops(d => d.silo2Kg);
+    const waterSetTotal = sumDrops(d => Math.round(b.unitRecipe.waterLtr * d.batchQtyM3));
+    const waterActTotal = sumDrops(d => d.waterLtr);
+
+    const fmtVar = (act: number, set: number) =>
+      set > 0 ? (((act - set) / set) * 100).toFixed(2) : '0.00';
+
+    const dropRowsHtml = b.drops.map(d => {
+      const a20Set = Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3);
+      const s1Set = Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3);
+      const s2Set = Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3);
+      const a10Set = Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3);
+      const c1Set = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+      const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+      const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
+
+      return `
+        <tr>
+          <td>${d.batchQtyM3.toFixed(2)}</td>
+          <td>${a20Set}</td>
+          <td>${d.agg20mmKg}</td>
+          <td>0.0</td>
+          <td>${s1Set}</td>
+          <td>${d.mSand1Kg}</td>
+          <td>0.0</td>
+          <td>${s2Set}</td>
+          <td>${d.mSand2Kg}</td>
+          <td>0.0</td>
+          <td>${a10Set}</td>
+          <td>${d.agg10mmKg}</td>
+          <td>0.0</td>
+          <td>${c1Set}</td>
+          <td>${d.silo1Kg}</td>
+          <td>${c2Set}</td>
+          <td>${d.silo2Kg}</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+          <td>${wSet}</td>
+          <td>${d.waterLtr}</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+          <td>0</td>
+        </tr>
+      `;
+    }).join('');
 
     printWindow.document.write(`
       <html>
         <head>
-          <title>CONMAT Plant Batching Report - ${b.indentNo}</title>
+          <title>BATCH REPORT - DELIVERY (${b.invoiceNo})</title>
           <style>
-            @page { size: A4 landscape; margin: 10mm; }
-            body { font-family: monospace; color: #000; font-size: 11px; margin: 0; line-height: 1.35; }
-            .header { text-align: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 10px; }
-            .header h1 { margin: 0; font-size: 16px; font-weight: bold; }
-            .header p { margin: 3px 0 0 0; font-size: 10px; }
-            .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; border: 1px solid #000; padding: 8px; font-size: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 10px; }
-            th, td { border: 1px solid #000; padding: 5px 4px; text-align: center; }
-            th { background: #f0f0f0; font-weight: bold; }
-            td.row-title { text-align: left; font-weight: bold; background: #fafafa; width: 160px; }
-            .section-label { font-size: 11px; font-weight: bold; margin-top: 12px; text-transform: uppercase; border-bottom: 1px solid #000; padding-bottom: 2px; }
-            .footer { margin-top: 35px; display: flex; justify-content: space-between; font-size: 11px; }
+            @page { size: A4 landscape; margin: 8mm; }
+            body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9px; margin: 0; }
+            .plant-top { font-size: 9.5px; line-height: 1.35; margin-bottom: 4px; }
+            .report-title { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.4px; margin: 2px 0 8px 0; }
+            .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 9.5px; }
+            .meta-table td { padding: 2px 6px; vertical-align: top; }
+            .meta-label { display: inline-block; min-width: 82px; font-weight: 600; }
+            table.batch-grid { width: 100%; border-collapse: collapse; font-size: 8px; text-align: center; }
+            table.batch-grid th, table.batch-grid td { border: 1px solid #222; padding: 2px 2px; }
+            table.batch-grid th { font-weight: 700; background: #fff; }
+            .group-hdr { font-size: 8.5px; font-weight: 700; }
+            .sub-hdr { font-size: 7.5px; font-weight: 700; }
+            .summary-row td { font-weight: 700; }
+            .footer-time { margin-top: 8px; font-size: 8.5px; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <h1>CONMAT AUTOMATED BATCHING PLANT</h1>
-            <p>PLANT BATCH REPORT / TM DISPATCH TELEMETRY DOCKET</p>
+          <div class="plant-top">
+            <div><strong>Plant Name</strong> : ${compProfile.name}</div>
+            <div><strong>Plant Address</strong> : ${compProfile.address}</div>
           </div>
 
-          <div class="meta-grid">
-            <div><strong>Indent No:</strong> ${b.indentNo}</div>
-            <div><strong>Invoice No:</strong> ${b.invoiceNo}</div>
-            <div><strong>Date:</strong> ${b.date}</div>
-            <div><strong>Project Site:</strong> ${b.siteName}</div>
-            <div><strong>Client Name:</strong> ${b.clientName}</div>
-            <div><strong>Transporter:</strong> ${b.transporterName}</div>
-            <div><strong>Plant Make:</strong> CONMAT (${b.mixerCapacityM3} m³)</div>
-            <div><strong>Mix Grade:</strong> ${b.mixGrade}</div>
-            <div><strong>Transit Mixer:</strong> ${b.vehicleNo}</div>
-            <div><strong>Total TM Load:</strong> ${b.batchQtyM3} m³</div>
-            <div><strong>Plant Mixer Size:</strong> ${b.mixerCapacityM3} m³ (${b.totalBatchesCount} Drops)</div>
-            <div><strong>Batch Operator:</strong> ${b.operator}</div>
-          </div>
+          <div class="report-title">BATCH REPORT - DELIVERY</div>
 
-          <div class="section-label">1. Standard Mix Proportion (Per 1 m³ SSD Condition - Linked Mix Design)</div>
-          <table>
+          <table class="meta-table">
+            <tr>
+              <td style="width:27%;">
+                <div><span class="meta-label">Customer Name</span> : ${b.clientName}</div>
+                <div><span class="meta-label">Site Name</span> : ${b.siteName}</div>
+                <div><span class="meta-label">Vehicle No.</span> : ${b.vehicleNo}</div>
+                <div><span class="meta-label">Driver Name</span> : ${b.operator}</div>
+                <div><span class="meta-label">Start Time</span> : 09:15:00 AM</div>
+                <div><span class="meta-label">End Time</span> : 09:40:00 AM</div>
+              </td>
+              <td style="width:45%;">
+                <div><span class="meta-label">Recipe Name</span> : ${b.mixGrade}</div>
+                <div><span class="meta-label">Recipe No.</span> : ${recipeNo}</div>
+                <div><span class="meta-label">Slump</span> : ${b.slumpMm}</div>
+                <div><span class="meta-label">Strength</span> : </div>
+                <div><span class="meta-label">Total Meter Cube</span> : ${b.batchQtyM3}</div>
+                <div><span class="meta-label">Date</span> : ${formatDateDDMMYYYY(b.date)}</div>
+              </td>
+              <td style="width:28%;">
+                <div><span class="meta-label">Order No.</span> : ${b.invoiceNo}</div>
+                <div><span class="meta-label">Order Qty.</span> : ${orderQty}</div>
+                <div><span class="meta-label">Ticket Qty.</span> : ${b.batchQtyM3}</div>
+                <div><span class="meta-label">Left Order Qty.</span> : ${Math.max(0, Number((orderQty - b.batchQtyM3).toFixed(2)))}</div>
+                <div><span class="meta-label">Ticket No.</span> : ${ticketNo}</div>
+              </td>
+            </tr>
+          </table>
+
+          <table class="batch-grid">
             <thead>
               <tr>
-                <th style="text-align: left;">Mix Proportion / m³</th>
-                <th>Cement Silo 1</th>
-                <th>Cement Silo 2</th>
-                <th>M-Sand 1</th>
-                <th>M-Sand 2</th>
-                <th>20MM Aggregate</th>
-                <th>10MM Aggregate</th>
-                <th>Batching Water</th>
+                <th rowspan="3" style="width:4.5%;">CHANNEL</th>
+                <th colspan="12" class="group-hdr">Aggregate (kg)</th>
+                <th colspan="8" class="group-hdr">Cement (kg)</th>
+                <th colspan="5" class="group-hdr">Water (ltr/kg)</th>
+                <th colspan="4" class="group-hdr">Additive (gm)</th>
+              </tr>
+              <tr>
+                <th rowspan="2">M. NAME</th>
+                <th colspan="3" class="sub-hdr">20mm</th>
+                <th colspan="3" class="sub-hdr">Sand</th>
+                <th colspan="3" class="sub-hdr">Sand</th>
+                <th colspan="3" class="sub-hdr">10mm</th>
+                <th colspan="2" class="sub-hdr">CEMENT-1</th>
+                <th colspan="2" class="sub-hdr">GGBS</th>
+                <th colspan="2" class="sub-hdr">CEMENT-1</th>
+                <th colspan="2" class="sub-hdr">Flyash</th>
+                <th colspan="3" class="sub-hdr">Water</th>
+                <th colspan="2" class="sub-hdr">Ice</th>
+                <th colspan="2" class="sub-hdr">Add-1</th>
+                <th colspan="2" class="sub-hdr">Add-2</th>
+              </tr>
+              <tr>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th><th>% MS</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th><th>ADJ.</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+                <th>SET</th><th>ACT</th>
+              </tr>
+              <tr>
+                <td>RECP/M3</td>
+                <td></td>
+                <td>${b.unitRecipe.agg20mmKg}</td><td></td><td></td>
+                <td>${b.unitRecipe.mSand1Kg}</td><td></td><td></td>
+                <td>${b.unitRecipe.mSand2Kg}</td><td></td><td></td>
+                <td>${b.unitRecipe.agg10mmKg}</td><td></td><td></td>
+                <td>${b.unitRecipe.silo1Kg}</td><td></td>
+                <td>${b.unitRecipe.silo2Kg}</td><td></td>
+                <td>0</td><td></td>
+                <td>0</td><td></td>
+                <td>${b.unitRecipe.waterLtr}</td><td></td><td></td>
+                <td>0</td><td></td>
+                <td>0</td><td></td>
+                <td>0</td><td></td>
+              </tr>
+              <tr>
+                <td>BATCH SIZE</td>
+                <td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
+                <td></td><td></td>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td class="row-title">Design Weight (1 m³)</td>
-                <td><strong>${b.unitRecipe.silo1Kg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.silo2Kg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.mSand1Kg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.mSand2Kg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.agg20mmKg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.agg10mmKg} kg/m³</strong></td>
-                <td><strong>${b.unitRecipe.waterLtr} L/m³</strong></td>
+              ${dropRowsHtml}
+              <tr class="summary-row">
+                <td colspan="2">Set</td>
+                <td>${agg20SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${sand1SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${sand2SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${agg10SetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>${c1SetTotal.toFixed(2)}</td><td></td>
+                <td>${c2SetTotal.toFixed(2)}</td><td></td>
+                <td>0.00</td><td></td>
+                <td>0.00</td><td></td>
+                <td>${waterSetTotal.toFixed(2)}</td><td></td><td></td>
+                <td>0.00</td><td></td>
+                <td>0.00</td><td></td>
+                <td>0.00</td><td></td>
+              </tr>
+              <tr class="summary-row">
+                <td colspan="2">Act</td>
+                <td></td><td>${agg20ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${sand1ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${sand2ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${agg10ActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>${c1ActTotal.toFixed(2)}</td>
+                <td></td><td>${c2ActTotal.toFixed(2)}</td>
+                <td></td><td>0.00</td>
+                <td></td><td>0.00</td>
+                <td></td><td>${waterActTotal.toFixed(2)}</td><td></td>
+                <td></td><td>0.00</td>
+                <td></td><td>0.00</td>
+                <td></td><td>0.00</td>
+              </tr>
+              <tr class="summary-row">
+                <td colspan="2">Variation</td>
+                <td colspan="3">${fmtVar(agg20ActTotal, agg20SetTotal)}</td>
+                <td colspan="3">${fmtVar(sand1ActTotal, sand1SetTotal)}</td>
+                <td colspan="3">${fmtVar(sand2ActTotal, sand2SetTotal)}</td>
+                <td colspan="3">${fmtVar(agg10ActTotal, agg10SetTotal)}</td>
+                <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal)}</td>
+                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal)}</td>
+                <td colspan="2">0.00</td>
+                <td colspan="2">0.00</td>
+                <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
+                <td colspan="2">0.00</td>
+                <td colspan="2">0.00</td>
+                <td colspan="2">0.00</td>
               </tr>
             </tbody>
           </table>
 
-          <div class="section-label">2. Total TM Load Target vs. Actual Summary (${b.batchQtyM3} m³ Total)</div>
-          <table>
-            <thead>
-              <tr>
-                <th style="text-align: left;">Parameters / Material</th>
-                <th>Cement Silo 1</th>
-                <th>Cement Silo 2</th>
-                <th>M-Sand 1</th>
-                <th>M-Sand 2</th>
-                <th>20MM Aggregate</th>
-                <th>10MM Aggregate</th>
-                <th>Batching Water</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="row-title">Total Target Weight</td>
-                <td>${b.silo1TargetKg} kg</td>
-                <td>${b.silo2TargetKg} kg</td>
-                <td>${b.mSand1TargetKg} kg</td>
-                <td>${b.mSand2TargetKg} kg</td>
-                <td>${b.agg20mmTargetKg} kg</td>
-                <td>${b.agg10mmTargetKg} kg</td>
-                <td>${b.waterTargetLtr} Litres</td>
-              </tr>
-              <tr>
-                <td class="row-title">Total Actual Batched</td>
-                <td><strong>${b.silo1ActualKg} kg</strong></td>
-                <td><strong>${b.silo2ActualKg} kg</strong></td>
-                <td><strong>${b.mSand1ActualKg} kg</strong></td>
-                <td><strong>${b.mSand2ActualKg} kg</strong></td>
-                <td><strong>${b.agg20mmActualKg} kg</strong></td>
-                <td><strong>${b.agg10mmActualKg} kg</strong></td>
-                <td><strong>${b.waterActualLtr} Litres</strong></td>
-              </tr>
-              <tr>
-                <td class="row-title">Variance (%)</td>
-                <td>+${s1Var}%</td>
-                <td>${Number(s2Var) > 0 ? `+${s2Var}` : s2Var}%</td>
-                <td>${Number(sand1Var) > 0 ? `+${sand1Var}` : sand1Var}%</td>
-                <td>${Number(sand2Var) > 0 ? `+${sand2Var}` : sand2Var}%</td>
-                <td>${Number(a20Var) > 0 ? `+${a20Var}` : a20Var}%</td>
-                <td>${Number(a10Var) > 0 ? `+${a10Var}` : a10Var}%</td>
-                <td>${Number(waterVar) > 0 ? `+${waterVar}` : waterVar}%</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="section-label">3. Individual Plant Drop Cycles Into TM (${b.mixerCapacityM3} m³ per Batch Cycle)</div>
-          <table>
-            <thead>
-              <tr>
-                <th>Drop #</th>
-                <th>Cycle Qty</th>
-                <th>Cement Silo 1</th>
-                <th>Cement Silo 2</th>
-                <th>M-Sand 1</th>
-                <th>M-Sand 2</th>
-                <th>20MM Aggregate</th>
-                <th>10MM Aggregate</th>
-                <th>Batching Water</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${subBatchRows}
-            </tbody>
-          </table>
-
-          <div class="footer">
-            <div>Transporter: <strong>${b.transporterName}</strong></div>
-            <div>Plant Operator: <strong>${b.operator}</strong></div>
-            <div>Quality Engineer: ______________________</div>
-            <div>Transit Mixer Driver: ______________________</div>
-          </div>
+          <div class="footer-time">${printedAt}</div>
 
           <script>window.print();</script>
         </body>
@@ -604,11 +718,11 @@ export const RMCBatchReportPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
-            CONMAT PLANT AUTOMATION • TRANSPORTER: BILGI BUILDCON RMC • SITE: {currentSite}
+            PLANT AUTOMATION • TRANSPORTER: BILGI BUILDCON RMC • SITE: {currentSite}
           </span>
           <h2 className="text-xl font-black text-white mt-1 flex items-center gap-2">
             <Factory className="w-6 h-6 text-emerald-400" />
-            <span>CONMAT RMC Batch Report (Linked to Billing)</span>
+            <span>RMC Batch Report - Delivery (Linked to Billing)</span>
           </h2>
         </div>
 
@@ -621,10 +735,10 @@ export const RMCBatchReportPage: React.FC = () => {
               setIsMixerCapModalOpen(true);
             }}
             className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-cyan-400 hover:text-white bg-cyan-500/10 hover:bg-cyan-600/30 border border-cyan-500/30 transition flex items-center gap-2 cursor-pointer shadow-lg shadow-cyan-500/10"
-            title="Configure CONMAT Plant Batching Capacity"
+            title="Configure Plant Batching Capacity"
           >
             <Settings className="w-3.5 h-3.5" />
-            <span>CONMAT Mixer Size: <strong>{plantMixerCapacity} m³ / batch</strong></span>
+            <span>Mixer Size: <strong>{plantMixerCapacity} m³ / batch</strong></span>
           </button>
         </div>
       </div>
@@ -735,7 +849,7 @@ export const RMCBatchReportPage: React.FC = () => {
                             type="button"
                             onClick={() => handlePrintBatchDocket(b)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#121c2d] hover:bg-emerald-600 text-slate-300 hover:text-white transition font-bold text-xs cursor-pointer"
-                            title="Print Plant Batch Docket"
+                            title="Print Batch Report - Delivery"
                           >
                             <Printer className="w-3.5 h-3.5" />
                             <span>Print Docket</span>
@@ -768,7 +882,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
                               <div className="flex items-center justify-between">
                                 <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">
-                                  CONMAT Dropping Sequence ({b.totalBatchesCount} drops into TM {b.vehicleNo} @ {plantMixerCapacity} m³/drop) • Transporter: {b.transporterName}
+                                  Dropping Sequence ({b.totalBatchesCount} drops into TM {b.vehicleNo} @ {plantMixerCapacity} m³/drop) • Transporter: {b.transporterName}
                                 </span>
                                 <span className="text-[11px] text-slate-400">Total TM Volume: {b.batchQtyM3} m³</span>
                               </div>
@@ -803,7 +917,7 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
       </div>
 
-      {/* MODAL: EDIT CONMAT PLANT MIXER CAPACITY */}
+      {/* MODAL: EDIT PLANT MIXER CAPACITY */}
       {isMixerCapModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-sm p-6 shadow-2xl relative font-mono space-y-4">
@@ -811,7 +925,7 @@ export const RMCBatchReportPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-cyan-400" />
                 <h4 className="text-sm font-bold text-white uppercase font-sans">
-                  CONMAT Mixer Capacity
+                  Mixer Capacity
                 </h4>
               </div>
               <button
@@ -826,7 +940,7 @@ export const RMCBatchReportPage: React.FC = () => {
             <form onSubmit={handleSaveMixerCap} className="space-y-4 text-xs">
               <div>
                 <label className="text-slate-300 block mb-1.5 font-bold uppercase">
-                  CONMAT Twin-Shaft / Pan Size (m³)
+                  Twin-Shaft / Pan Size (m³)
                 </label>
                 <input
                   type="number"
@@ -840,7 +954,7 @@ export const RMCBatchReportPage: React.FC = () => {
                   placeholder="e.g. 0.75"
                 />
                 <p className="text-[10px] text-slate-400 mt-1 font-sans">
-                  Sub-batches into the transit mixer will automatically scale based on this CONMAT capacity.
+                  Sub-batches into the transit mixer will automatically scale based on this mixer capacity.
                 </p>
               </div>
 
