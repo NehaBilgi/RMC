@@ -43,10 +43,11 @@ const getOrCreateDeviceId = (): string => {
         (navigator as any).userAgentData?.platform ||
         navigator.platform ||
         'DEVICE';
-      const shortTag = String(platform)
-        .replace(/[^a-zA-Z0-9]/g, '')
-        .toUpperCase()
-        .slice(0, 8) || 'DEV';
+      const shortTag =
+        String(platform)
+          .replace(/[^a-zA-Z0-9]/g, '')
+          .toUpperCase()
+          .slice(0, 8) || 'DEV';
       const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
       devId = `${shortTag}-${rand}`;
       localStorage.setItem(DEVICE_ID_STORAGE_KEY, devId);
@@ -120,7 +121,6 @@ export const SiloInventoryPage: React.FC = () => {
   const [ratePerTon, setRatePerTon] = useState<string | number>(6800);
   const [remarks, setRemarks] = useState<string>('');
 
-  // Silo capacities (default 60 MT each for CONMAT plant silos)
   const [silo1CapacityKg] = useState<number>(60000);
   const [silo2CapacityKg] = useState<number>(60000);
 
@@ -203,26 +203,14 @@ export const SiloInventoryPage: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  // Entries filtered by selected calculation mode (separate device/site vs all sites)
+  // Separate inward entries per device when in DEVICE_SEPARATE mode
   const scopedInwardEntries = useMemo(() => {
     if (calculationScope === 'ALL_SITES') return inwardEntries;
+    const exactDevice = inwardEntries.filter((e) => e.deviceId === deviceId);
+    if (exactDevice.length > 0) return exactDevice;
+    return inwardEntries.filter((e) => !e.deviceId);
+  }, [inwardEntries, calculationScope, deviceId]);
 
-    const byDevice = inwardEntries.filter((e) => e.deviceId === deviceId);
-    if (byDevice.length > 0) return byDevice;
-
-    if (activeSiteName) {
-      const bySite = inwardEntries.filter(
-        (e) => e.siteName && e.siteName.trim().toLowerCase() === activeSiteName.trim().toLowerCase()
-      );
-      if (bySite.length > 0) return bySite;
-    }
-
-    // If existing entries have no deviceId/siteId tag yet, keep them accessible on the device
-    const untagged = inwardEntries.filter((e) => !e.deviceId && !e.siteName);
-    return untagged.length > 0 ? untagged : inwardEntries;
-  }, [inwardEntries, calculationScope, deviceId, activeSiteName]);
-
-  // Calculate inward stock & purchase expense for current scope
   const inwardSummary = useMemo(() => {
     let silo1InwardKg = 0;
     let silo1PurchaseExpense = 0;
@@ -239,8 +227,8 @@ export const SiloInventoryPage: React.FC = () => {
       }
     });
 
-    const avgSilo1RatePerKg = silo1InwardKg > 0 ? silo1PurchaseExpense / silo1InwardKg : 6.8;
-    const avgSilo2RatePerKg = silo2InwardKg > 0 ? silo2PurchaseExpense / silo2InwardKg : 3.8;
+    const avgSilo1RatePerKg = silo1InwardKg > 0 ? silo1PurchaseExpense / silo1InwardKg : 6.0;
+    const avgSilo2RatePerKg = silo2InwardKg > 0 ? silo2PurchaseExpense / silo2InwardKg : 4.0;
 
     return {
       silo1InwardKg,
@@ -253,7 +241,7 @@ export const SiloInventoryPage: React.FC = () => {
     };
   }, [scopedInwardEntries]);
 
-  // Calculate separate consumption per device/site and apply scope
+  // Separate calculation per device & site, and reduced/deducted stock balance
   const consumptionSummary = useMemo(() => {
     let totalCementUsedKg = 0;
     let totalGgbsUsedKg = 0;
@@ -292,17 +280,16 @@ export const SiloInventoryPage: React.FC = () => {
 
               const usedC = vol * cementPerM3;
               const usedG = vol * ggbsPerM3;
-              const entryDevice = String(inv.deviceId || inv.device_id || deviceId);
-              const unitKey = `${entryDevice}__${siteKey}`;
+              const invDevice = String(inv.deviceId || inv.device_id || 'UNASSIGNED-DEVICE');
+              const unitKey = `${invDevice}__${siteKey}`;
 
-              const includeInActiveScope =
+              const includeInScope =
                 calculationScope === 'ALL_SITES' ||
                 (activeSiteName
-                  ? siteKey.trim().toLowerCase() === activeSiteName.trim().toLowerCase() &&
-                    entryDevice === deviceId
-                  : entryDevice === deviceId);
+                  ? siteKey.trim().toLowerCase() === activeSiteName.trim().toLowerCase()
+                  : invDevice === deviceId);
 
-              if (includeInActiveScope) {
+              if (includeInScope) {
                 totalBatchedVolumeM3 += vol;
                 totalCementUsedKg += usedC;
                 totalGgbsUsedKg += usedG;
@@ -310,8 +297,8 @@ export const SiloInventoryPage: React.FC = () => {
 
               if (!separateUnits[unitKey]) {
                 separateUnits[unitKey] = {
-                  label: `${siteKey} • ${entryDevice}`,
-                  deviceId: entryDevice,
+                  label: `${siteKey} • ${invDevice}`,
+                  deviceId: invDevice,
                   siteKey,
                   volumeM3: 0,
                   cementKg: 0,
@@ -331,33 +318,22 @@ export const SiloInventoryPage: React.FC = () => {
       }
     } catch {}
 
-    // If active site filter had 0 invoices on current deviceId, fall back to matching site invoices so site data isn't blank
-    if (
-      calculationScope === 'DEVICE_SEPARATE' &&
-      totalBatchedVolumeM3 === 0 &&
-      activeSiteName
-    ) {
-      Object.values(separateUnits).forEach((u) => {
-        if (u.siteKey.trim().toLowerCase() === activeSiteName.trim().toLowerCase()) {
-          totalBatchedVolumeM3 += u.volumeM3;
-          totalCementUsedKg += u.cementKg;
-          totalGgbsUsedKg += u.ggbsKg;
-        }
-      });
-    }
+    const cementUsedRounded = Math.round(totalCementUsedKg);
+    const ggbsUsedRounded = Math.round(totalGgbsUsedKg);
 
-    const silo1LeftKg = inwardSummary.silo1InwardKg - totalCementUsedKg;
-    const silo2LeftKg = inwardSummary.silo2InwardKg - totalGgbsUsedKg;
+    // Reduced / remaining balance after deducting consumed quantities
+    const silo1LeftKg = inwardSummary.silo1InwardKg - cementUsedRounded;
+    const silo2LeftKg = inwardSummary.silo2InwardKg - ggbsUsedRounded;
 
-    const cementConsumedCost = Math.round(totalCementUsedKg * inwardSummary.avgSilo1RatePerKg);
-    const ggbsConsumedCost = Math.round(totalGgbsUsedKg * inwardSummary.avgSilo2RatePerKg);
+    const cementConsumedCost = Math.round(cementUsedRounded * inwardSummary.avgSilo1RatePerKg);
+    const ggbsConsumedCost = Math.round(ggbsUsedRounded * inwardSummary.avgSilo2RatePerKg);
 
     return {
       totalBatchedVolumeM3: Number(totalBatchedVolumeM3.toFixed(2)),
-      cementUsedKg: Math.round(totalCementUsedKg),
-      ggbsUsedKg: Math.round(totalGgbsUsedKg),
-      silo1LeftKg: Math.round(silo1LeftKg),
-      silo2LeftKg: Math.round(silo2LeftKg),
+      cementUsedKg: cementUsedRounded,
+      ggbsUsedKg: ggbsUsedRounded,
+      silo1LeftKg,
+      silo2LeftKg,
       cementConsumedCost,
       ggbsConsumedCost,
       totalConsumedCost: cementConsumedCost + ggbsConsumedCost,
@@ -633,7 +609,6 @@ export const SiloInventoryPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Separate Device / Site Calculation Toggle */}
           <div className="inline-flex items-center bg-[#070d1a] border border-[#1b273d] rounded-xl p-1 text-xs font-mono">
             <button
               type="button"
@@ -695,7 +670,7 @@ export const SiloInventoryPage: React.FC = () => {
           <div className="flex items-center justify-between">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">SILO 1 • OPC 53 GRADE CEMENT</span>
-              <h3 className="text-2xl font-black text-white mt-1">
+              <h3 className={`text-2xl font-black mt-1 ${consumptionSummary.silo1LeftKg < 0 ? 'text-rose-400' : 'text-white'}`}>
                 {(consumptionSummary.silo1LeftKg / 1000).toFixed(2)} MT
                 <span className="text-xs font-normal text-slate-400 ml-2">
                   ({consumptionSummary.silo1LeftKg.toLocaleString('en-IN')} kg left)
@@ -704,7 +679,7 @@ export const SiloInventoryPage: React.FC = () => {
             </div>
             {consumptionSummary.silo1LeftKg < 5000 && (
               <span className="px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[10px] font-bold flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5" /> Low Stock
+                <AlertTriangle className="w-3.5 h-3.5" /> {consumptionSummary.silo1LeftKg < 0 ? 'Shortage' : 'Low Stock'}
               </span>
             )}
           </div>
@@ -718,11 +693,11 @@ export const SiloInventoryPage: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#1b273d] text-xs">
             <div>
-              <span className="text-slate-400 text-[10px] block">TOTAL INWARD / USED</span>
+              <span className="text-slate-400 text-[10px] block">INWARD − USED</span>
               <span className="text-slate-200 font-bold">
                 {(inwardSummary.silo1InwardKg / 1000).toFixed(2)} MT
               </span>{' '}
-              / <span className="text-amber-400 font-bold">{(consumptionSummary.cementUsedKg / 1000).toFixed(2)} MT</span>
+              − <span className="text-amber-400 font-bold">{(consumptionSummary.cementUsedKg / 1000).toFixed(2)} MT</span>
             </div>
             <div className="text-right">
               <span className="text-slate-400 text-[10px] block">EXPENSE (INWARD / USED)</span>
@@ -739,7 +714,7 @@ export const SiloInventoryPage: React.FC = () => {
           <div className="flex items-center justify-between">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400">SILO 2 • GGBS (IS 16714)</span>
-              <h3 className="text-2xl font-black text-white mt-1">
+              <h3 className={`text-2xl font-black mt-1 ${consumptionSummary.silo2LeftKg < 0 ? 'text-rose-400' : 'text-white'}`}>
                 {(consumptionSummary.silo2LeftKg / 1000).toFixed(2)} MT
                 <span className="text-xs font-normal text-slate-400 ml-2">
                   ({consumptionSummary.silo2LeftKg.toLocaleString('en-IN')} kg left)
@@ -748,7 +723,7 @@ export const SiloInventoryPage: React.FC = () => {
             </div>
             {consumptionSummary.silo2LeftKg < 3000 && (
               <span className="px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[10px] font-bold flex items-center gap-1">
-                <AlertTriangle className="w-3.5 h-3.5" /> Low Stock
+                <AlertTriangle className="w-3.5 h-3.5" /> {consumptionSummary.silo2LeftKg < 0 ? 'Shortage' : 'Low Stock'}
               </span>
             )}
           </div>
@@ -762,11 +737,11 @@ export const SiloInventoryPage: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#1b273d] text-xs">
             <div>
-              <span className="text-slate-400 text-[10px] block">TOTAL INWARD / USED</span>
+              <span className="text-slate-400 text-[10px] block">INWARD − USED</span>
               <span className="text-slate-200 font-bold">
                 {(inwardSummary.silo2InwardKg / 1000).toFixed(2)} MT
               </span>{' '}
-              / <span className="text-amber-400 font-bold">{(consumptionSummary.ggbsUsedKg / 1000).toFixed(2)} MT</span>
+              − <span className="text-amber-400 font-bold">{(consumptionSummary.ggbsUsedKg / 1000).toFixed(2)} MT</span>
             </div>
             <div className="text-right">
               <span className="text-slate-400 text-[10px] block">EXPENSE (INWARD / USED)</span>
@@ -798,12 +773,12 @@ export const SiloInventoryPage: React.FC = () => {
             <div className="flex justify-between text-slate-400">
               <span>Remaining Stock Value:</span>
               <strong className="text-cyan-300">
-                ₹{Math.max(0, inwardSummary.totalPurchaseExpense - consumptionSummary.totalConsumedCost).toLocaleString('en-IN')}
+                ₹{(inwardSummary.totalPurchaseExpense - consumptionSummary.totalConsumedCost).toLocaleString('en-IN')}
               </strong>
             </div>
             <div className="flex justify-between text-slate-400">
               <span>Cement Bags Equiv. Left:</span>
-              <strong className="text-white">{Math.max(0, Math.round(consumptionSummary.silo1LeftKg / 50))} Bags</strong>
+              <strong className="text-white">{Math.round(consumptionSummary.silo1LeftKg / 50)} Bags</strong>
             </div>
           </div>
         </div>
@@ -815,7 +790,7 @@ export const SiloInventoryPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-amber-400 mb-3">
             <div className="flex items-center gap-2">
               <TrendingDown className="w-4 h-4" />
-              <span>Separate Calculation by Device & Site (Independent Totals)</span>
+              <span>Separate Calculation by Device & Site</span>
             </div>
             <span className="text-[10px] text-slate-400">Active Device: {deviceId}</span>
           </div>
