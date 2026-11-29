@@ -144,7 +144,6 @@ export const RMCBatchReportPage: React.FC = () => {
           m.cementSilo1
         ) ?? fallback.cementKg;
 
-      // Respect explicit 0 values when user sets GGBS / Silo 2 to 0
       const admix =
         pickDefinedNumber(
           m.mineralAdmixtureKg,
@@ -271,7 +270,7 @@ export const RMCBatchReportPage: React.FC = () => {
         const unitRecipe: UnitRecipePerM3 = {
           silo1Kg: recipe.cement,
           silo2Kg: recipe.admix,
-          silo2Name: 'GGBS (Silo 2)',
+          silo2Name: 'Cement Silo 2',
           mSand1Kg: mSand1Unit,
           mSand2Kg: mSand2Unit,
           agg20mmKg: recipe.agg20,
@@ -489,7 +488,7 @@ export const RMCBatchReportPage: React.FC = () => {
             <div><strong>Batch Operator:</strong> ${b.operator}</div>
           </div>
 
-          <div class="section-label">1. Standard Mix Proportion (Per 1 m³ SSD Condition - Linked GGBS Mix Design)</div>
+          <div class="section-label">1. Standard Mix Proportion (Per 1 m³ SSD Condition - Linked Mix Design)</div>
           <table>
             <thead>
               <tr>
