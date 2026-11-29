@@ -824,7 +824,7 @@ export const BillingRMC: React.FC = () => {
           <div class="top-header">
             <div class="brand">
               <h1>${compProfile.name}</h1>
-              <div class="unit-subtitle">${compProfile.unitSubtitle}</div>
+              ${isGstActive && compProfile.unitSubtitle ? `<div class="unit-subtitle">${compProfile.unitSubtitle}</div>` : ''}
               <p>${compProfile.division} • ${compProfile.plantMake}<br/>
               Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
             </div>
