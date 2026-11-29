@@ -23,6 +23,7 @@ interface LedgerItem {
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
+  applyGst?: boolean;
   originalData?: any;
 }
 
@@ -156,7 +157,8 @@ export const TotalBillPage: React.FC = () => {
             clientName: inv.clientName || siteKey,
             mixGrade: inv.mixGrade || 'M25',
             volumeM3: Number(inv.volumeM3) || 0,
-            grandTotal: Number(inv.grandTotal) || 0
+            grandTotal: Number(inv.grandTotal) || 0,
+            applyGst: inv.applyGst ?? true
           }))
         : [];
 
@@ -382,6 +384,12 @@ export const TotalBillPage: React.FC = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
 
+    const invoiceRows = filteredItems.filter(item => item.type === 'INVOICE');
+    const isGstBill =
+      invoiceRows.length > 0
+        ? invoiceRows.some(inv => inv.applyGst !== false)
+        : true;
+
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
       gstin: '29ABWFM2721J1ZA',
@@ -428,6 +436,11 @@ export const TotalBillPage: React.FC = () => {
     const resolvedAccountNo = compProfile.accountNo || compProfile.accountNumber || '9449817122';
     const resolvedIfsc = compProfile.ifscSwift || compProfile.ifsc || 'KKBK0008324';
 
+    const headerGstinAndContact = [
+      isGstBill && compProfile.gstin ? `Company GSTIN: <strong>${compProfile.gstin}</strong>` : '',
+      companyContactNumbers ? `Contact: <strong>${companyContactNumbers}</strong>` : ''
+    ].filter(Boolean).join('  |  ');
+
     printWindow.document.write(`
       <html>
         <head>
@@ -451,7 +464,7 @@ export const TotalBillPage: React.FC = () => {
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .bottom-section { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-top: 15px; }
+            .bottom-section { display: flex; justify-content: ${isGstBill ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 20px; margin-top: 15px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 10px; background: #f8fafc; font-size: 10px; }
             .totals-box { width: 42%; border: 1px solid #cbd5e1; }
             .totals-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
@@ -463,8 +476,7 @@ export const TotalBillPage: React.FC = () => {
             <div class="brand">
               <h1>${compProfile.name}</h1>
               <p>${compProfile.division}<br/>
-              Corporate Office: ${compProfile.address}<br/>
-              Company GSTIN: <strong>${compProfile.gstin}</strong>${companyContactNumbers ? `  |  Contact: <strong>${companyContactNumbers}</strong>` : ''}</p>
+              Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
             </div>
             <div style="text-align: right; font-size: 10px;">
               Date: <strong>${formatDateDDMMYYYY(new Date().toISOString().split('T')[0])}</strong>
@@ -515,13 +527,15 @@ export const TotalBillPage: React.FC = () => {
           </table>
 
           <div class="bottom-section">
-            <div class="bank-box">
-              <div style="font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px;">COMPANY REMITTANCE BANK ACCOUNT:</div>
-              <div>Bank Name: <strong>${compProfile.bankName}</strong></div>
-              <div>Account Name: <strong>${compProfile.accountName}</strong></div>
-              <div>Account Number: <strong>${resolvedAccountNo}</strong></div>
-              <div>IFSC / Swift: <strong>${resolvedIfsc}</strong> | Branch: ${compProfile.branch}</div>
-            </div>
+            ${isGstBill ? `
+              <div class="bank-box">
+                <div style="font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px;">COMPANY REMITTANCE BANK ACCOUNT:</div>
+                <div>Bank Name: <strong>${compProfile.bankName}</strong></div>
+                <div>Account Name: <strong>${compProfile.accountName}</strong></div>
+                <div>Account Number: <strong>${resolvedAccountNo}</strong></div>
+                <div>IFSC / Swift: <strong>${resolvedIfsc}</strong> | Branch: ${compProfile.branch}</div>
+              </div>
+            ` : ''}
 
             <div class="totals-box">
               <div class="totals-row"><span>Total Concrete Volume:</span><span>${totalVolDelivered.toFixed(2)} m³</span></div>
