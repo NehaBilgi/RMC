@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Building2, 
   MapPin, 
@@ -82,9 +82,12 @@ export const OngoingSiteTransfer: React.FC = () => {
     return {};
   };
 
-  const persistPhoneMap = (cleanKey: string, phoneNumber: string) => {
+  const persistPhoneMap = (cleanKey: string, phoneNumber: string, previousKey?: string | null) => {
     try {
       const map = getPhoneRegistry();
+      if (previousKey && previousKey !== cleanKey) {
+        delete map[previousKey];
+      }
       map[cleanKey] = phoneNumber;
       localStorage.setItem('concrete360_site_phone_registry', JSON.stringify(map));
     } catch {}
@@ -137,6 +140,7 @@ export const OngoingSiteTransfer: React.FC = () => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOriginalKey, setEditingOriginalKey] = useState<string | null>(null);
+  const editingOriginalKeyRef = useRef<string | null>(null);
   const [siteToDelete, setSiteToDelete] = useState<any | null>(null);
 
   // Form Fields
@@ -148,6 +152,10 @@ export const OngoingSiteTransfer: React.FC = () => {
   const [clientName, setClientName] = useState('');
   const [gstin, setGstin] = useState('');
   const [floorScope, setFloorScope] = useState('G + 3 Floors');
+
+  useEffect(() => {
+    editingOriginalKeyRef.current = editingOriginalKey;
+  }, [editingOriginalKey]);
 
   useEffect(() => {
     const handleSync = () => {
@@ -199,6 +207,7 @@ export const OngoingSiteTransfer: React.FC = () => {
 
   const handleOpenAddModal = () => {
     setEditingOriginalKey(null);
+    editingOriginalKeyRef.current = null;
     setCategory('Building');
     setName('');
     setLocation('');
@@ -219,11 +228,12 @@ export const OngoingSiteTransfer: React.FC = () => {
       return;
     }
 
-    const cleanKey = extractCleanSiteName(site.name || site.siteName);
+    const cleanKey = extractCleanSiteName(site.name || site.siteName || site.id);
     const cat = site.category === 'Road' ? 'Road' : 'Building';
     const sitePhone = site.phone || site.phoneNumber || site.contactNo || getPhoneRegistry()[cleanKey] || '';
 
     setEditingOriginalKey(cleanKey);
+    editingOriginalKeyRef.current = cleanKey;
     setCategory(cat);
     setName(cleanKey);
     setLocation(site.location || '');
@@ -235,9 +245,16 @@ export const OngoingSiteTransfer: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const syncSiteToSupabase = async (siteObj: any) => {
+  const syncSiteToSupabase = async (siteObj: any, previousKey?: string | null) => {
     if (!supabase) return;
     try {
+      if (previousKey && previousKey !== siteObj.id) {
+        await (supabase as any)
+          .from('sites')
+          .delete()
+          .or(`id.eq.${previousKey},name.eq.${previousKey}`);
+      }
+
       await (supabase as any)
         .from('sites')
         .upsert({
@@ -265,7 +282,10 @@ export const OngoingSiteTransfer: React.FC = () => {
     if (!name.trim()) return;
 
     const latestList = getSitesFromStorage();
-    const cleanKey = extractCleanSiteName(name);
+    const originalKey = editingOriginalKeyRef.current || editingOriginalKey;
+    const cleanKey = extractCleanSiteName(name) || originalKey || '';
+    if (!cleanKey) return;
+
     const detail = category === 'Road' 
       ? (floorScope.includes('Km') ? floorScope : 'Km 0 to 12.5') 
       : (floorScope || 'G + 3 Floors');
@@ -273,17 +293,21 @@ export const OngoingSiteTransfer: React.FC = () => {
     const siteTitle = category === 'Building' ? `${cleanKey} (${detail})` : cleanKey;
     const cleanPhone = phone.trim();
 
-    persistPhoneMap(cleanKey, cleanPhone);
+    persistPhoneMap(cleanKey, cleanPhone, originalKey);
 
     let updatedList: any[] = [];
     let savedSiteObj: any = null;
 
-    if (editingOriginalKey) {
-      const existing = latestList.find(s => extractCleanSiteName(s.name || s.siteName || s.id) === editingOriginalKey);
+    if (originalKey) {
+      const editIndex = latestList.findIndex(
+        s => extractCleanSiteName(s.name || s.siteName || s.id) === originalKey
+      );
+      const existing = editIndex >= 0 ? latestList[editIndex] : null;
+
       savedSiteObj = {
         ...(existing || {}),
         id: cleanKey,
-        siteId: existing?.siteId || `S-0${latestList.length + 1}`,
+        siteId: existing?.siteId || (editIndex >= 0 && editIndex + 1 < 10 ? `S-0${editIndex + 1}` : `S-${(editIndex >= 0 ? editIndex : latestList.length) + 1}`),
         name: cleanKey,
         category,
         siteName: siteTitle,
@@ -297,46 +321,64 @@ export const OngoingSiteTransfer: React.FC = () => {
         assignedFleet: existing?.assignedFleet || 4
       };
 
-      updatedList = latestList.map(s => 
-        extractCleanSiteName(s.name || s.siteName || s.id) === editingOriginalKey ? savedSiteObj : s
-      );
+      // Replace the edited site in place and remove any old key or duplicate entry for cleanKey
+      updatedList = latestList
+        .map((s, idx) => {
+          const sKey = extractCleanSiteName(s.name || s.siteName || s.id);
+          if (sKey === originalKey) return savedSiteObj;
+          if (sKey === cleanKey && idx !== editIndex) return null;
+          return s;
+        })
+        .filter(Boolean);
+
+      if (editIndex < 0) {
+        updatedList = [savedSiteObj, ...updatedList];
+      }
     } else {
-      const existingMatch = latestList.find(s => extractCleanSiteName(s.name || s.siteName || s.id) === cleanKey);
-      const nextNumber = latestList.length + 1;
+      const existingMatchIndex = latestList.findIndex(
+        s => extractCleanSiteName(s.name || s.siteName || s.id) === cleanKey
+      );
+      const existingMatch = existingMatchIndex >= 0 ? latestList[existingMatchIndex] : null;
+      const nextNumber = existingMatchIndex >= 0 ? existingMatchIndex + 1 : latestList.length + 1;
       const formattedSiteId = existingMatch?.siteId || (nextNumber < 10 ? `S-0${nextNumber}` : `S-${nextNumber}`);
 
       savedSiteObj = {
+        ...(existingMatch || {}),
         id: cleanKey,
         siteId: formattedSiteId,
         category,
         name: cleanKey,
         siteName: siteTitle,
-        location: location.trim() || (category === 'Road' ? 'Highway Corridor' : 'Ainapur Site'),
+        location: location.trim() || existingMatch?.location || (category === 'Road' ? 'Highway Corridor' : 'Ainapur Site'),
         supervisor: supervisor.trim() || 'adminbilgi',
         phone: cleanPhone,
         phoneNumber: cleanPhone,
         clientName: clientName.trim() || cleanKey,
         gstin: gstin.trim().toUpperCase(),
         detail,
-        assignedFleet: 4
+        assignedFleet: existingMatch?.assignedFleet || 4
       };
 
-      const remainingOthers = latestList.filter(s => extractCleanSiteName(s.name || s.siteName || s.id) !== cleanKey);
-      updatedList = [...remainingOthers, savedSiteObj];
+      if (existingMatchIndex >= 0) {
+        updatedList = latestList.map((s, idx) => (idx === existingMatchIndex ? savedSiteObj : s));
+      } else {
+        updatedList = [...latestList, savedSiteObj];
+      }
     }
 
     setSites(updatedList);
     localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(updatedList));
     localStorage.setItem('concrete360_sites', JSON.stringify(updatedList));
 
-    if (!editingOriginalKey || currentActiveKey === editingOriginalKey || currentActiveKey === cleanKey) {
+    if (!originalKey || currentActiveKey === originalKey || currentActiveKey === cleanKey) {
       handleSelectActiveSite(savedSiteObj);
     }
 
     setIsModalOpen(false);
     setEditingOriginalKey(null);
+    editingOriginalKeyRef.current = null;
 
-    await syncSiteToSupabase(savedSiteObj);
+    await syncSiteToSupabase(savedSiteObj, originalKey);
   };
 
   const confirmDeleteExecution = async () => {
@@ -593,7 +635,11 @@ export const OngoingSiteTransfer: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingOriginalKey(null);
+                  editingOriginalKeyRef.current = null;
+                }}
                 className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -736,7 +782,11 @@ export const OngoingSiteTransfer: React.FC = () => {
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingOriginalKey(null);
+                    editingOriginalKeyRef.current = null;
+                  }}
                   className="px-4 py-2.5 text-slate-600 hover:text-slate-900 font-semibold text-xs cursor-pointer transition-colors"
                 >
                   Cancel
