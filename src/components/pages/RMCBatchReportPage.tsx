@@ -816,7 +816,7 @@ export const RMCBatchReportPage: React.FC = () => {
       }
     } catch {}
 
-    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '4';
+    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
     const orderQty = Math.max(b.batchQtyM3, 50);
     const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
 
@@ -921,7 +921,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
     const dropRowsHtml = rowsData.map(r => `
       <tr>
-        <td class="num">${r.batchSize}</td>
+        <td class="batch-size-cell">${r.batchSize}</td>
         <td class="num">${r.a20Set}</td>
         <td class="num">${r.a20Act}</td>
         <td class="num">${r.ms20}</td>
@@ -1027,12 +1027,13 @@ export const RMCBatchReportPage: React.FC = () => {
               width: 68px;
               height: 68px;
               border: 1.5px solid #333;
-              padding: 5px;
+              padding: 4px;
               display: grid;
-              grid-template-columns: repeat(7, 1fr);
-              grid-template-rows: repeat(7, 1fr);
-              gap: 1px;
+              grid-template-columns: repeat(9, 1fr);
+              grid-template-rows: repeat(9, 1fr);
+              gap: 0;
               flex-shrink: 0;
+              background: #fff;
             }
             .qr-cell {
               background: #fff;
@@ -1050,9 +1051,10 @@ export const RMCBatchReportPage: React.FC = () => {
             table.batch-grid td {
               border: 1px solid #333;
               padding: 1.5px 2px;
-              overflow: hidden;
-              text-overflow: ellipsis;
               white-space: nowrap;
+            }
+            .chan-col {
+              width: 5.4%;
             }
             .shaded {
               background-color: #d9dee6;
@@ -1070,8 +1072,19 @@ export const RMCBatchReportPage: React.FC = () => {
             }
             .sub-col {
               text-align: center;
-              font-size: 7.5px;
+              font-size: 7.4px;
               font-weight: 700;
+              line-height: 1.1;
+            }
+            .recp-val {
+              text-align: center;
+              font-weight: 700;
+              font-variant-numeric: tabular-nums;
+            }
+            .batch-size-cell {
+              text-align: center;
+              font-weight: 600;
+              font-variant-numeric: tabular-nums;
             }
             .num {
               text-align: right;
@@ -1080,7 +1093,9 @@ export const RMCBatchReportPage: React.FC = () => {
             .lbl-left {
               text-align: left;
               font-weight: 700;
-              padding-left: 3px !important;
+              font-size: 7.4px;
+              padding-left: 2.5px !important;
+              padding-right: 1px !important;
             }
             .summary-row td {
               font-weight: 700;
@@ -1123,20 +1138,21 @@ export const RMCBatchReportPage: React.FC = () => {
             </div>
 
             <div class="qr-box" aria-hidden="true">
-              ${Array.from({ length: 49 }, (_, idx) => {
-                const r = Math.floor(idx / 7);
-                const c = idx % 7;
-                const isFinder =
-                  (r < 3 && c < 3) ||
-                  (r < 3 && c > 3) ||
-                  (r > 3 && c < 3);
-                const isFinderBorder =
+              ${Array.from({ length: 81 }, (_, idx) => {
+                const r = Math.floor(idx / 9);
+                const c = idx % 9;
+                const inTopLeft = r < 3 && c < 3;
+                const inTopRight = r < 3 && c > 5;
+                const inBottomLeft = r > 5 && c < 3;
+                const isFinder = inTopLeft || inTopRight || inBottomLeft;
+                const localR = inBottomLeft ? r - 6 : r;
+                const localC = inTopRight ? c - 6 : c;
+                const isFinderDark =
                   isFinder &&
-                  (r === 0 || r === 2 || r === 4 || r === 6 || c === 0 || c === 2 || c === 4 || c === 6);
-                const isFinderCenter =
-                  (r === 1 && (c === 1 || c === 5)) || (r === 5 && c === 1);
-                const isData = ((r * 13 + c * 7 + ticketNo.length) % 3) === 0;
-                const on = isFinder ? (isFinderBorder || isFinderCenter) : isData;
+                  (localR === 0 || localR === 2 || localC === 0 || localC === 2 || (localR === 1 && localC === 1));
+                const seed = ticketNo.charCodeAt(idx % ticketNo.length) || 49;
+                const isData = ((r * 7 + c * 11 + seed) % 2) === 0;
+                const on = isFinder ? isFinderDark : isData;
                 return `<span class="qr-cell ${on ? 'qr-on' : ''}"></span>`;
               }).join('')}
             </div>
@@ -1145,7 +1161,7 @@ export const RMCBatchReportPage: React.FC = () => {
           <table class="batch-grid">
             <thead>
               <tr class="shaded">
-                <th rowspan="2" class="sub-col" style="width:3.6%;">CHAN<br/>NEL</th>
+                <th rowspan="2" class="sub-col chan-col">CHAN<br/>NEL</th>
                 <th colspan="12" class="group-title">Aggregate (kg)</th>
                 <th colspan="8" class="group-title">Cement (kg)</th>
                 <th colspan="5" class="group-title">Water (ltr/kg)</th>
@@ -1167,17 +1183,17 @@ export const RMCBatchReportPage: React.FC = () => {
               </tr>
               <tr>
                 <td class="shaded lbl-left">RECP/<br/>M3</td>
-                <td colspan="3" class="num" style="font-weight:700;">${recpAgg20}</td>
-                <td colspan="3" class="num" style="font-weight:700;">${recpSand1}</td>
-                <td colspan="3" class="num" style="font-weight:700;">${recpSand2}</td>
-                <td colspan="3" class="num" style="font-weight:700;">${recpAgg10}</td>
-                <td colspan="2" class="num" style="font-weight:700;">${recpC1}</td>
-                <td colspan="2" class="num" style="font-weight:700;">${recpC2}</td>
+                <td colspan="3" class="recp-val">${recpAgg20}</td>
+                <td colspan="3" class="recp-val">${recpSand1}</td>
+                <td colspan="3" class="recp-val">${recpSand2}</td>
+                <td colspan="3" class="recp-val">${recpAgg10}</td>
+                <td colspan="2" class="recp-val">${recpC1}</td>
+                <td colspan="2" class="recp-val">${recpC2}</td>
                 <td colspan="2"></td>
                 <td colspan="2"></td>
-                <td colspan="3" class="num" style="font-weight:700;">${recpWater}</td>
+                <td colspan="3" class="recp-val">${recpWater}</td>
                 <td colspan="2"></td>
-                <td colspan="2" class="num" style="font-weight:700;">${recpAdd1}</td>
+                <td colspan="2" class="recp-val">${recpAdd1}</td>
                 <td colspan="2"></td>
               </tr>
               <tr class="shaded">
