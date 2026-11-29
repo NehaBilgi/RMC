@@ -11,7 +11,9 @@ import {
   ChevronDown, 
   ChevronUp, 
   Layers,
-  Plus
+  Plus,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import { 
@@ -78,6 +80,7 @@ interface ManualBatchInput {
 
 interface BatchRecord {
   id: string;
+  sourceId: string;
   indentNo: string;
   invoiceNo: string;
   date: string;
@@ -331,6 +334,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
   const initialTiming = getDefaultTimingForIndex(0, loadTransitMixersFromStorage()[0]?.capacityM3 || 8);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingBatch, setEditingBatch] = useState<{ sourceId: string; siteKey: string } | null>(null);
   const [newSiteName, setNewSiteName] = useState<string>(getActiveSite());
   const [newClientName, setNewClientName] = useState<string>(getActiveSite());
   const [newVehicleNo, setNewVehicleNo] = useState<string>(() => loadTransitMixersFromStorage()[0]?.vehicleNo || '');
@@ -561,7 +565,8 @@ export const RMCBatchReportPage: React.FC = () => {
 
         const invoiceNo = inv.invoiceNo || `INV-2026-${100 + idx}`;
         const indentNo = inv.indentNo || `IND-${siteKey.slice(0, 3)}-${1001 + idx}`;
-        const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${invoiceNo}-${idx}`;
+        const sourceId = String(inv.id || `IDX-${idx}`);
+        const uniqueRowId = `ROW-${siteKey}-${sourceId}-${invoiceNo}-${idx}`;
         const timingKey = String(inv.id || invoiceNo);
         const fallbackTiming = getDefaultTimingForIndex(idx, totalLoadVol);
         const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
@@ -577,6 +582,7 @@ export const RMCBatchReportPage: React.FC = () => {
 
         return {
           id: uniqueRowId,
+          sourceId,
           indentNo,
           invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
@@ -631,6 +637,7 @@ export const RMCBatchReportPage: React.FC = () => {
     const dateVal = new Date().toISOString().split('T')[0];
     const timing = getDefaultTimingForIndex(0, initialVol);
 
+    setEditingBatch(null);
     setNewSiteName(activeSiteObj?.name || currentSite);
     setNewClientName(activeSiteObj?.clientName || currentSite);
     setNewVehicleNo(firstTm?.vehicleNo || '');
@@ -643,6 +650,62 @@ export const RMCBatchReportPage: React.FC = () => {
     setNewStartTime(timing.startTime);
     setNewEndTime(computeEndTimeFromStart(timing.startTime, initialVol, dateVal) || timing.endTime);
     setIsCreateModalOpen(true);
+  };
+
+  const handleEditBatchReport = (b: BatchRecord) => {
+    const sitesList = loadOngoingSitesFromStorage(b.siteName || currentSite);
+    const fleetList = loadTransitMixersFromStorage();
+    setOngoingSites(sitesList);
+    setTmFleet(fleetList);
+
+    const cleanSite = extractCleanSiteName(b.siteName || currentSite);
+    const endVal = computeEndTimeFromStart(b.startTime, b.batchQtyM3, b.date) || b.endTime;
+
+    setEditingBatch({ sourceId: b.sourceId, siteKey: cleanSite });
+    setNewSiteName(cleanSite);
+    setNewClientName(b.clientName);
+    setNewVehicleNo(b.vehicleNo);
+    setNewMixGrade(b.mixGrade);
+    setNewVolumeM3(String(b.batchQtyM3));
+    setNewInvoiceNo(b.invoiceNo);
+    setNewIndentNo(b.indentNo);
+    setNewDate(b.date);
+    setNewSlumpMm(String(b.slumpMm));
+    setNewStartTime(b.startTime);
+    setNewEndTime(endVal);
+    setIsCreateModalOpen(true);
+  };
+
+  const handleDeleteBatchReport = (b: BatchRecord) => {
+    if (!window.confirm(`Delete batch report ${b.indentNo} (${b.invoiceNo})?`)) return;
+
+    const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
+    try {
+      const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+      const updated = existing.filter(item => {
+        const matchesId = item.id && String(item.id) === b.sourceId;
+        const matchesInvoice = item.invoiceNo === b.invoiceNo && item.date === b.date;
+        return !(matchesId || matchesInvoice);
+      });
+      localStorage.setItem(storageKey, JSON.stringify(updated));
+
+      const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
+      const timingsRaw = localStorage.getItem(timingKey);
+      if (timingsRaw) {
+        const timings: Record<string, BatchTiming> = JSON.parse(timingsRaw) || {};
+        delete timings[b.sourceId];
+        delete timings[b.invoiceNo];
+        delete timings[b.id];
+        localStorage.setItem(timingKey, JSON.stringify(timings));
+      }
+    } catch {}
+
+    if (expandedBatchId === b.id) {
+      setExpandedBatchId(null);
+    }
+    loadBatchReports();
   };
 
   const handleSelectOngoingSite = (selectedName: string) => {
@@ -682,7 +745,7 @@ export const RMCBatchReportPage: React.FC = () => {
     const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
     const dateVal = newDate || new Date().toISOString().split('T')[0];
     const computedEnd = computeEndTimeFromStart(newStartTime, vol, dateVal) || newEndTime.trim();
-    const id = `MANUAL-${Date.now()}`;
+    const id = editingBatch ? editingBatch.sourceId : `MANUAL-${Date.now()}`;
     const entry: ManualBatchInput = {
       id,
       indentNo: newIndentNo.trim() || `IND-${targetSiteKey.slice(0, 3)}-${1001 + batches.length}`,
@@ -702,7 +765,21 @@ export const RMCBatchReportPage: React.FC = () => {
       const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
       const existingRaw = localStorage.getItem(storageKey);
       const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
-      localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
+
+      if (editingBatch) {
+        const nextList = existing.map(item => (String(item.id) === editingBatch.sourceId ? entry : item));
+        localStorage.setItem(storageKey, JSON.stringify(nextList));
+        if (editingBatch.siteKey !== targetSiteKey) {
+          const oldKey = `concrete360_manual_batch_reports_${editingBatch.siteKey}`;
+          const oldRaw = localStorage.getItem(oldKey);
+          if (oldRaw) {
+            const oldList: ManualBatchInput[] = JSON.parse(oldRaw) || [];
+            localStorage.setItem(oldKey, JSON.stringify(oldList.filter(item => String(item.id) !== editingBatch.sourceId)));
+          }
+        }
+      } else {
+        localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
+      }
 
       const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
       const timingsRaw = localStorage.getItem(timingKey);
@@ -711,9 +788,14 @@ export const RMCBatchReportPage: React.FC = () => {
         startTime: entry.startTime || '',
         endTime: computedEnd
       };
+      timings[entry.invoiceNo] = {
+        startTime: entry.startTime || '',
+        endTime: computedEnd
+      };
       localStorage.setItem(timingKey, JSON.stringify(timings));
     } catch {}
 
+    setEditingBatch(null);
     setIsCreateModalOpen(false);
     loadBatchReports();
   };
@@ -1482,15 +1564,35 @@ export const RMCBatchReportPage: React.FC = () => {
                           {b.agg20mmActualKg} / {b.agg10mmActualKg}
                         </td>
                         <td className="py-4 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handlePrintBatchDocket(b)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#121c2d] hover:bg-emerald-600 text-slate-300 hover:text-white transition font-bold text-xs cursor-pointer"
-                            title="Print Batch Report - Delivery"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>Print Docket</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleEditBatchReport(b)}
+                              className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-cyan-600 text-slate-300 hover:text-white transition cursor-pointer"
+                              title="Edit Batch Report"
+                              aria-label={`Edit ${b.indentNo}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBatchReport(b)}
+                              className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
+                              title="Delete Batch Report"
+                              aria-label={`Delete ${b.indentNo}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePrintBatchDocket(b)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#121c2d] hover:bg-emerald-600 text-slate-300 hover:text-white transition font-bold text-xs cursor-pointer"
+                              title="Print Batch Report - Delivery"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Print Docket</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
 
@@ -1555,20 +1657,27 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
       </div>
 
-      {/* MODAL: CREATE BATCH REPORT */}
+      {/* MODAL: CREATE OR EDIT BATCH REPORT */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
               <div className="flex items-center gap-2">
-                <Plus className="w-5 h-5 text-emerald-400" />
+                {editingBatch ? (
+                  <Pencil className="w-5 h-5 text-cyan-400" />
+                ) : (
+                  <Plus className="w-5 h-5 text-emerald-400" />
+                )}
                 <h4 className="text-sm font-bold text-white uppercase font-sans">
-                  Create Batch Report ({newSiteName || currentSite})
+                  {editingBatch ? 'Edit Batch Report' : 'Create Batch Report'} ({newSiteName || currentSite})
                 </h4>
               </div>
               <button
                 type="button"
-                onClick={() => setIsCreateModalOpen(false)}
+                onClick={() => {
+                  setEditingBatch(null);
+                  setIsCreateModalOpen(false);
+                }}
                 className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1705,7 +1814,10 @@ export const RMCBatchReportPage: React.FC = () => {
               <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
                 <button
                   type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
+                  onClick={() => {
+                    setEditingBatch(null);
+                    setIsCreateModalOpen(false);
+                  }}
                   className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
                 >
                   Cancel
@@ -1715,7 +1827,7 @@ export const RMCBatchReportPage: React.FC = () => {
                   className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
-                  <span>Save Batch Report</span>
+                  <span>{editingBatch ? 'Update Batch Report' : 'Save Batch Report'}</span>
                 </button>
               </div>
             </form>
