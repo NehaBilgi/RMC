@@ -44,6 +44,11 @@ interface UnitRecipePerM3 {
   totalDensity: number;
 }
 
+interface BatchTiming {
+  startTime: string;
+  endTime: string;
+}
+
 interface BatchRecord {
   id: string;
   rawInvoiceId: string;
@@ -80,6 +85,8 @@ interface BatchRecord {
   add1ActualGm: number;
   slumpMm: number;
   operator: string;
+  startTime: string;
+  endTime: string;
 }
 
 const extractCleanSiteName = (name: string): string => {
@@ -113,6 +120,18 @@ const formatTimeHHMMSS12Hr = (dateObj: Date): string => {
   hours = hours % 12;
   if (hours === 0) hours = 12;
   return `${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
+};
+
+const getDefaultTimingForIndex = (idx: number): BatchTiming => {
+  const now = new Date();
+  const minutesBack = 38 + idx * 15;
+  const durationMins = 12;
+  const startObj = new Date(now.getTime() - minutesBack * 60 * 1000);
+  const endObj = new Date(startObj.getTime() + durationMins * 60 * 1000);
+  return {
+    startTime: formatTimeHHMMSS12Hr(startObj),
+    endTime: formatTimeHHMMSS12Hr(endObj)
+  };
 };
 
 export const RMCBatchReportPage: React.FC = () => {
@@ -286,6 +305,12 @@ export const RMCBatchReportPage: React.FC = () => {
       const savedInvoicesRaw = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
       const invoices = savedInvoicesRaw ? JSON.parse(savedInvoicesRaw) : [];
 
+      let savedTimings: Record<string, BatchTiming> = {};
+      try {
+        const timingsRaw = localStorage.getItem(`concrete360_batch_timings_${siteKey}`);
+        if (timingsRaw) savedTimings = JSON.parse(timingsRaw) || {};
+      } catch {}
+
       const activeAdmixtureMode: AdmixtureMode = 'GGBS';
 
       const generatedBatches: BatchRecord[] = invoices.map((inv: any, idx: number) => {
@@ -348,13 +373,17 @@ export const RMCBatchReportPage: React.FC = () => {
         const waterTarget = Math.round(recipe.water * totalLoadVol);
         const add1Target = Math.round(recipe.admixtureGm * totalLoadVol);
 
-        const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${inv.invoiceNo || idx}-${idx}`;
+        const invoiceNo = inv.invoiceNo || `INV-2026-${100 + idx}`;
+        const uniqueRowId = `ROW-${siteKey}-${inv.id || 'NOID'}-${invoiceNo}-${idx}`;
+        const timingKey = String(inv.id || invoiceNo);
+        const fallbackTiming = getDefaultTimingForIndex(idx);
+        const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
 
         return {
           id: uniqueRowId,
           rawInvoiceId: String(inv.id || ''),
           indentNo: `IND-${siteKey.slice(0, 3)}-${1001 + idx}`,
-          invoiceNo: inv.invoiceNo || `INV-2026-${100 + idx}`,
+          invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
           siteName: siteKey,
           clientName: inv.clientName || siteKey,
@@ -385,7 +414,9 @@ export const RMCBatchReportPage: React.FC = () => {
           add1TargetGm: add1Target,
           add1ActualGm: add1Target,
           slumpMm: 120,
-          operator: 'adminbilgi'
+          operator: 'adminbilgi',
+          startTime: storedTiming?.startTime ?? fallbackTiming.startTime,
+          endTime: storedTiming?.endTime ?? fallbackTiming.endTime
         };
       });
 
@@ -399,6 +430,28 @@ export const RMCBatchReportPage: React.FC = () => {
         }
         sessionStorage.removeItem('concrete360_highlight_invoice_id');
       }
+    } catch {}
+  };
+
+  const handleTimingChange = (batch: BatchRecord, field: 'startTime' | 'endTime', value: string) => {
+    setBatches(prev =>
+      prev.map(item => (item.id === batch.id ? { ...item, [field]: value } : item))
+    );
+
+    try {
+      const storageKey = `concrete360_batch_timings_${currentSite}`;
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing: Record<string, BatchTiming> = existingRaw ? JSON.parse(existingRaw) || {} : {};
+      const timingKey = batch.rawInvoiceId || batch.invoiceNo || batch.id;
+      const currentEntry = existing[timingKey] || {
+        startTime: batch.startTime,
+        endTime: batch.endTime
+      };
+      existing[timingKey] = {
+        ...currentEntry,
+        [field]: value
+      };
+      localStorage.setItem(storageKey, JSON.stringify(existing));
     } catch {}
   };
 
@@ -494,13 +547,8 @@ export const RMCBatchReportPage: React.FC = () => {
       hour12: true
     });
 
-    // Start Time: 35 to 40 minutes before print time; End Time: 10 to 15 minutes after Start Time
-    const minutesBack = 35 + Math.floor(Math.random() * 6); // 35..40 min back
-    const durationMins = 10 + Math.floor(Math.random() * 6); // 10..15 min duration
-    const startDateObj = new Date(printNow.getTime() - minutesBack * 60 * 1000);
-    const endDateObj = new Date(startDateObj.getTime() + durationMins * 60 * 1000);
-    const startTimeStr = formatTimeHHMMSS12Hr(startDateObj);
-    const endTimeStr = formatTimeHHMMSS12Hr(endDateObj);
+    const startTimeStr = b.startTime || '';
+    const endTimeStr = b.endTime || '';
 
     const sumDrops = (selector: (d: SubBatchDrop) => number) =>
       b.drops.reduce((acc, d) => acc + selector(d), 0);
@@ -905,6 +953,7 @@ export const RMCBatchReportPage: React.FC = () => {
                 <th className="py-4 px-4">Grade</th>
                 <th className="py-4 px-4">TM Load Qty</th>
                 <th className="py-4 px-4">Drops (@ {plantMixerCapacity} m³)</th>
+                <th className="py-4 px-4">Start / End Time</th>
                 <th className="py-4 px-4">Cement Silo 1</th>
                 <th className="py-4 px-4">Cement Silo 2</th>
                 <th className="py-4 px-4">M-Sand 1 / 2</th>
@@ -915,7 +964,7 @@ export const RMCBatchReportPage: React.FC = () => {
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
               {filteredBatches.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-16 text-center text-slate-500 font-sans">
+                  <td colSpan={11} className="py-16 text-center text-slate-500 font-sans">
                     No billed batches found for {currentSite}. Generate an invoice in Billing to view its batch report here.
                   </td>
                 </tr>
@@ -941,6 +990,26 @@ export const RMCBatchReportPage: React.FC = () => {
                             <span>{b.totalBatchesCount} Drops</span>
                             {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                           </button>
+                        </td>
+                        <td className="py-4 px-4" onClick={(e) => e.stopPropagation()}>
+                          <div className="space-y-1 min-w-[132px]">
+                            <input
+                              type="text"
+                              value={b.startTime}
+                              onChange={(e) => handleTimingChange(b, 'startTime', e.target.value)}
+                              placeholder="Start Time"
+                              aria-label={`Start Time for ${b.indentNo}`}
+                              className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={b.endTime}
+                              onChange={(e) => handleTimingChange(b, 'endTime', e.target.value)}
+                              placeholder="End Time"
+                              aria-label={`End Time for ${b.indentNo}`}
+                              className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-emerald-200 outline-none"
+                            />
+                          </div>
                         </td>
                         <td className="py-4 px-4 text-slate-300">
                           {b.silo1ActualKg} kg <span className="text-[10px] text-slate-500">({b.silo1TargetKg})</span>
@@ -970,7 +1039,7 @@ export const RMCBatchReportPage: React.FC = () => {
                       {/* Drop Sub-batches detail row with 1 m3 spec block */}
                       {isExpanded && (
                         <tr className="bg-[#070d1a]">
-                          <td colSpan={10} className="p-4 border-t border-[#1b273d]">
+                          <td colSpan={11} className="p-4 border-t border-[#1b273d]">
                             <div className="bg-[#0b1322] border border-[#1e2d44] rounded-2xl p-4 space-y-4">
                               <div className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-xl flex flex-wrap items-center justify-between text-xs font-mono gap-2">
                                 <div className="flex items-center gap-2">
