@@ -1,14 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Building2, 
-  Layers, 
-  Truck, 
+import {
+  Building2,
+  Layers,
+  Truck,
   RefreshCw,
   SlidersHorizontal,
   Filter,
   Lock,
-  Zap
+  Zap,
 } from 'lucide-react';
+import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
 
 export interface MixRecipe {
   grade: string;
@@ -25,24 +26,38 @@ export interface MixRecipe {
 }
 
 const FALLBACK_RECIPES_FLY_ASH: Record<string, MixRecipe> = {
-  'M15': { grade: 'M15', cementKgPerM3: 250, flyAshKgPerM3: 75, ggbsKgPerM3: 0, waterLitresPerM3: 165, mSandKgPerM3: 815, agg20mmKgPerM3: 645, agg10mmKgPerM3: 430, admixtureKgPerM3: 2.0 },
-  'M20': { grade: 'M20', cementKgPerM3: 300, flyAshKgPerM3: 90, ggbsKgPerM3: 0, waterLitresPerM3: 170, mSandKgPerM3: 780, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 3.0 },
-  'M25': { grade: 'M25', cementKgPerM3: 350, flyAshKgPerM3: 105, ggbsKgPerM3: 0, waterLitresPerM3: 172, mSandKgPerM3: 740, agg20mmKgPerM3: 630, agg10mmKgPerM3: 420, admixtureKgPerM3: 3.0 },
-  'M30': { grade: 'M30', cementKgPerM3: 380, flyAshKgPerM3: 115, ggbsKgPerM3: 0, waterLitresPerM3: 170, mSandKgPerM3: 720, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
-  'M35': { grade: 'M35', cementKgPerM3: 400, flyAshKgPerM3: 120, ggbsKgPerM3: 0, waterLitresPerM3: 165, mSandKgPerM3: 705, agg20mmKgPerM3: 640, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
-  'M40': { grade: 'M40', cementKgPerM3: 420, flyAshKgPerM3: 125, ggbsKgPerM3: 0, waterLitresPerM3: 160, mSandKgPerM3: 690, agg20mmKgPerM3: 645, agg10mmKgPerM3: 430, admixtureKgPerM3: 5.0 },
-  'M45': { grade: 'M45', cementKgPerM3: 440, flyAshKgPerM3: 130, ggbsKgPerM3: 0, waterLitresPerM3: 155, mSandKgPerM3: 675, agg20mmKgPerM3: 650, agg10mmKgPerM3: 435, admixtureKgPerM3: 5.0 }
+  M10: { grade: 'M10', cementKgPerM3: 220, flyAshKgPerM3: 0, ggbsKgPerM3: 0, waterLitresPerM3: 165, mSandKgPerM3: 840, agg20mmKgPerM3: 650, agg10mmKgPerM3: 435, admixtureKgPerM3: 1.5 },
+  M15: { grade: 'M15', cementKgPerM3: 250, flyAshKgPerM3: 75, ggbsKgPerM3: 0, waterLitresPerM3: 165, mSandKgPerM3: 815, agg20mmKgPerM3: 645, agg10mmKgPerM3: 430, admixtureKgPerM3: 2.0 },
+  M20: { grade: 'M20', cementKgPerM3: 300, flyAshKgPerM3: 90, ggbsKgPerM3: 0, waterLitresPerM3: 170, mSandKgPerM3: 780, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 3.0 },
+  M25: { grade: 'M25', cementKgPerM3: 350, flyAshKgPerM3: 105, ggbsKgPerM3: 0, waterLitresPerM3: 172, mSandKgPerM3: 740, agg20mmKgPerM3: 630, agg10mmKgPerM3: 420, admixtureKgPerM3: 3.0 },
+  M30: { grade: 'M30', cementKgPerM3: 380, flyAshKgPerM3: 115, ggbsKgPerM3: 0, waterLitresPerM3: 170, mSandKgPerM3: 720, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
+  M35: { grade: 'M35', cementKgPerM3: 400, flyAshKgPerM3: 120, ggbsKgPerM3: 0, waterLitresPerM3: 165, mSandKgPerM3: 705, agg20mmKgPerM3: 640, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
+  M40: { grade: 'M40', cementKgPerM3: 420, flyAshKgPerM3: 125, ggbsKgPerM3: 0, waterLitresPerM3: 160, mSandKgPerM3: 690, agg20mmKgPerM3: 645, agg10mmKgPerM3: 430, admixtureKgPerM3: 5.0 },
+  M45: { grade: 'M45', cementKgPerM3: 440, flyAshKgPerM3: 130, ggbsKgPerM3: 0, waterLitresPerM3: 155, mSandKgPerM3: 675, agg20mmKgPerM3: 650, agg10mmKgPerM3: 435, admixtureKgPerM3: 5.0 },
+  M50: { grade: 'M50', cementKgPerM3: 460, flyAshKgPerM3: 135, ggbsKgPerM3: 0, waterLitresPerM3: 150, mSandKgPerM3: 660, agg20mmKgPerM3: 655, agg10mmKgPerM3: 440, admixtureKgPerM3: 5.5 },
 };
 
-const FALLBACK_RECIPES_GGBS: Record<string, MixRecipe> = {
-  'M15': { grade: 'M15', cementKgPerM3: 250, flyAshKgPerM3: 0, ggbsKgPerM3: 100, waterLitresPerM3: 170, mSandKgPerM3: 795, agg20mmKgPerM3: 640, agg10mmKgPerM3: 430, admixtureKgPerM3: 2.0 },
-  'M20': { grade: 'M20', cementKgPerM3: 300, flyAshKgPerM3: 0, ggbsKgPerM3: 120, waterLitresPerM3: 175, mSandKgPerM3: 760, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 3.0 },
-  'M25': { grade: 'M25', cementKgPerM3: 350, flyAshKgPerM3: 0, ggbsKgPerM3: 140, waterLitresPerM3: 175, mSandKgPerM3: 720, agg20mmKgPerM3: 630, agg10mmKgPerM3: 420, admixtureKgPerM3: 3.0 },
-  'M30': { grade: 'M30', cementKgPerM3: 380, flyAshKgPerM3: 0, ggbsKgPerM3: 150, waterLitresPerM3: 172, mSandKgPerM3: 700, agg20mmKgPerM3: 635, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
-  'M35': { grade: 'M35', cementKgPerM3: 400, flyAshKgPerM3: 0, ggbsKgPerM3: 160, waterLitresPerM3: 168, mSandKgPerM3: 685, agg20mmKgPerM3: 640, agg10mmKgPerM3: 425, admixtureKgPerM3: 4.0 },
-  'M40': { grade: 'M40', cementKgPerM3: 420, flyAshKgPerM3: 0, ggbsKgPerM3: 170, waterLitresPerM3: 162, mSandKgPerM3: 670, agg20mmKgPerM3: 645, agg10mmKgPerM3: 430, admixtureKgPerM3: 5.0 },
-  'M45': { grade: 'M45', cementKgPerM3: 440, flyAshKgPerM3: 0, ggbsKgPerM3: 180, waterLitresPerM3: 156, mSandKgPerM3: 655, agg20mmKgPerM3: 650, agg10mmKgPerM3: 435, admixtureKgPerM3: 5.0 }
+const buildGgbsFallback = (): Record<string, MixRecipe> => {
+  const map: Record<string, MixRecipe> = {};
+  Object.entries(BILGI_QA_REV2_GGBS || {}).forEach(([grade, qa]: [string, any]) => {
+    const code = grade.toUpperCase();
+    map[code] = {
+      grade: code,
+      cementKgPerM3: Number(qa.cementKg ?? 300),
+      flyAshKgPerM3: 0,
+      ggbsKgPerM3: Number(qa.mineralAdmixtureKg ?? 0),
+      mineralAdmixtureKg: Number(qa.mineralAdmixtureKg ?? 0),
+      waterLitresPerM3: Number(qa.waterLitres ?? 170),
+      mSandKgPerM3: Number(qa.sandKg ?? 780),
+      agg20mmKgPerM3: Number(qa.coarse20Kg ?? 635),
+      agg10mmKgPerM3: Number(qa.coarse10Kg ?? 425),
+      admixtureKgPerM3: Number(qa.admixtureKg ?? 3.0),
+    };
+  });
+  return map;
 };
+
+const FALLBACK_RECIPES_GGBS: Record<string, MixRecipe> = buildGgbsFallback();
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'DEFAULT';
@@ -51,6 +66,61 @@ const extractCleanSiteName = (name: string): string => {
     clean = clean.split('(')[0].trim();
   }
   return clean.toUpperCase();
+};
+
+const normalizeRecipeEntry = (
+  code: string,
+  d: any,
+  mode: 'FLY_ASH' | 'GGBS'
+): MixRecipe => {
+  const baseFallback =
+    (mode === 'GGBS' ? FALLBACK_RECIPES_GGBS[code] : FALLBACK_RECIPES_FLY_ASH[code]) ||
+    FALLBACK_RECIPES_FLY_ASH['M25'];
+
+  const cement = Number(
+    d.cementKgPerM3 ?? d.cementKg ?? d.cement ?? baseFallback.cementKgPerM3
+  );
+  const rawMineral = Number(
+    d.mineralAdmixtureKg ??
+      d.ggbsKg ??
+      d.ggbsKgPerM3 ??
+      d.ggbs ??
+      d.flyAshKg ??
+      d.flyAshKgPerM3 ??
+      d.flyAsh ??
+      baseFallback.mineralAdmixtureKg ??
+      0
+  );
+  const flyAsh = Number(
+    d.flyAshKgPerM3 ?? d.flyAshKg ?? d.flyAsh ?? (mode === 'FLY_ASH' ? rawMineral : 0)
+  );
+  const ggbs = Number(
+    d.ggbsKgPerM3 ?? d.ggbsKg ?? d.ggbs ?? (mode === 'GGBS' ? rawMineral : 0)
+  );
+
+  return {
+    grade: code,
+    name: d.name,
+    cementKgPerM3: cement,
+    flyAshKgPerM3: flyAsh,
+    ggbsKgPerM3: ggbs,
+    mineralAdmixtureKg: mode === 'GGBS' ? ggbs : flyAsh,
+    waterLitresPerM3: Number(
+      d.waterLitresPerM3 ?? d.waterLitres ?? d.water ?? baseFallback.waterLitresPerM3
+    ),
+    mSandKgPerM3: Number(
+      d.mSandKgPerM3 ?? d.sandKg ?? d.mSand ?? d.sand ?? baseFallback.mSandKgPerM3
+    ),
+    agg20mmKgPerM3: Number(
+      d.agg20mmKgPerM3 ?? d.coarse20Kg ?? d.agg20mm ?? d.agg20 ?? baseFallback.agg20mmKgPerM3
+    ),
+    agg10mmKgPerM3: Number(
+      d.agg10mmKgPerM3 ?? d.coarse10Kg ?? d.agg10mm ?? d.agg10 ?? baseFallback.agg10mmKgPerM3
+    ),
+    admixtureKgPerM3: Number(
+      d.admixtureKgPerM3 ?? d.admixtureKg ?? d.admixture ?? d.plasticizer ?? baseFallback.admixtureKgPerM3
+    ),
+  };
 };
 
 export const SiteMaterialReportModule: React.FC = () => {
@@ -98,7 +168,11 @@ export const SiteMaterialReportModule: React.FC = () => {
       const measurementSession = localStorage.getItem('concrete360_measurement');
       if (measurementSession) {
         const parsedS = JSON.parse(measurementSession);
-        if (parsedS.safetyWastagePercent !== undefined && parsedS.safetyWastagePercent !== null && parsedS.safetyWastagePercent !== '') {
+        if (
+          parsedS.safetyWastagePercent !== undefined &&
+          parsedS.safetyWastagePercent !== null &&
+          parsedS.safetyWastagePercent !== ''
+        ) {
           const parsed = parseFloat(parsedS.safetyWastagePercent);
           if (!isNaN(parsed)) return Math.max(0, parsed);
         }
@@ -109,82 +183,95 @@ export const SiteMaterialReportModule: React.FC = () => {
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [activeSiteName, setActiveSiteName] = useState<string>(getActiveSiteKey());
-  
+
   const [measurementItems, setMeasurementItems] = useState<any[]>([]);
   const [selectedWorkId, setSelectedWorkId] = useState<string>('ALL');
 
   const [truckCapacityM3, setTruckCapacityM3] = useState<number>(7);
-  const [wastagePercent, setWastagePercent] = useState<number | ''>(() => getPersistedWastage(getActiveSiteKey()));
+  const [wastagePercent, setWastagePercent] = useState<number | ''>(() =>
+    getPersistedWastage(getActiveSiteKey())
+  );
   const [admixtureMode, setAdmixtureMode] = useState<'FLY_ASH' | 'GGBS'>('FLY_ASH');
   const [mixRecipes, setMixRecipes] = useState<Record<string, MixRecipe>>(FALLBACK_RECIPES_FLY_ASH);
   const [selectedGrade, setSelectedGrade] = useState<string>('M25');
 
-  const syncMixDesigns = () => {
+  const syncMixDesigns = (siteKeyOverride?: string) => {
     try {
+      const siteKey = siteKeyOverride || getActiveSiteKey();
       let mode: 'FLY_ASH' | 'GGBS' = 'FLY_ASH';
-      const savedMode = localStorage.getItem('concrete360_admixture_mode');
-      if (savedMode === 'GGBS' || savedMode === 'FLY_ASH') {
-        mode = savedMode;
+      const siteMode = localStorage.getItem(`concrete360_admixture_mode_${siteKey}`);
+      const globalMode = localStorage.getItem('concrete360_admixture_mode');
+      const resolvedMode = siteMode || globalMode;
+      if (resolvedMode === 'GGBS' || resolvedMode === 'FLY_ASH') {
+        mode = resolvedMode;
       }
       setAdmixtureMode(mode);
 
-      const keysToCheck = ['concrete360_mix_designs', 'concrete360_mix_design_recipes', 'concrete360_mixes', 'pave_mix_designs'];
-      let foundList: any[] = [];
-      for (const key of keysToCheck) {
+      const recipeMap: Record<string, MixRecipe> = {
+        ...(mode === 'GGBS' ? FALLBACK_RECIPES_GGBS : FALLBACK_RECIPES_FLY_ASH),
+      };
+
+      // 1. Check global array keys first
+      const arrayKeys = [
+        'concrete360_mix_designs',
+        'concrete360_mix_design_recipes',
+        'pave_mix_designs',
+      ];
+      for (const key of arrayKeys) {
         const raw = localStorage.getItem(key);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            foundList = parsed;
+            parsed.forEach((d: any) => {
+              const code = String(d.grade || d.code || 'M20').trim().toUpperCase();
+              recipeMap[code] = normalizeRecipeEntry(code, d, mode);
+            });
             break;
           }
         }
       }
 
-      if (foundList.length > 0) {
-        const recipeMap: Record<string, MixRecipe> = {};
-        foundList.forEach((d: any) => {
-          const code = String(d.grade || d.code || 'M20').trim().toUpperCase();
-          const cement = Number(d.cementKgPerM3 ?? d.cement ?? 300);
-          const flyAsh = Number(d.flyAshKgPerM3 ?? d.flyAsh ?? (mode === 'FLY_ASH' ? 90 : 0));
-          const ggbs = Number(d.ggbsKgPerM3 ?? d.ggbs ?? (mode === 'GGBS' ? 120 : 0));
-          const mineral = Number(d.mineralAdmixtureKg ?? (mode === 'GGBS' ? ggbs : flyAsh));
-
-          recipeMap[code] = {
-            grade: code,
-            cementKgPerM3: cement,
-            flyAshKgPerM3: flyAsh,
-            ggbsKgPerM3: ggbs,
-            mineralAdmixtureKg: mineral,
-            waterLitresPerM3: Number(d.waterLitresPerM3 ?? d.water ?? 170),
-            mSandKgPerM3: Number(d.mSandKgPerM3 ?? d.sand ?? 780),
-            agg20mmKgPerM3: Number(d.agg20mmKgPerM3 ?? d.agg20 ?? 635),
-            agg10mmKgPerM3: Number(d.agg10mmKgPerM3 ?? d.agg10 ?? 425),
-            admixtureKgPerM3: Number(d.admixtureKgPerM3 ?? d.admixture ?? d.plasticizer ?? 3.0)
-          };
-        });
-        setMixRecipes(recipeMap);
-      } else {
-        setMixRecipes(mode === 'FLY_ASH' ? FALLBACK_RECIPES_FLY_ASH : FALLBACK_RECIPES_GGBS);
+      // 2. Check site-specific & global MixDesignModule map keys (highest priority)
+      const mapKeys = [
+        `concrete360_mixes_${siteKey}`,
+        `concrete360_mixes_${siteKey}_${mode}`,
+        `concrete360_mixes_${siteKey}_${mode === 'GGBS' ? 'FLY_ASH' : 'GGBS'}`,
+        'concrete360_mixes',
+      ];
+      for (const key of mapKeys) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            Object.entries(parsed).forEach(([gradeKey, mixObj]: [string, any]) => {
+              if (mixObj && typeof mixObj === 'object') {
+                const code = String(mixObj.grade || gradeKey || 'M25').trim().toUpperCase();
+                recipeMap[code] = normalizeRecipeEntry(code, mixObj, mode);
+              }
+            });
+          }
+        }
       }
+
+      setMixRecipes(recipeMap);
     } catch {}
   };
 
   const syncTelemetryData = () => {
     try {
-      syncMixDesigns();
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
       setActiveSiteName(siteKey);
+      syncMixDesigns(siteKey);
 
       setWastagePercent(getPersistedWastage(siteKey));
 
       let parsedItems: any[] = [];
       const measurementsRaw = localStorage.getItem(`concrete360_advanced_measurements_${siteKey}`);
-      
+
       if (measurementsRaw) {
-        try { 
-          parsedItems = JSON.parse(measurementsRaw) || []; 
+        try {
+          parsedItems = JSON.parse(measurementsRaw) || [];
         } catch {}
       }
 
@@ -193,9 +280,9 @@ export const SiteMaterialReportModule: React.FC = () => {
 
       const activeMixGradeSaved = localStorage.getItem(`concrete360_active_mix_grade_${siteKey}`);
       if (activeMixGradeSaved) {
-        setSelectedGrade(activeMixGradeSaved);
+        setSelectedGrade(String(activeMixGradeSaved).trim().toUpperCase());
       } else if (activeItems.length > 0 && activeItems[0].mixGrade) {
-        setSelectedGrade(activeItems[0].mixGrade);
+        setSelectedGrade(String(activeItems[0].mixGrade).trim().toUpperCase());
       }
 
       const measurementSession = localStorage.getItem('concrete360_measurement');
@@ -250,7 +337,7 @@ export const SiteMaterialReportModule: React.FC = () => {
       } catch {}
       return total;
     } else {
-      const item = measurementItems.find(it => it.id === selectedWorkId);
+      const item = measurementItems.find((it) => it.id === selectedWorkId);
       return item ? Number(item.volumeM3) || 0 : 0;
     }
   }, [measurementItems, selectedWorkId, currentSiteKey]);
@@ -261,9 +348,9 @@ export const SiteMaterialReportModule: React.FC = () => {
 
   useEffect(() => {
     if (selectedWorkId !== 'ALL') {
-      const item = measurementItems.find(it => it.id === selectedWorkId);
+      const item = measurementItems.find((it) => it.id === selectedWorkId);
       if (item && item.mixGrade) {
-        setSelectedGrade(item.mixGrade);
+        setSelectedGrade(String(item.mixGrade).trim().toUpperCase());
       }
     }
   }, [selectedWorkId, measurementItems]);
@@ -273,15 +360,18 @@ export const SiteMaterialReportModule: React.FC = () => {
     return Math.ceil(targetVolumeM3 / truckCapacityM3);
   }, [targetVolumeM3, truckCapacityM3]);
 
-  const activeRecipe = mixRecipes[selectedGrade] || 
-    (admixtureMode === 'FLY_ASH' ? FALLBACK_RECIPES_FLY_ASH[selectedGrade] : FALLBACK_RECIPES_GGBS[selectedGrade]) || 
+  const activeRecipe =
+    mixRecipes[selectedGrade] ||
+    (admixtureMode === 'FLY_ASH'
+      ? FALLBACK_RECIPES_FLY_ASH[selectedGrade]
+      : FALLBACK_RECIPES_GGBS[selectedGrade]) ||
     FALLBACK_RECIPES_FLY_ASH['M20'];
 
   const mineralPerM3 = useMemo(() => {
     if (admixtureMode === 'GGBS') {
-      return Number(activeRecipe.ggbsKgPerM3 ?? activeRecipe.mineralAdmixtureKg ?? 120);
+      return Number(activeRecipe.ggbsKgPerM3 ?? activeRecipe.mineralAdmixtureKg ?? 0);
     }
-    return Number(activeRecipe.flyAshKgPerM3 ?? activeRecipe.mineralAdmixtureKg ?? 90);
+    return Number(activeRecipe.flyAshKgPerM3 ?? activeRecipe.mineralAdmixtureKg ?? 0);
   }, [admixtureMode, activeRecipe]);
 
   const materials = useMemo(() => {
@@ -303,7 +393,7 @@ export const SiteMaterialReportModule: React.FC = () => {
       mSandTotalKg,
       agg20mmTotalKg,
       agg10mmTotalKg,
-      admixtureTotalKg
+      admixtureTotalKg,
     };
   }, [targetVolumeM3, activeRecipe, mineralPerM3]);
 
@@ -316,11 +406,13 @@ export const SiteMaterialReportModule: React.FC = () => {
             <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-400 bg-blue-500/10 border border-blue-500/30 px-2.5 py-0.5 rounded-full">
               REAL-TIME BATCH CONSUMPTION ({currentSiteKey})
             </span>
-            <span className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border flex items-center gap-1 ${
-              admixtureMode === 'FLY_ASH' 
-                ? 'text-purple-400 bg-purple-500/10 border-purple-500/30' 
-                : 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30'
-            }`}>
+            <span
+              className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border flex items-center gap-1 ${
+                admixtureMode === 'FLY_ASH'
+                  ? 'text-purple-400 bg-purple-500/10 border-purple-500/30'
+                  : 'text-indigo-400 bg-indigo-500/10 border-indigo-500/30'
+              }`}
+            >
               <Zap className="w-3 h-3" />
               <span>{admixtureMode === 'FLY_ASH' ? 'FLY ASH MODE' : 'GGBS MODE'}</span>
             </span>
@@ -329,7 +421,6 @@ export const SiteMaterialReportModule: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Work Element Selector */}
           <div className="flex items-center gap-2 bg-[#0b1322] border border-[#1b273d] px-3 py-1.5 rounded-xl font-mono text-xs shadow-lg">
             <Filter className="w-3.5 h-3.5 text-blue-400" />
             <span className="text-slate-400">Work Element:</span>
@@ -385,7 +476,9 @@ export const SiteMaterialReportModule: React.FC = () => {
               Selected Site / Work
             </span>
             <div className="text-base font-black text-white truncate mt-0.5" title={activeSiteName}>
-              {selectedWorkId === 'ALL' ? activeSiteName : (measurementItems.find(i => i.id === selectedWorkId)?.label || activeSiteName)}
+              {selectedWorkId === 'ALL'
+                ? activeSiteName
+                : measurementItems.find((i) => i.id === selectedWorkId)?.label || activeSiteName}
             </div>
           </div>
         </div>
@@ -400,7 +493,8 @@ export const SiteMaterialReportModule: React.FC = () => {
                 Target Quantity (+Wastage)
               </span>
               <div className="text-2xl font-black text-emerald-400 mt-0.5">
-                {targetVolumeM3.toFixed(2)} <span className="text-xs text-slate-400 font-sans font-normal">m³</span>
+                {targetVolumeM3.toFixed(2)}{' '}
+                <span className="text-xs text-slate-400 font-sans font-normal">m³</span>
               </div>
             </div>
           </div>
@@ -429,7 +523,10 @@ export const SiteMaterialReportModule: React.FC = () => {
                     const cleanVal = isNaN(num) ? 0 : Math.max(0, num);
                     setWastagePercent(cleanVal);
                     try {
-                      localStorage.setItem(`concrete360_wastage_percent_${currentSiteKey}`, String(cleanVal));
+                      localStorage.setItem(
+                        `concrete360_wastage_percent_${currentSiteKey}`,
+                        String(cleanVal)
+                      );
 
                       const measurementRaw = localStorage.getItem('concrete360_measurement');
                       const parsed = measurementRaw ? JSON.parse(measurementRaw) : {};
@@ -457,7 +554,8 @@ export const SiteMaterialReportModule: React.FC = () => {
               Required Deliveries
             </span>
             <div className="text-2xl font-black text-fuchsia-400 mt-0.5">
-              {deliveriesCount} <span className="text-xs text-slate-400 font-sans font-normal">Trips</span>
+              {deliveriesCount}{' '}
+              <span className="text-xs text-slate-400 font-sans font-normal">Trips</span>
             </div>
           </div>
         </div>
@@ -474,7 +572,9 @@ export const SiteMaterialReportModule: React.FC = () => {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono text-slate-400 shrink-0">
-              Volume: <strong className="text-cyan-400">{targetVolumeM3.toFixed(2)} m³</strong> (Net: {netTargetVolumeM3.toFixed(2)} m³ + {parsedWastage}%) | Grade: <strong className="text-white">{selectedGrade}</strong>
+              Volume: <strong className="text-cyan-400">{targetVolumeM3.toFixed(2)} m³</strong> (Net:{' '}
+              {netTargetVolumeM3.toFixed(2)} m³ + {parsedWastage}%) | Grade:{' '}
+              <strong className="text-white">{selectedGrade}</strong>
             </span>
             {isReadOnly && (
               <span className="text-slate-500 text-[10px] inline-flex items-center gap-1 font-mono border border-slate-700 px-2 py-0.5 rounded-md">
@@ -486,65 +586,113 @@ export const SiteMaterialReportModule: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono">
-          {/* OPC 53 Cement */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Cement (OPC 53)</span>
-            <div className="text-2xl font-extrabold text-blue-400">{Math.round(materials.cementTotalKg).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">kg</span></div>
-            <span className="text-xs text-slate-500 block">({materials.cementBags.toLocaleString('en-IN')} Bags @ 50kg) • @ {activeRecipe.cementKgPerM3} kg/m³</span>
-          </div>
-
-          {/* Active Mineral Admixture: Either Fly Ash or GGBS */}
-          <div className={`bg-[#0b1322] border p-5 rounded-2xl space-y-1 ${
-            admixtureMode === 'FLY_ASH' ? 'border-purple-500/30 bg-purple-950/10' : 'border-indigo-500/30 bg-indigo-950/10'
-          }`}>
-            <span className={`text-[10px] font-bold uppercase tracking-wider block ${
-              admixtureMode === 'FLY_ASH' ? 'text-purple-400' : 'text-indigo-400'
-            }`}>
-              {admixtureMode === 'FLY_ASH' ? 'Class F Fly Ash' : 'GGBS (Slag Binder)'}
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              Cement (OPC 53)
             </span>
-            <div className={`text-2xl font-extrabold ${
-              admixtureMode === 'FLY_ASH' ? 'text-purple-300' : 'text-indigo-300'
-            }`}>
-              {Math.round(materials.mineralTotalKg).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">kg</span>
+            <div className="text-2xl font-extrabold text-blue-400">
+              {Math.round(materials.cementTotalKg).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
             </div>
             <span className="text-xs text-slate-500 block">
-              {admixtureMode === 'FLY_ASH' ? 'Pozzolanic Modifier (IS 3812)' : 'Slag Micro-Binder (IS 12089)'} • @ {mineralPerM3} kg/m³
+              ({materials.cementBags.toLocaleString('en-IN')} Bags @ 50kg) • @{' '}
+              {activeRecipe.cementKgPerM3} kg/m³
             </span>
           </div>
 
-          {/* Batching Water */}
-          <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Batching Water</span>
-            <div className="text-2xl font-extrabold text-cyan-400">{Math.round(materials.waterTotalLitres).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">Litres</span></div>
-            <span className="text-xs text-slate-500 block">Density 1.0 kg/L • @ {activeRecipe.waterLitresPerM3} L/m³</span>
+          <div
+            className={`bg-[#0b1322] border p-5 rounded-2xl space-y-1 ${
+              admixtureMode === 'FLY_ASH'
+                ? 'border-purple-500/30 bg-purple-950/10'
+                : 'border-indigo-500/30 bg-indigo-950/10'
+            }`}
+          >
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider block ${
+                admixtureMode === 'FLY_ASH' ? 'text-purple-400' : 'text-indigo-400'
+              }`}
+            >
+              {admixtureMode === 'FLY_ASH' ? 'Class F Fly Ash' : 'GGBS (Slag Binder)'}
+            </span>
+            <div
+              className={`text-2xl font-extrabold ${
+                admixtureMode === 'FLY_ASH' ? 'text-purple-300' : 'text-indigo-300'
+              }`}
+            >
+              {Math.round(materials.mineralTotalKg).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              {admixtureMode === 'FLY_ASH'
+                ? 'Pozzolanic Modifier (IS 3812)'
+                : 'Slag Micro-Binder (IS 16714)'}{' '}
+              • @ {mineralPerM3} kg/m³
+            </span>
           </div>
 
-          {/* M-Sand */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">M-Sand (Zone II)</span>
-            <div className="text-2xl font-extrabold text-amber-400">{Math.round(materials.mSandTotalKg).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">kg</span></div>
-            <span className="text-xs text-slate-500 block">Manufactured Sand • @ {activeRecipe.mSandKgPerM3} kg/m³</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              Batching Water
+            </span>
+            <div className="text-2xl font-extrabold text-cyan-400">
+              {Math.round(materials.waterTotalLitres).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">Litres</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              Density 1.0 kg/L • @ {activeRecipe.waterLitresPerM3} L/m³
+            </span>
           </div>
 
-          {/* 20 MM Aggregate */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">20 MM Aggregate (60%)</span>
-            <div className="text-2xl font-extrabold text-emerald-400">{Math.round(materials.agg20mmTotalKg).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">kg</span></div>
-            <span className="text-xs text-slate-500 block">Coarse Fraction A • @ {activeRecipe.agg20mmKgPerM3} kg/m³</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              M-Sand (Zone II)
+            </span>
+            <div className="text-2xl font-extrabold text-amber-400">
+              {Math.round(materials.mSandTotalKg).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              Manufactured Sand • @ {activeRecipe.mSandKgPerM3} kg/m³
+            </span>
           </div>
 
-          {/* 10 MM Aggregate */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">10 MM Aggregate (40%)</span>
-            <div className="text-2xl font-extrabold text-emerald-400">{Math.round(materials.agg10mmTotalKg).toLocaleString('en-IN')} <span className="text-xs font-sans text-slate-400">kg</span></div>
-            <span className="text-xs text-slate-500 block">Coarse Fraction B • @ {activeRecipe.agg10mmKgPerM3} kg/m³</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              20 MM Aggregate (60%)
+            </span>
+            <div className="text-2xl font-extrabold text-emerald-400">
+              {Math.round(materials.agg20mmTotalKg).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              Coarse Fraction A • @ {activeRecipe.agg20mmKgPerM3} kg/m³
+            </span>
           </div>
 
-          {/* PCE Admixture */}
+          <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              10 MM Aggregate (40%)
+            </span>
+            <div className="text-2xl font-extrabold text-emerald-400">
+              {Math.round(materials.agg10mmTotalKg).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              Coarse Fraction B • @ {activeRecipe.agg10mmKgPerM3} kg/m³
+            </span>
+          </div>
+
           <div className="sm:col-span-3 bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">PCE Superplasticizer</span>
-            <div className="text-2xl font-extrabold text-rose-400">{materials.admixtureTotalKg.toFixed(1)} <span className="text-xs font-sans text-slate-400">kg</span></div>
-            <span className="text-xs text-slate-500 block">High-Range Water Reducer • @ {activeRecipe.admixtureKgPerM3} kg/m³</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              PCE Superplasticizer
+            </span>
+            <div className="text-2xl font-extrabold text-rose-400">
+              {materials.admixtureTotalKg.toFixed(1)}{' '}
+              <span className="text-xs font-sans text-slate-400">kg</span>
+            </div>
+            <span className="text-xs text-slate-500 block">
+              High-Range Water Reducer • @ {activeRecipe.admixtureKgPerM3} kg/m³
+            </span>
           </div>
         </div>
       </div>
