@@ -3,6 +3,7 @@ import {
   Database,
   Plus,
   Trash2,
+  Pencil,
   Printer,
   IndianRupee,
   AlertTriangle,
@@ -49,6 +50,7 @@ export const SiloInventoryPage: React.FC = () => {
   });
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [filterSilo, setFilterSilo] = useState<'ALL' | 'SILO_1_CEMENT' | 'SILO_2_GGBS'>('ALL');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -65,6 +67,11 @@ export const SiloInventoryPage: React.FC = () => {
   // Silo capacities (default 60 MT each for CONMAT plant silos)
   const [silo1CapacityKg] = useState<number>(60000);
   const [silo2CapacityKg] = useState<number>(60000);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3500);
+  };
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
@@ -85,13 +92,47 @@ export const SiloInventoryPage: React.FC = () => {
 
   const handleSiloTypeChange = (selected: 'SILO_1_CEMENT' | 'SILO_2_GGBS') => {
     setSilo(selected);
-    if (selected === 'SILO_1_CEMENT') {
-      setQuantityMT(30);
-      setRatePerTon(6800); // ₹340 per 50kg bag = ₹6,800/MT
-    } else {
-      setQuantityMT(30);
-      setRatePerTon(3800); // ₹3,800/MT for GGBS
+    if (!editingEntryId) {
+      if (selected === 'SILO_1_CEMENT') {
+        setQuantityMT(30);
+        setRatePerTon(6800); // ₹340 per 50kg bag = ₹6,800/MT
+      } else {
+        setQuantityMT(30);
+        setRatePerTon(3800); // ₹3,800/MT for GGBS
+      }
     }
+  };
+
+  const handleOpenAddModal = () => {
+    setEditingEntryId(null);
+    setDate(new Date().toISOString().split('T')[0]);
+    setSilo('SILO_1_CEMENT');
+    setSupplierName('');
+    setVehicleOrChallanNo('');
+    setQuantityMT(30);
+    setRatePerTon(6800);
+    setRemarks('');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (entry: SiloInwardEntry) => {
+    setEditingEntryId(entry.id);
+    setDate(entry.date || new Date().toISOString().split('T')[0]);
+    setSilo(entry.silo);
+    setSupplierName(entry.supplierName || '');
+    setVehicleOrChallanNo(entry.vehicleOrChallanNo === 'N/A' ? '' : (entry.vehicleOrChallanNo || ''));
+    setQuantityMT(Number(((Number(entry.quantityKg) || 0) / 1000).toFixed(2)));
+    const derivedRatePerTon =
+      Number(entry.ratePerKg) > 0
+        ? Math.round(Number(entry.ratePerKg) * 1000)
+        : Number(entry.quantityKg) > 0
+          ? Math.round(((Number(entry.totalAmount) || 0) / Number(entry.quantityKg)) * 1000)
+          : entry.silo === 'SILO_1_CEMENT'
+            ? 6800
+            : 3800;
+    setRatePerTon(derivedRatePerTon);
+    setRemarks(entry.remarks || '');
+    setIsModalOpen(true);
   };
 
   // Calculate total inward stock & purchase expense from logged bulker/bag entries
@@ -188,19 +229,23 @@ export const SiloInventoryPage: React.FC = () => {
     };
   }, [inwardSummary, refreshTick]);
 
-  const handleAddEntry = (e: React.FormEvent) => {
+  const handleSaveEntry = (e: React.FormEvent) => {
     e.preventDefault();
     const qtyKg = Math.round((Number(quantityMT) || 0) * 1000);
-    const rateKg = (Number(ratePerTon) || 0) / 1000;
-    const totalAmt = Math.round(qtyKg * rateKg);
+    const rateTon = Number(ratePerTon) || 0;
+    const rateKg = rateTon / 1000;
+    const totalAmt = Math.round((Number(quantityMT) || 0) * rateTon);
 
     if (qtyKg <= 0) return;
 
-    const newEntry: SiloInwardEntry = {
-      id: `SILO-${Date.now()}`,
+    const recordId = editingEntryId || `SILO-${Date.now()}`;
+    const entryPayload: SiloInwardEntry = {
+      id: recordId,
       date,
       silo,
-      supplierName: supplierName.trim() || (silo === 'SILO_1_CEMENT' ? 'OPC 53 Bulker Supply' : 'JSW / Local GGBS Supply'),
+      supplierName:
+        supplierName.trim() ||
+        (silo === 'SILO_1_CEMENT' ? 'OPC 53 Bulker Supply' : 'JSW / Local GGBS Supply'),
       vehicleOrChallanNo: vehicleOrChallanNo.trim().toUpperCase() || 'N/A',
       quantityKg: qtyKg,
       ratePerKg: Number(rateKg.toFixed(2)),
@@ -208,43 +253,68 @@ export const SiloInventoryPage: React.FC = () => {
       remarks: remarks.trim(),
     };
 
-    const updated = [newEntry, ...inwardEntries];
+    const updated = editingEntryId
+      ? inwardEntries.map((item) => (String(item.id) === String(editingEntryId) ? entryPayload : item))
+      : [entryPayload, ...inwardEntries];
+
     setInwardEntries(updated);
     localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
 
     if (supabase) {
-      void (supabase as any).from('silo_inward_entries').upsert({
-        id: newEntry.id,
-        date: newEntry.date,
-        silo: newEntry.silo,
-        supplier_name: newEntry.supplierName,
-        vehicle_or_challan_no: newEntry.vehicleOrChallanNo,
-        quantity_kg: newEntry.quantityKg,
-        rate_per_kg: newEntry.ratePerKg,
-        total_amount: newEntry.totalAmount,
-        remarks: newEntry.remarks || '',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
+      void (supabase as any)
+        .from('silo_inward_entries')
+        .upsert(
+          {
+            id: entryPayload.id,
+            date: entryPayload.date,
+            silo: entryPayload.silo,
+            supplier_name: entryPayload.supplierName,
+            vehicle_or_challan_no: entryPayload.vehicleOrChallanNo,
+            quantity_kg: entryPayload.quantityKg,
+            rate_per_kg: entryPayload.ratePerKg,
+            total_amount: entryPayload.totalAmount,
+            remarks: entryPayload.remarks || '',
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
     }
 
     setIsModalOpen(false);
+    setEditingEntryId(null);
     setSupplierName('');
     setVehicleOrChallanNo('');
     setRemarks('');
-    setToastMsg(`Added ${(qtyKg / 1000).toFixed(2)} MT to ${silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'}`);
-    setTimeout(() => setToastMsg(null), 3500);
+    showToast(
+      `${editingEntryId ? 'Updated' : 'Added'} ${(qtyKg / 1000).toFixed(2)} MT in ${
+        silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'
+      }`
+    );
   };
 
-  const handleDeleteEntry = (id: string) => {
-    const updated = inwardEntries.filter((item) => item.id !== id);
+  const handleDeleteEntry = (id: string, fallbackIndex?: number) => {
+    const updated = inwardEntries.filter((item, idx) => {
+      if (item.id && String(item.id) === String(id)) return false;
+      if (!item.id && fallbackIndex !== undefined && idx === fallbackIndex) return false;
+      return true;
+    });
+
     setInwardEntries(updated);
     localStorage.setItem(SILO_ENTRIES_STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
 
-    if (supabase) {
-      void (supabase as any).from('silo_inward_entries').delete().eq('id', id);
+    if (supabase && id) {
+      void (supabase as any)
+        .from('silo_inward_entries')
+        .delete()
+        .eq('id', id)
+        .then(() => {
+          window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
+        });
     }
+
+    showToast('Deleted silo inward entry');
   };
 
   const filteredEntries = useMemo(() => {
@@ -416,10 +486,7 @@ export const SiloInventoryPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => {
-              handleSiloTypeChange('SILO_1_CEMENT');
-              setIsModalOpen(true);
-            }}
+            onClick={handleOpenAddModal}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer transition active:scale-95"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
@@ -627,8 +694,8 @@ export const SiloInventoryPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredEntries.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-[#0e1728] transition-colors">
+                filteredEntries.map((entry, idx) => (
+                  <tr key={entry.id || `silo-row-${idx}`} className="hover:bg-[#0e1728] transition-colors">
                     <td className="py-4 px-5 font-bold text-slate-300">{formatDateDDMMYYYY(entry.date)}</td>
                     <td className="py-4 px-5">
                       <span
@@ -657,14 +724,26 @@ export const SiloInventoryPage: React.FC = () => {
                       ₹{entry.totalAmount.toLocaleString('en-IN')}
                     </td>
                     <td className="py-4 px-5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteEntry(entry.id)}
-                        className="text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
-                        title="Delete Inward Entry"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(entry)}
+                          className="text-slate-400 hover:text-cyan-400 p-1.5 transition cursor-pointer"
+                          title="Edit Inward Entry"
+                          aria-label={`Edit ${entry.supplierName}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEntry(entry.id, idx)}
+                          className="text-slate-400 hover:text-rose-400 p-1.5 transition cursor-pointer"
+                          title="Delete Inward Entry"
+                          aria-label={`Delete ${entry.supplierName}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -674,27 +753,32 @@ export const SiloInventoryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Add Silo Inward Stock / Expense Modal */}
+      {/* Add / Edit Silo Inward Stock / Expense Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-5 font-mono">
             <div className="flex items-center justify-between border-b border-[#1b273d] pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  <PackagePlus className="w-4 h-4" />
+                  {editingEntryId ? <Pencil className="w-4 h-4 text-cyan-400" /> : <PackagePlus className="w-4 h-4" />}
                 </div>
-                <h3 className="text-sm font-black text-white uppercase font-sans">Log Silo Stock & Expense</h3>
+                <h3 className="text-sm font-black text-white uppercase font-sans">
+                  {editingEntryId ? 'Edit Silo Stock & Expense' : 'Log Silo Stock & Expense'}
+                </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingEntryId(null);
+                }}
                 className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleAddEntry} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveEntry} className="space-y-4 text-xs">
               <div>
                 <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1.5">Select Target Silo</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -803,7 +887,10 @@ export const SiloInventoryPage: React.FC = () => {
               <div className="flex justify-end gap-2 pt-2 border-t border-[#1b273d]">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingEntryId(null);
+                  }}
                   className="px-4 py-2.5 bg-[#070d1a] text-slate-300 font-bold rounded-xl cursor-pointer"
                 >
                   Cancel
@@ -812,7 +899,7 @@ export const SiloInventoryPage: React.FC = () => {
                   type="submit"
                   className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer"
                 >
-                  Save Silo Entry
+                  {editingEntryId ? 'Update Silo Entry' : 'Save Silo Entry'}
                 </button>
               </div>
             </form>
