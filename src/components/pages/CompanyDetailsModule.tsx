@@ -21,8 +21,13 @@ export const CompanyDetailsModule: React.FC = () => {
     bankName: 'KOTAK MAHINDRA BANK',
     accountName: 'M/s MOHAMMED JAFAR BASHEER AHMED BILGI',
     accountNo: '9449817122',
-    ifscSwift: 'KKBK0008234',
-    branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101'
+    ifscSwift: 'KKBK0008324',
+    branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101',
+    nonGstBankName: '',
+    nonGstAccountName: '',
+    nonGstAccountNo: '',
+    nonGstIfscSwift: '',
+    nonGstBranch: ''
   });
 
   useEffect(() => {
@@ -36,8 +41,10 @@ export const CompanyDetailsModule: React.FC = () => {
     try {
       const raw = localStorage.getItem('concrete360_company_profile');
       const backupPhonesRaw = localStorage.getItem('concrete360_company_phones');
+      const backupNonGstRaw = localStorage.getItem('concrete360_non_gst_bank');
       const parsed = raw ? JSON.parse(raw) : {};
       const backupPhones = backupPhonesRaw ? JSON.parse(backupPhonesRaw) : {};
+      const backupNonGst = backupNonGstRaw ? JSON.parse(backupNonGstRaw) : {};
 
       const initialPrimary =
         parsed.phonePrimary ||
@@ -50,11 +57,44 @@ export const CompanyDetailsModule: React.FC = () => {
         backupPhones.phoneSecondary ||
         '';
 
+      const initialNonGst = {
+        nonGstBankName:
+          parsed.nonGstBankName ||
+          parsed.non_gst_bank_name ||
+          backupNonGst.nonGstBankName ||
+          '',
+        nonGstAccountName:
+          parsed.nonGstAccountName ||
+          parsed.non_gst_account_name ||
+          backupNonGst.nonGstAccountName ||
+          '',
+        nonGstAccountNo:
+          parsed.nonGstAccountNo ||
+          parsed.non_gst_account_no ||
+          backupNonGst.nonGstAccountNo ||
+          '',
+        nonGstIfscSwift:
+          parsed.nonGstIfscSwift ||
+          parsed.non_gst_ifsc_swift ||
+          backupNonGst.nonGstIfscSwift ||
+          '',
+        nonGstBranch:
+          parsed.nonGstBranch ||
+          parsed.non_gst_branch ||
+          backupNonGst.nonGstBranch ||
+          ''
+      };
+
       setCompanyData(prev => ({
         ...prev,
         ...parsed,
         phonePrimary: initialPrimary || prev.phonePrimary,
-        phoneSecondary: initialSecondary || prev.phoneSecondary
+        phoneSecondary: initialSecondary || prev.phoneSecondary,
+        nonGstBankName: initialNonGst.nonGstBankName || prev.nonGstBankName,
+        nonGstAccountName: initialNonGst.nonGstAccountName || prev.nonGstAccountName,
+        nonGstAccountNo: initialNonGst.nonGstAccountNo || prev.nonGstAccountNo,
+        nonGstIfscSwift: initialNonGst.nonGstIfscSwift || prev.nonGstIfscSwift,
+        nonGstBranch: initialNonGst.nonGstBranch || prev.nonGstBranch
       }));
 
       if (supabase && !isEditingRef.current) {
@@ -67,6 +107,8 @@ export const CompanyDetailsModule: React.FC = () => {
         if (data && !isEditingRef.current) {
           const latestBackupRaw = localStorage.getItem('concrete360_company_phones');
           const latestBackup = latestBackupRaw ? JSON.parse(latestBackupRaw) : {};
+          const latestNonGstRaw = localStorage.getItem('concrete360_non_gst_bank');
+          const latestNonGst = latestNonGstRaw ? JSON.parse(latestNonGstRaw) : {};
 
           const resolvedPrimary =
             data.phone_primary ||
@@ -90,7 +132,32 @@ export const CompanyDetailsModule: React.FC = () => {
             accountName: data.account_name || '',
             accountNo: data.account_no || '',
             ifscSwift: data.ifsc_swift || '',
-            branch: data.branch || ''
+            branch: data.branch || '',
+            nonGstBankName:
+              data.non_gst_bank_name ||
+              latestNonGst.nonGstBankName ||
+              initialNonGst.nonGstBankName ||
+              '',
+            nonGstAccountName:
+              data.non_gst_account_name ||
+              latestNonGst.nonGstAccountName ||
+              initialNonGst.nonGstAccountName ||
+              '',
+            nonGstAccountNo:
+              data.non_gst_account_no ||
+              latestNonGst.nonGstAccountNo ||
+              initialNonGst.nonGstAccountNo ||
+              '',
+            nonGstIfscSwift:
+              data.non_gst_ifsc_swift ||
+              latestNonGst.nonGstIfscSwift ||
+              initialNonGst.nonGstIfscSwift ||
+              '',
+            nonGstBranch:
+              data.non_gst_branch ||
+              latestNonGst.nonGstBranch ||
+              initialNonGst.nonGstBranch ||
+              ''
           };
 
           setCompanyData(merged);
@@ -122,7 +189,20 @@ export const CompanyDetailsModule: React.FC = () => {
     const cleanedData = {
       ...companyData,
       phonePrimary: String(companyData.phonePrimary || '').trim(),
-      phoneSecondary: String(companyData.phoneSecondary || '').trim()
+      phoneSecondary: String(companyData.phoneSecondary || '').trim(),
+      nonGstBankName: String(companyData.nonGstBankName || '').trim(),
+      nonGstAccountName: String(companyData.nonGstAccountName || '').trim(),
+      nonGstAccountNo: String(companyData.nonGstAccountNo || '').trim(),
+      nonGstIfscSwift: String(companyData.nonGstIfscSwift || '').trim().toUpperCase(),
+      nonGstBranch: String(companyData.nonGstBranch || '').trim()
+    };
+
+    const nonGstBackupPayload = {
+      nonGstBankName: cleanedData.nonGstBankName,
+      nonGstAccountName: cleanedData.nonGstAccountName,
+      nonGstAccountNo: cleanedData.nonGstAccountNo,
+      nonGstIfscSwift: cleanedData.nonGstIfscSwift,
+      nonGstBranch: cleanedData.nonGstBranch
     };
 
     try {
@@ -134,6 +214,7 @@ export const CompanyDetailsModule: React.FC = () => {
           phoneSecondary: cleanedData.phoneSecondary
         })
       );
+      localStorage.setItem('concrete360_non_gst_bank', JSON.stringify(nonGstBackupPayload));
 
       setCompanyData(cleanedData);
       isEditingRef.current = false;
@@ -156,6 +237,11 @@ export const CompanyDetailsModule: React.FC = () => {
             account_no: cleanedData.accountNo,
             ifsc_swift: cleanedData.ifscSwift,
             branch: cleanedData.branch,
+            non_gst_bank_name: cleanedData.nonGstBankName || null,
+            non_gst_account_name: cleanedData.nonGstAccountName || null,
+            non_gst_account_no: cleanedData.nonGstAccountNo || null,
+            non_gst_ifsc_swift: cleanedData.nonGstIfscSwift || null,
+            non_gst_branch: cleanedData.nonGstBranch || null,
             updated_at: new Date().toISOString()
           },
           { onConflict: 'id' }
@@ -189,6 +275,7 @@ export const CompanyDetailsModule: React.FC = () => {
             phoneSecondary: cleanedData.phoneSecondary
           })
         );
+        localStorage.setItem('concrete360_non_gst_bank', JSON.stringify(nonGstBackupPayload));
       }
 
       window.dispatchEvent(new Event('concrete360_company_profile_updated'));
@@ -296,42 +383,82 @@ export const CompanyDetailsModule: React.FC = () => {
             </div>
           </div>
 
-          {/* Bank Details Card */}
+          {/* GST Bank Details Card */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-8 rounded-3xl shadow-2xl space-y-6">
             <div className="flex items-center gap-3 border-b border-[#1b273d] pb-4">
               <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
                 <Landmark className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-black text-white">Bank Remittance Details</h3>
-                <p className="text-xs text-slate-400 font-mono">Displayed on invoices for customer payments and wire transfers.</p>
+                <h3 className="text-base font-black text-white">Bank Remittance Details (GST Bills)</h3>
+                <p className="text-xs text-slate-400 font-mono">Displayed on GST invoices for customer payments and wire transfers.</p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono text-xs">
               <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
                 <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Bank Name</span>
-                <div className="text-white font-bold text-sm">{companyData.bankName}</div>
+                <div className="text-white font-bold text-sm">{companyData.bankName || 'Not Added'}</div>
               </div>
 
               <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
                 <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Account Holder Name</span>
-                <div className="text-white font-bold text-sm">{companyData.accountName}</div>
+                <div className="text-white font-bold text-sm">{companyData.accountName || 'Not Added'}</div>
               </div>
 
               <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
                 <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Account Number</span>
-                <div className="text-cyan-400 font-extrabold text-sm">{companyData.accountNo}</div>
+                <div className="text-cyan-400 font-extrabold text-sm">{companyData.accountNo || 'Not Added'}</div>
               </div>
 
               <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
                 <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">IFSC / Swift Code</span>
-                <div className="text-white font-bold text-sm">{companyData.ifscSwift}</div>
+                <div className="text-white font-bold text-sm">{companyData.ifscSwift || 'Not Added'}</div>
               </div>
 
               <div className="sm:col-span-2 p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
                 <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Branch Location</span>
-                <div className="text-white font-medium text-sm">{companyData.branch}</div>
+                <div className="text-white font-medium text-sm">{companyData.branch || 'Not Added'}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Non-GST Bank Details Card */}
+          <div className="bg-[#0b1322] border border-[#1b273d] p-8 rounded-3xl shadow-2xl space-y-6">
+            <div className="flex items-center gap-3 border-b border-[#1b273d] pb-4">
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <Landmark className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white">Bank Remittance Details (Non-GST Bills)</h3>
+                <p className="text-xs text-slate-400 font-mono">Displayed on non-GST bills for customer payments and wire transfers.</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono text-xs">
+              <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
+                <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Bank Name</span>
+                <div className="text-white font-bold text-sm">{companyData.nonGstBankName || 'Not Added'}</div>
+              </div>
+
+              <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
+                <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Account Holder Name</span>
+                <div className="text-white font-bold text-sm">{companyData.nonGstAccountName || 'Not Added'}</div>
+              </div>
+
+              <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
+                <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Account Number</span>
+                <div className="text-amber-400 font-extrabold text-sm">{companyData.nonGstAccountNo || 'Not Added'}</div>
+              </div>
+
+              <div className="p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
+                <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">IFSC / Swift Code</span>
+                <div className="text-white font-bold text-sm">{companyData.nonGstIfscSwift || 'Not Added'}</div>
+              </div>
+
+              <div className="sm:col-span-2 p-5 bg-[#070d1a] border border-[#1b273d] rounded-2xl space-y-1">
+                <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Branch Location</span>
+                <div className="text-white font-medium text-sm">{companyData.nonGstBranch || 'Not Added'}</div>
               </div>
             </div>
           </div>
@@ -401,8 +528,9 @@ export const CompanyDetailsModule: React.FC = () => {
               />
             </div>
 
+            {/* GST Bank Account Section */}
             <div className="space-y-1.5 pt-4 border-t border-[#1b273d] sm:col-span-2">
-              <h4 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Bank Account Remittance Info</h4>
+              <h4 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">GST Bank Account Remittance Info</h4>
             </div>
 
             <div className="space-y-1.5">
@@ -457,6 +585,66 @@ export const CompanyDetailsModule: React.FC = () => {
                 onChange={(e) => setCompanyData(prev => ({ ...prev, branch: e.target.value }))}
                 className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500"
                 required
+              />
+            </div>
+
+            {/* Non-GST Bank Account Section */}
+            <div className="space-y-1.5 pt-4 border-t border-[#1b273d] sm:col-span-2">
+              <h4 className="text-xs font-bold text-amber-400 uppercase tracking-wider">Non-GST Bank Account Remittance Info</h4>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-slate-300 font-bold uppercase tracking-wider text-[10px]">Non-GST Bank Name</label>
+              <input
+                type="text"
+                placeholder="e.g. State Bank of India"
+                value={companyData.nonGstBankName}
+                onChange={(e) => setCompanyData(prev => ({ ...prev, nonGstBankName: e.target.value }))}
+                className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-slate-300 font-bold uppercase tracking-wider text-[10px]">Non-GST Account Holder Name</label>
+              <input
+                type="text"
+                placeholder="Account Holder Name"
+                value={companyData.nonGstAccountName}
+                onChange={(e) => setCompanyData(prev => ({ ...prev, nonGstAccountName: e.target.value }))}
+                className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-slate-300 font-bold uppercase tracking-wider text-[10px]">Non-GST Account Number</label>
+              <input
+                type="text"
+                placeholder="Account Number"
+                value={companyData.nonGstAccountNo}
+                onChange={(e) => setCompanyData(prev => ({ ...prev, nonGstAccountNo: e.target.value }))}
+                className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-slate-300 font-bold uppercase tracking-wider text-[10px]">Non-GST IFSC / Swift Code</label>
+              <input
+                type="text"
+                placeholder="IFSC Code"
+                value={companyData.nonGstIfscSwift}
+                onChange={(e) => setCompanyData(prev => ({ ...prev, nonGstIfscSwift: e.target.value }))}
+                className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="text-slate-300 font-bold uppercase tracking-wider text-[10px]">Non-GST Branch Location</label>
+              <input
+                type="text"
+                placeholder="Branch Address"
+                value={companyData.nonGstBranch}
+                onChange={(e) => setCompanyData(prev => ({ ...prev, nonGstBranch: e.target.value }))}
+                className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-amber-500"
               />
             </div>
           </div>
