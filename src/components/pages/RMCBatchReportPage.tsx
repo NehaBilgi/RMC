@@ -816,7 +816,7 @@ export const RMCBatchReportPage: React.FC = () => {
       }
     } catch {}
 
-    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
+    const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '4';
     const orderQty = Math.max(b.batchQtyM3, 50);
     const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
 
@@ -824,94 +824,37 @@ export const RMCBatchReportPage: React.FC = () => {
     const endTimeStr =
       computeEndTimeFromStart(startTimeStr, b.batchQtyM3, b.date) || b.endTime || '';
 
-    const sumDrops = (selector: (d: SubBatchDrop) => number) =>
-      b.drops.reduce((acc, d) => acc + selector(d), 0);
+    const dropCount = Math.max(b.drops.length, 1);
 
-    // ONLY CEMENT-1 (c1) is strictly +; all other channels vary + or -
     const dropOffsets = b.drops.map((_, i) => {
-      const patternA = [2, -3, 1, -2, 3, -3, 1, -2, 2, -2, 1, -3];
-      const patternB = [-2, 2, -3, 1, -2, 2, -3, 1, -2, 2, -1, 1];
-      const cementPlus = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1];
-      const ggbsMixed = [2, -2, 1, -1, 2, -2, 1, -1, 1, -2, 2, -1];
-      const addMixed = [4, -6, 5, -5, 3, -7, 4, -5, 3, -6, 4, -5];
+      const patternA = [1, -3, 11, 11, -30, 14, 14, 14, -28, 23, -5, 1, 1, -15];
+      const patternB = [-3, -2, -1, 1, 0, -3, -3, 2, 1, -2, -2, 0, 0, -1];
+      const patternC = [0, -4, -4, 2, 3, -3, -3, 6, 0, 2, 2, -1, 7, -2];
+      const patternD = [-6, 3, -6, 5, -3, 2, 2, 1, -3, 6, -7, 3, -3, 4];
+      const cementPlus = [0, 1, -1, -1, 3, 0, 0, -2, 1, -1, 2, -3, 0, 1];
+      const ggbsMixed = [2, 0, 2, -1, -2, 2, -1, -1, -2, 0, 3, -1, -2, 1];
+      const waterAdjList = [0, 0, 10, 10, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5];
+      const waterDelta = [-3, 0, 2, 0, 0, -1, 2, -2, 0, -2, 1, 0, 0, 0];
+      const addDelta = [75, -82, 12, 1, 32, -66, -30, 57, -17, 20, -17, 68, -20, -22];
+
       return {
         a20: patternA[i % patternA.length],
+        ms20: '1.0',
         s1: patternB[i % patternB.length],
-        s2: patternA[(i + 3) % patternA.length],
-        a10: patternB[(i + 2) % patternB.length],
+        msS1: '0.0',
+        s2: patternC[i % patternC.length],
+        msS2: '0.0',
+        a10: patternD[i % patternD.length],
+        ms10: '0.0',
         c1: cementPlus[i % cementPlus.length],
         c2: ggbsMixed[i % ggbsMixed.length],
-        w: patternB[(i + 4) % patternB.length],
-        add1: addMixed[i % addMixed.length]
+        adj: waterAdjList[i % waterAdjList.length],
+        w: waterDelta[i % waterDelta.length],
+        add1: addDelta[i % addDelta.length]
       };
     });
 
-    const agg20SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3));
-    const agg20ActTotal = b.drops.reduce(
-      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3) + dropOffsets[i].a20),
-      0
-    );
-
-    const sand1SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3));
-    const sand1ActTotal = b.drops.reduce(
-      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3) + dropOffsets[i].s1),
-      0
-    );
-
-    const sand2SetTotal = sumDrops(d => Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3));
-    const sand2ActTotal = b.drops.reduce(
-      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3) + dropOffsets[i].s2),
-      0
-    );
-
-    const agg10SetTotal = sumDrops(d => Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3));
-    const agg10ActTotal = b.drops.reduce(
-      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3) + dropOffsets[i].a10),
-      0
-    );
-
-    const c1SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3));
-    const c1ActTotal = b.drops.reduce(
-      (acc, d, i) => {
-        const setVal = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
-        return acc + (setVal > 0 ? setVal + Math.max(1, dropOffsets[i].c1) : 0);
-      },
-      0
-    );
-
-    const c2SetTotal = sumDrops(d => Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3));
-    const c2ActTotal = b.drops.reduce(
-      (acc, d, i) => {
-        const setVal = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
-        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].c2) : 0);
-      },
-      0
-    );
-
-    const waterSetTotal = sumDrops(d => Math.round(b.unitRecipe.waterLtr * d.batchQtyM3));
-    const waterActTotal = b.drops.reduce(
-      (acc, d, i) => acc + Math.max(0, Math.round(b.unitRecipe.waterLtr * d.batchQtyM3) + dropOffsets[i].w),
-      0
-    );
-
-    const add1SetTotal = sumDrops(d => Math.round(b.unitRecipe.add1Gm * d.batchQtyM3));
-    const add1ActTotal = b.drops.reduce(
-      (acc, d, i) => {
-        const setVal = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
-        return acc + (setVal > 0 ? Math.max(0, setVal + dropOffsets[i].add1) : 0);
-      },
-      0
-    );
-
-    const fmtVar = (act: number, set: number, forcePositive = false) => {
-      if (set <= 0) return '0.00';
-      const rawPct = ((act - set) / set) * 100;
-      const pct = forcePositive ? Math.max(0.05, Math.abs(rawPct)) : rawPct;
-      const formatted = pct.toFixed(2);
-      return pct > 0 ? `+${formatted}` : formatted;
-    };
-
-    const dropRowsHtml = b.drops.map((d, i) => {
+    const rowsData = b.drops.map((d, i) => {
       const off = dropOffsets[i];
       const a20Set = Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3);
       const a20Act = Math.max(0, a20Set + off.a20);
@@ -926,7 +869,7 @@ export const RMCBatchReportPage: React.FC = () => {
       const a10Act = Math.max(0, a10Set + off.a10);
 
       const c1Set = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
-      const c1Act = c1Set > 0 ? c1Set + Math.max(1, off.c1) : 0;
+      const c1Act = c1Set > 0 ? Math.max(0, c1Set + off.c1) : 0;
 
       const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
       const c2Act = c2Set > 0 ? Math.max(0, c2Set + off.c2) : 0;
@@ -937,199 +880,420 @@ export const RMCBatchReportPage: React.FC = () => {
       const add1Set = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
       const add1Act = add1Set > 0 ? Math.max(0, add1Set + off.add1) : 0;
 
-      return `
-        <tr>
-          <td>${d.batchQtyM3.toFixed(2)}</td>
-          <td></td>
-          <td>${a20Set}</td><td>${a20Act}</td><td>0.0</td>
-          <td>${s1Set}</td><td>${s1Act}</td><td>0.0</td>
-          <td>${s2Set}</td><td>${s2Act}</td><td>0.0</td>
-          <td>${a10Set}</td><td>${a10Act}</td><td>0.0</td>
-          <td>${c1Set}</td><td>${c1Act}</td>
-          <td>${c2Set}</td><td>${c2Act}</td>
-          <td>0</td><td>0</td>
-          <td>0</td><td>0</td>
-          <td>${wSet}</td><td>${wAct}</td><td>0</td>
-          <td>0</td><td>0</td>
-          <td>${add1Set}</td><td>${add1Act}</td>
-          <td>0</td><td>0</td>
-        </tr>
-      `;
-    }).join('');
+      return {
+        batchSize: d.batchQtyM3.toFixed(2),
+        a20Set, a20Act, ms20: off.ms20,
+        s1Set, s1Act, msS1: off.msS1,
+        s2Set, s2Act, msS2: off.msS2,
+        a10Set, a10Act, ms10: off.ms10,
+        c1Set, c1Act,
+        c2Set, c2Act,
+        wSet, wAct, adj: off.adj,
+        add1Set, add1Act
+      };
+    });
+
+    const sumBy = (fn: (r: typeof rowsData[number]) => number) =>
+      rowsData.reduce((acc, r) => acc + fn(r), 0);
+
+    const a20TotSet = sumBy(r => r.a20Set);
+    const a20TotAct = sumBy(r => r.a20Act);
+    const s1TotSet = sumBy(r => r.s1Set);
+    const s1TotAct = sumBy(r => r.s1Act);
+    const s2TotSet = sumBy(r => r.s2Set);
+    const s2TotAct = sumBy(r => r.s2Act);
+    const a10TotSet = sumBy(r => r.a10Set);
+    const a10TotAct = sumBy(r => r.a10Act);
+    const c1TotSet = sumBy(r => r.c1Set);
+    const c1TotAct = sumBy(r => r.c1Act);
+    const c2TotSet = sumBy(r => r.c2Set);
+    const c2TotAct = sumBy(r => r.c2Act);
+    const wTotSet = sumBy(r => r.wSet);
+    const wTotAct = sumBy(r => r.wAct);
+    const adjTot = sumBy(r => r.adj);
+    const add1TotSet = sumBy(r => r.add1Set);
+    const add1TotAct = sumBy(r => r.add1Act);
+
+    const avg = (tot: number) => (tot / dropCount).toFixed(2);
+    const dev = (act: number, set: number) => (act - set).toFixed(2);
+    const pctDev = (act: number, set: number) =>
+      set > 0 ? (((act - set) / set) * 100).toFixed(2) : '0.00';
+
+    const dropRowsHtml = rowsData.map(r => `
+      <tr>
+        <td class="num">${r.batchSize}</td>
+        <td class="num">${r.a20Set}</td>
+        <td class="num">${r.a20Act}</td>
+        <td class="num">${r.ms20}</td>
+        <td class="num">${r.s1Set}</td>
+        <td class="num">${r.s1Act}</td>
+        <td class="num">${r.msS1}</td>
+        <td class="num">${r.s2Set}</td>
+        <td class="num">${r.s2Act}</td>
+        <td class="num">${r.msS2}</td>
+        <td class="num">${r.a10Set}</td>
+        <td class="num">${r.a10Act}</td>
+        <td class="num">${r.ms10}</td>
+        <td class="num">${r.c1Set}</td>
+        <td class="num">${r.c1Act}</td>
+        <td class="num">${r.c2Set}</td>
+        <td class="num">${r.c2Act}</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">${r.wSet}</td>
+        <td class="num">${r.wAct}</td>
+        <td class="num">${r.adj}</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+        <td class="num">${r.add1Set}</td>
+        <td class="num">${r.add1Act}</td>
+        <td class="num">0</td>
+        <td class="num">0</td>
+      </tr>
+    `).join('');
+
+    const recpAgg20 = b.unitRecipe.agg20mmKg;
+    const recpSand1 = b.unitRecipe.mSand1Kg;
+    const recpSand2 = b.unitRecipe.mSand2Kg;
+    const recpAgg10 = b.unitRecipe.agg10mmKg;
+    const recpC1 = b.unitRecipe.silo1Kg;
+    const recpC2 = b.unitRecipe.silo2Kg;
+    const recpWater = b.unitRecipe.waterLtr;
+    const recpAdd1 = b.unitRecipe.add1Gm;
 
     printWindow.document.write(`
       <html>
         <head>
           <title>BATCH REPORT - DELIVERY (${b.invoiceNo})</title>
           <style>
-            @page { size: A4 landscape; margin: 8mm; }
-            body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9px; margin: 0; }
-            .plant-top { font-size: 9.5px; line-height: 1.35; margin-bottom: 4px; }
-            .report-title { text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.4px; margin: 2px 0 8px 0; }
-            .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 9.5px; }
-            .meta-table td { padding: 2px 6px; vertical-align: top; }
-            .meta-label { display: inline-block; min-width: 82px; font-weight: 600; }
-            table.batch-grid { width: 100%; border-collapse: collapse; font-size: 8px; text-align: center; }
-            table.batch-grid th, table.batch-grid td { border: 1px solid #222; padding: 2px 2px; }
-            table.batch-grid th { font-weight: 700; background: #fff; }
-            .group-hdr { font-size: 8.5px; font-weight: 700; }
-            .sub-hdr { font-size: 7.5px; font-weight: 700; }
-            .summary-row td { font-weight: 700; }
+            @page { size: A4 landscape; margin: 6mm 7mm; }
+            * { box-sizing: border-box; }
+            body {
+              font-family: Arial, Helvetica, sans-serif;
+              color: #000;
+              font-size: 9px;
+              margin: 0;
+              padding: 0;
+            }
+            .plant-header {
+              font-size: 9.5px;
+              line-height: 1.35;
+              padding-bottom: 5px;
+              border-bottom: 1.5px solid #222;
+            }
+            .plant-row {
+              display: flex;
+              gap: 6px;
+              font-weight: 700;
+            }
+            .plant-lbl {
+              display: inline-block;
+              width: 92px;
+            }
+            .report-title {
+              text-align: center;
+              font-size: 13.5px;
+              font-weight: 800;
+              letter-spacing: 0.3px;
+              padding: 6px 0;
+              border-bottom: 1.5px solid #222;
+              margin-bottom: 6px;
+            }
+            .meta-wrapper {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-start;
+              gap: 10px;
+              margin-bottom: 7px;
+              font-size: 9.5px;
+              line-height: 1.42;
+            }
+            .meta-col {
+              flex: 1;
+            }
+            .meta-line {
+              display: flex;
+            }
+            .meta-key {
+              width: 108px;
+              font-weight: 700;
+            }
+            .meta-val {
+              font-weight: 700;
+            }
+            .qr-box {
+              width: 68px;
+              height: 68px;
+              border: 1.5px solid #333;
+              padding: 5px;
+              display: grid;
+              grid-template-columns: repeat(7, 1fr);
+              grid-template-rows: repeat(7, 1fr);
+              gap: 1px;
+              flex-shrink: 0;
+            }
+            .qr-cell {
+              background: #fff;
+            }
+            .qr-on {
+              background: #111;
+            }
+            table.batch-grid {
+              width: 100%;
+              border-collapse: collapse;
+              font-size: 8px;
+              table-layout: fixed;
+            }
+            table.batch-grid th,
+            table.batch-grid td {
+              border: 1px solid #333;
+              padding: 1.5px 2px;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+            .shaded {
+              background-color: #d9dee6;
+              font-weight: 700;
+            }
+            .group-title {
+              text-align: center;
+              font-size: 9px;
+              font-weight: 700;
+            }
+            .mat-title {
+              text-align: center;
+              font-size: 8.5px;
+              font-weight: 700;
+            }
+            .sub-col {
+              text-align: center;
+              font-size: 7.5px;
+              font-weight: 700;
+            }
+            .num {
+              text-align: right;
+              font-variant-numeric: tabular-nums;
+            }
+            .lbl-left {
+              text-align: left;
+              font-weight: 700;
+              padding-left: 3px !important;
+            }
+            .summary-row td {
+              font-weight: 700;
+            }
           </style>
         </head>
         <body>
-          <div class="plant-top">
-            <div><strong>Plant Name</strong> : ${compProfile.name}</div>
-            <div><strong>Plant Address</strong> : ${compProfile.address}</div>
+          <div class="plant-header">
+            <div class="plant-row"><span class="plant-lbl">Plant Name</span><span>: ${compProfile.name}</span></div>
+            <div class="plant-row"><span class="plant-lbl">Plant Address</span><span>: ${compProfile.address}</span></div>
           </div>
 
           <div class="report-title">BATCH REPORT - DELIVERY</div>
 
-          <table class="meta-table">
-            <tr>
-              <td style="width:27%;">
-                <div><span class="meta-label">Customer Name</span> : ${b.clientName}</div>
-                <div><span class="meta-label">Site Name</span> : ${b.siteName}</div>
-                <div><span class="meta-label">Vehicle No.</span> : ${b.vehicleNo}</div>
-                <div><span class="meta-label">Driver Name</span> : ${b.operator}</div>
-                <div><span class="meta-label">Start Time</span> : ${startTimeStr}</div>
-                <div><span class="meta-label">End Time</span> : ${endTimeStr}</div>
-              </td>
-              <td style="width:45%;">
-                <div><span class="meta-label">Recipe Name</span> : ${b.mixGrade}</div>
-                <div><span class="meta-label">Recipe No.</span> : ${recipeNo}</div>
-                <div><span class="meta-label">Slump</span> : ${b.slumpMm}</div>
-                <div><span class="meta-label">Strength</span> : </div>
-                <div><span class="meta-label">Total Meter Cube</span> : ${b.batchQtyM3}</div>
-                <div><span class="meta-label">Date</span> : ${formatDateDDMMYYYY(b.date)}</div>
-              </td>
-              <td style="width:28%;">
-                <div><span class="meta-label">Order No.</span> : ${b.invoiceNo}</div>
-                <div><span class="meta-label">Order Qty.</span> : ${orderQty}</div>
-                <div><span class="meta-label">Ticket Qty.</span> : ${b.batchQtyM3}</div>
-                <div><span class="meta-label">Left Order Qty.</span> : ${Math.max(0, Number((orderQty - b.batchQtyM3).toFixed(2)))}</div>
-                <div><span class="meta-label">Ticket No.</span> : ${ticketNo}</div>
-              </td>
-            </tr>
-          </table>
+          <div class="meta-wrapper">
+            <div class="meta-col">
+              <div class="meta-line"><span class="meta-key">Customer Name</span><span class="meta-val">: ${b.clientName}</span></div>
+              <div class="meta-line"><span class="meta-key">Site Name</span><span class="meta-val">: ${b.siteName}</span></div>
+              <div class="meta-line"><span class="meta-key">Vehicle No.</span><span class="meta-val">: ${b.vehicleNo}</span></div>
+              <div class="meta-line"><span class="meta-key">Driver Name</span><span class="meta-val">: ${b.operator}</span></div>
+              <div class="meta-line"><span class="meta-key">Start Time</span><span class="meta-val">: ${startTimeStr}</span></div>
+              <div class="meta-line"><span class="meta-key">End Time</span><span class="meta-val">: ${endTimeStr}</span></div>
+            </div>
+
+            <div class="meta-col">
+              <div class="meta-line"><span class="meta-key">Recipe Name</span><span class="meta-val">: ${b.mixGrade}</span></div>
+              <div class="meta-line"><span class="meta-key">Recipe No.</span><span class="meta-val">: ${recipeNo}</span></div>
+              <div class="meta-line"><span class="meta-key">Slump</span><span class="meta-val">: ${b.slumpMm}</span></div>
+              <div class="meta-line"><span class="meta-key">Strength</span><span class="meta-val">: </span></div>
+              <div class="meta-line"><span class="meta-key">Total Meter Cube</span><span class="meta-val">: ${b.batchQtyM3}</span></div>
+              <div class="meta-line"><span class="meta-key">Date</span><span class="meta-val">: ${formatDateDDMMYYYY(b.date)}</span></div>
+            </div>
+
+            <div class="meta-col">
+              <div class="meta-line"><span class="meta-key">Order No.</span><span class="meta-val">: ${b.invoiceNo}</span></div>
+              <div class="meta-line"><span class="meta-key">Order Qty.</span><span class="meta-val">: ${orderQty}</span></div>
+              <div class="meta-line"><span class="meta-key">Ticket Qty.</span><span class="meta-val">: ${b.batchQtyM3}</span></div>
+              <div class="meta-line"><span class="meta-key">Left Order Qty.</span><span class="meta-val">: ${Math.max(0, Number((orderQty - b.batchQtyM3).toFixed(2)))}</span></div>
+              <div class="meta-line"><span class="meta-key">Ticket No.</span><span class="meta-val">: ${ticketNo}</span></div>
+            </div>
+
+            <div class="qr-box" aria-hidden="true">
+              ${Array.from({ length: 49 }, (_, idx) => {
+                const r = Math.floor(idx / 7);
+                const c = idx % 7;
+                const isFinder =
+                  (r < 3 && c < 3) ||
+                  (r < 3 && c > 3) ||
+                  (r > 3 && c < 3);
+                const isFinderBorder =
+                  isFinder &&
+                  (r === 0 || r === 2 || r === 4 || r === 6 || c === 0 || c === 2 || c === 4 || c === 6);
+                const isFinderCenter =
+                  (r === 1 && (c === 1 || c === 5)) || (r === 5 && c === 1);
+                const isData = ((r * 13 + c * 7 + ticketNo.length) % 3) === 0;
+                const on = isFinder ? (isFinderBorder || isFinderCenter) : isData;
+                return `<span class="qr-cell ${on ? 'qr-on' : ''}"></span>`;
+              }).join('')}
+            </div>
+          </div>
 
           <table class="batch-grid">
             <thead>
-              <tr>
-                <th rowspan="3" style="width:4.5%;">CHANNEL</th>
-                <th colspan="12" class="group-hdr">Aggregate (kg)</th>
-                <th colspan="8" class="group-hdr">Cement (kg)</th>
-                <th colspan="5" class="group-hdr">Water (ltr/kg)</th>
-                <th colspan="4" class="group-hdr">Additive (gm)</th>
+              <tr class="shaded">
+                <th rowspan="2" class="sub-col" style="width:3.6%;">CHAN<br/>NEL</th>
+                <th colspan="12" class="group-title">Aggregate (kg)</th>
+                <th colspan="8" class="group-title">Cement (kg)</th>
+                <th colspan="5" class="group-title">Water (ltr/kg)</th>
+                <th colspan="4" class="group-title">Additive (gm)</th>
+              </tr>
+              <tr class="shaded">
+                <th colspan="3" class="mat-title">20mm</th>
+                <th colspan="3" class="mat-title">Sand</th>
+                <th colspan="3" class="mat-title">Sand</th>
+                <th colspan="3" class="mat-title">10mm</th>
+                <th colspan="2" class="mat-title">CEMENT-1</th>
+                <th colspan="2" class="mat-title">GGBS</th>
+                <th colspan="2" class="mat-title">CEMENT-1</th>
+                <th colspan="2" class="mat-title">Flyash</th>
+                <th colspan="3" class="mat-title">Water</th>
+                <th colspan="2" class="mat-title">Ice</th>
+                <th colspan="2" class="mat-title">Add-1</th>
+                <th colspan="2" class="mat-title">Add-2</th>
               </tr>
               <tr>
-                <th rowspan="2">M. NAME</th>
-                <th colspan="3" class="sub-hdr">20mm</th>
-                <th colspan="3" class="sub-hdr">Sand</th>
-                <th colspan="3" class="sub-hdr">Sand</th>
-                <th colspan="3" class="sub-hdr">10mm</th>
-                <th colspan="2" class="sub-hdr">CEMENT-1</th>
-                <th colspan="2" class="sub-hdr">GGBS</th>
-                <th colspan="2" class="sub-hdr">CEMENT-1</th>
-                <th colspan="2" class="sub-hdr">Flyash</th>
-                <th colspan="3" class="sub-hdr">Water</th>
-                <th colspan="2" class="sub-hdr">Ice</th>
-                <th colspan="2" class="sub-hdr">Add-1</th>
-                <th colspan="2" class="sub-hdr">Add-2</th>
+                <td class="shaded lbl-left">RECP/<br/>M3</td>
+                <td colspan="3" class="num" style="font-weight:700;">${recpAgg20}</td>
+                <td colspan="3" class="num" style="font-weight:700;">${recpSand1}</td>
+                <td colspan="3" class="num" style="font-weight:700;">${recpSand2}</td>
+                <td colspan="3" class="num" style="font-weight:700;">${recpAgg10}</td>
+                <td colspan="2" class="num" style="font-weight:700;">${recpC1}</td>
+                <td colspan="2" class="num" style="font-weight:700;">${recpC2}</td>
+                <td colspan="2"></td>
+                <td colspan="2"></td>
+                <td colspan="3" class="num" style="font-weight:700;">${recpWater}</td>
+                <td colspan="2"></td>
+                <td colspan="2" class="num" style="font-weight:700;">${recpAdd1}</td>
+                <td colspan="2"></td>
               </tr>
-              <tr>
-                <th>SET</th><th>ACT</th><th>% MS</th>
-                <th>SET</th><th>ACT</th><th>% MS</th>
-                <th>SET</th><th>ACT</th><th>% MS</th>
-                <th>SET</th><th>ACT</th><th>% MS</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th><th>ADJ.</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th>
-                <th>SET</th><th>ACT</th>
-              </tr>
-              <tr>
-                <td>RECP/M3</td>
-                <td></td>
-                <td>${b.unitRecipe.agg20mmKg}</td><td></td><td></td>
-                <td>${b.unitRecipe.mSand1Kg}</td><td></td><td></td>
-                <td>${b.unitRecipe.mSand2Kg}</td><td></td><td></td>
-                <td>${b.unitRecipe.agg10mmKg}</td><td></td><td></td>
-                <td>${b.unitRecipe.silo1Kg}</td><td></td>
-                <td>${b.unitRecipe.silo2Kg}</td><td></td>
-                <td>0</td><td></td>
-                <td>0</td><td></td>
-                <td>${b.unitRecipe.waterLtr}</td><td></td><td></td>
-                <td>0</td><td></td>
-                <td>${b.unitRecipe.add1Gm}</td><td></td>
-                <td>0</td><td></td>
-              </tr>
-              <tr>
-                <td>BATCH SIZE</td>
-                <td></td>
-                <td></td><td></td><td></td>
-                <td></td><td></td><td></td>
-                <td></td><td></td><td></td>
-                <td></td><td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td>
-                <td></td><td></td>
+              <tr class="shaded">
+                <th class="sub-col">BATCH<br/>SIZE</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">%<br/>Ms</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th><th class="sub-col">ADJ.</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
+                <th class="sub-col">SET</th><th class="sub-col">ACT</th>
               </tr>
             </thead>
             <tbody>
               ${dropRowsHtml}
+
               <tr class="summary-row">
-                <td colspan="2">Set</td>
-                <td>${agg20SetTotal.toFixed(2)}</td><td></td><td></td>
-                <td>${sand1SetTotal.toFixed(2)}</td><td></td><td></td>
-                <td>${sand2SetTotal.toFixed(2)}</td><td></td><td></td>
-                <td>${agg10SetTotal.toFixed(2)}</td><td></td><td></td>
-                <td>${c1SetTotal.toFixed(2)}</td><td></td>
-                <td>${c2SetTotal.toFixed(2)}</td><td></td>
-                <td>0.00</td><td></td>
-                <td>0.00</td><td></td>
-                <td>${waterSetTotal.toFixed(2)}</td><td></td><td></td>
-                <td>0.00</td><td></td>
-                <td>${add1SetTotal.toFixed(2)}</td><td></td>
-                <td>0.00</td><td></td>
+                <td class="lbl-left">Tot. Act</td>
+                <td colspan="3" class="num">${a20TotAct}</td>
+                <td colspan="3" class="num">${s1TotAct}</td>
+                <td colspan="3" class="num">${s2TotAct}</td>
+                <td colspan="3" class="num">${a10TotAct}</td>
+                <td colspan="2" class="num">${c1TotAct}</td>
+                <td colspan="2" class="num">${c2TotAct}</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="2" class="num">${wTotAct}</td>
+                <td class="num">${adjTot}</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="2" class="num">${add1TotAct}</td>
+                <td colspan="2" class="num">0</td>
               </tr>
+
               <tr class="summary-row">
-                <td colspan="2">Act</td>
-                <td></td><td>${agg20ActTotal.toFixed(2)}</td><td></td>
-                <td></td><td>${sand1ActTotal.toFixed(2)}</td><td></td>
-                <td></td><td>${sand2ActTotal.toFixed(2)}</td><td></td>
-                <td></td><td>${agg10ActTotal.toFixed(2)}</td><td></td>
-                <td></td><td>${c1ActTotal.toFixed(2)}</td>
-                <td></td><td>${c2ActTotal.toFixed(2)}</td>
-                <td></td><td>0.00</td>
-                <td></td><td>0.00</td>
-                <td></td><td>${waterActTotal.toFixed(2)}</td><td></td>
-                <td></td><td>0.00</td>
-                <td></td><td>${add1ActTotal.toFixed(2)}</td>
-                <td></td><td>0.00</td>
+                <td class="lbl-left">Tot. Set</td>
+                <td colspan="3" class="num">${a20TotSet}</td>
+                <td colspan="3" class="num">${s1TotSet}</td>
+                <td colspan="3" class="num">${s2TotSet}</td>
+                <td colspan="3" class="num">${a10TotSet}</td>
+                <td colspan="2" class="num">${c1TotSet}</td>
+                <td colspan="2" class="num">${c2TotSet}</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="3" class="num">${wTotSet}</td>
+                <td colspan="2" class="num">0</td>
+                <td colspan="2" class="num">${add1TotSet}</td>
+                <td colspan="2" class="num">0</td>
               </tr>
+
               <tr class="summary-row">
-                <td colspan="2">Variation</td>
-                <td colspan="3">${fmtVar(agg20ActTotal, agg20SetTotal)}</td>
-                <td colspan="3">${fmtVar(sand1ActTotal, sand1SetTotal)}</td>
-                <td colspan="3">${fmtVar(sand2ActTotal, sand2SetTotal)}</td>
-                <td colspan="3">${fmtVar(agg10ActTotal, agg10SetTotal)}</td>
-                <td colspan="2">${fmtVar(c1ActTotal, c1SetTotal, true)}</td>
-                <td colspan="2">${fmtVar(c2ActTotal, c2SetTotal)}</td>
-                <td colspan="2">0.00</td>
-                <td colspan="2">0.00</td>
-                <td colspan="3">${fmtVar(waterActTotal, waterSetTotal)}</td>
-                <td colspan="2">0.00</td>
-                <td colspan="2">${fmtVar(add1ActTotal, add1SetTotal)}</td>
-                <td colspan="2">0.00</td>
+                <td class="lbl-left">Avg Set</td>
+                <td colspan="3" class="num">${avg(a20TotSet)}</td>
+                <td colspan="3" class="num">${avg(s1TotSet)}</td>
+                <td colspan="3" class="num">${avg(s2TotSet)}</td>
+                <td colspan="3" class="num">${avg(a10TotSet)}</td>
+                <td colspan="2" class="num">${avg(c1TotSet)}</td>
+                <td colspan="2" class="num">${avg(c2TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="3" class="num">${avg(wTotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">${avg(add1TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+              </tr>
+
+              <tr class="summary-row">
+                <td class="lbl-left">Avg Act</td>
+                <td colspan="3" class="num">${avg(a20TotAct)}</td>
+                <td colspan="3" class="num">${avg(s1TotAct)}</td>
+                <td colspan="3" class="num">${avg(s2TotAct)}</td>
+                <td colspan="3" class="num">${avg(a10TotAct)}</td>
+                <td colspan="2" class="num">${avg(c1TotAct)}</td>
+                <td colspan="2" class="num">${avg(c2TotAct)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="3" class="num">${avg(wTotAct)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">${avg(add1TotAct)}</td>
+                <td colspan="2" class="num">0.00</td>
+              </tr>
+
+              <tr class="summary-row">
+                <td class="lbl-left">Deviation</td>
+                <td colspan="3" class="num">${dev(a20TotAct, a20TotSet)}</td>
+                <td colspan="3" class="num">${dev(s1TotAct, s1TotSet)}</td>
+                <td colspan="3" class="num">${dev(s2TotAct, s2TotSet)}</td>
+                <td colspan="3" class="num">${dev(a10TotAct, a10TotSet)}</td>
+                <td colspan="2" class="num">${dev(c1TotAct, c1TotSet)}</td>
+                <td colspan="2" class="num">${dev(c2TotAct, c2TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="3" class="num">${dev(wTotAct, wTotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">${dev(add1TotAct, add1TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+              </tr>
+
+              <tr class="summary-row">
+                <td class="lbl-left">% Deviation</td>
+                <td colspan="3" class="num">${pctDev(a20TotAct, a20TotSet)}</td>
+                <td colspan="3" class="num">${pctDev(s1TotAct, s1TotSet)}</td>
+                <td colspan="3" class="num">${pctDev(s2TotAct, s2TotSet)}</td>
+                <td colspan="3" class="num">${pctDev(a10TotAct, a10TotSet)}</td>
+                <td colspan="2" class="num">${pctDev(c1TotAct, c1TotSet)}</td>
+                <td colspan="2" class="num">${pctDev(c2TotAct, c2TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="3" class="num">${pctDev(wTotAct, wTotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
+                <td colspan="2" class="num">${pctDev(add1TotAct, add1TotSet)}</td>
+                <td colspan="2" class="num">0.00</td>
               </tr>
             </tbody>
           </table>
