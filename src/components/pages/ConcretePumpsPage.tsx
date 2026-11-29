@@ -60,15 +60,20 @@ export const ConcretePumpsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud();
     loadData();
     const handleSync = () => loadData();
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
     };
   }, []);
 
@@ -102,7 +107,9 @@ export const ConcretePumpsPage: React.FC = () => {
     if (!canEditOrDelete) return;
     if (!window.confirm('Are you sure you want to delete this equipment record?')) return;
     const updated = equipmentList.filter(e => e.id !== id);
-    saveToStorage(updated);
+    cloudStorage.runWithoutCloudQueue(() => {
+      saveToStorage(updated);
+    });
 
     if (supabase) {
       await (supabase as any).from('transit_mixers').delete().eq('id', id);
@@ -137,7 +144,9 @@ export const ConcretePumpsPage: React.FC = () => {
       updated = [targetItem, ...equipmentList];
     }
 
-    saveToStorage(updated);
+    cloudStorage.runWithoutCloudQueue(() => {
+      saveToStorage(updated);
+    });
 
     if (supabase) {
       await (supabase as any).from('transit_mixers').upsert({
@@ -145,6 +154,7 @@ export const ConcretePumpsPage: React.FC = () => {
         vehicle_no: targetItem.vehicleNo,
         equipment_type: targetItem.equipmentType,
         capacity_m3: 0,
+        rent: Number(targetItem.rent) || 0,
         notes: `Rent: ₹${targetItem.rent}`,
         status: 'Active on Site',
         ownership: 'Company',
