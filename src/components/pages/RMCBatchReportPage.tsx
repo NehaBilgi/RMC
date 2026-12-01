@@ -167,6 +167,7 @@ interface ManualBatchInput {
   vehicleNo: string;
   mixGrade: string;
   volumeM3: number;
+  totalOrderQtyM3?: number;
   slumpMm?: number;
   startTime?: string;
   endTime?: string;
@@ -185,6 +186,7 @@ interface BatchRecord {
   mixGrade: string;
   vehicleNo: string;
   batchQtyM3: number;
+  totalOrderQtyM3: number;
   mixerCapacityM3: number;
   totalBatchesCount: number;
   admixtureMode: AdmixtureMode;
@@ -424,6 +426,41 @@ const loadOwnMixDesigns = (siteKey: string): Record<string, BatchMixRecipe> => {
   return merged;
 };
 
+const getSavedOrderQtyForSite = (siteKey: string, fallbackLoadVol = 8): number => {
+  try {
+    const raw = localStorage.getItem(`concrete360_batch_order_qty_${siteKey}`);
+    if (raw) {
+      const num = Number(raw);
+      if (!Number.isNaN(num) && num > 0) return num;
+    }
+
+    const measurementsRaw = localStorage.getItem(`concrete360_advanced_measurements_${siteKey}`);
+    if (measurementsRaw) {
+      const items = JSON.parse(measurementsRaw);
+      if (Array.isArray(items) && items.length > 0) {
+        const netSum = items.reduce((sum: number, it: any) => sum + (Number(it.volumeM3) || 0), 0);
+        if (netSum > 0) return Number(netSum.toFixed(2));
+      }
+    }
+  } catch {}
+  return Math.max(fallbackLoadVol, 50);
+};
+
+const getCreatedVolumeForSite = (siteKey: string, excludeSourceId?: string | null): number => {
+  try {
+    const raw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
+    if (!raw) return 0;
+    const list: ManualBatchInput[] = JSON.parse(raw) || [];
+    if (!Array.isArray(list)) return 0;
+    const sum = list.reduce((acc, item) => {
+      if (excludeSourceId && String(item.id) === String(excludeSourceId)) return acc;
+      return acc + (Number(item.volumeM3) || 0);
+    }, 0);
+    return Number(sum.toFixed(2));
+  } catch {}
+  return 0;
+};
+
 export const RMCBatchReportPage: React.FC = () => {
   const getActiveSite = (): string => {
     try {
@@ -476,6 +513,9 @@ export const RMCBatchReportPage: React.FC = () => {
   const [newVehicleNo, setNewVehicleNo] = useState<string>(() => loadTransitMixersFromStorage()[0]?.vehicleNo || '');
   const [newMixGrade, setNewMixGrade] = useState('M25');
   const [newVolumeM3, setNewVolumeM3] = useState<string>(() => String(loadTransitMixersFromStorage()[0]?.capacityM3 || 8));
+  const [newTotalOrderQtyM3, setNewTotalOrderQtyM3] = useState<string>(() =>
+    String(getSavedOrderQtyForSite(getActiveSite(), loadTransitMixersFromStorage()[0]?.capacityM3 || 8))
+  );
   const [newInvoiceNo, setNewInvoiceNo] = useState('');
   const [newIndentNo, setNewIndentNo] = useState('');
   const [newDate, setNewDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
@@ -577,6 +617,9 @@ export const RMCBatchReportPage: React.FC = () => {
         const gradeKey = (inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
         const recipe = getOwnMixRecipe(mixMap, gradeKey);
         const totalLoadVol = Number(inv.volumeM3) || 5.0;
+        const resolvedOrderQty =
+          pickDefinedNumber(inv.totalOrderQtyM3, inv.total_order_qty_m3, inv.orderQtyM3) ??
+          getSavedOrderQtyForSite(siteKey, totalLoadVol);
 
         const mSand1Unit = Number((recipe.mSand / 2).toFixed(1));
         const mSand2Unit = Number((recipe.mSand - mSand1Unit).toFixed(1));
@@ -662,6 +705,7 @@ export const RMCBatchReportPage: React.FC = () => {
           mixGrade: inv.mixGrade || 'M25',
           vehicleNo: inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087',
           batchQtyM3: totalLoadVol,
+          totalOrderQtyM3: resolvedOrderQty,
           mixerCapacityM3: activeCap,
           totalBatchesCount: drops.length,
           admixtureMode: activeAdmixtureMode,
@@ -701,19 +745,22 @@ export const RMCBatchReportPage: React.FC = () => {
     setTmFleet(fleetList);
 
     const activeSiteObj = sitesList.find(s => s.name === currentSite) || sitesList[0];
+    const targetSite = activeSiteObj?.name || currentSite;
     const firstTm = fleetList[0];
     const initialVol = firstTm?.capacityM3 || 8;
+    const initialOrderQty = getSavedOrderQtyForSite(targetSite, initialVol);
     const dateVal = new Date().toISOString().split('T')[0];
     const timing = getDefaultTimingForIndex(0, initialVol);
 
     setEditingBatch(null);
-    setNewSiteName(activeSiteObj?.name || currentSite);
-    setNewClientName(activeSiteObj?.clientName || currentSite);
+    setNewSiteName(targetSite);
+    setNewClientName(activeSiteObj?.clientName || targetSite);
     setNewVehicleNo(firstTm?.vehicleNo || '');
     setNewMixGrade('M25');
     setNewVolumeM3(String(initialVol));
+    setNewTotalOrderQtyM3(String(initialOrderQty));
     setNewInvoiceNo(`INV-2026-${Math.floor(100 + Math.random() * 899)}`);
-    setNewIndentNo(`IND-${(activeSiteObj?.name || currentSite).slice(0, 3)}-${1001 + batches.length}`);
+    setNewIndentNo(`IND-${targetSite.slice(0, 3)}-${1001 + batches.length}`);
     setNewDate(dateVal);
     setNewSlumpMm('120');
     setNewStartTime(timing.startTime);
@@ -736,6 +783,7 @@ export const RMCBatchReportPage: React.FC = () => {
     setNewVehicleNo(b.vehicleNo);
     setNewMixGrade(b.mixGrade);
     setNewVolumeM3(String(b.batchQtyM3));
+    setNewTotalOrderQtyM3(String(b.totalOrderQtyM3 ?? getSavedOrderQtyForSite(cleanSite, b.batchQtyM3)));
     setNewInvoiceNo(b.invoiceNo);
     setNewIndentNo(b.indentNo);
     setNewDate(b.date);
@@ -793,6 +841,7 @@ export const RMCBatchReportPage: React.FC = () => {
     if (found?.clientName) {
       setNewClientName(found.clientName);
     }
+    setNewTotalOrderQtyM3(String(getSavedOrderQtyForSite(clean, parseFloat(newVolumeM3) || 8)));
   };
 
   const handleSelectTmVehicle = (selectedVeh: string) => {
@@ -821,6 +870,13 @@ export const RMCBatchReportPage: React.FC = () => {
     if (isNaN(vol) || vol <= 0) return;
 
     const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
+    const parsedOrderQty = parseFloat(newTotalOrderQtyM3);
+    const orderQtyVal = !Number.isNaN(parsedOrderQty) && parsedOrderQty > 0 ? parsedOrderQty : vol;
+
+    try {
+      localStorage.setItem(`concrete360_batch_order_qty_${targetSiteKey}`, String(orderQtyVal));
+    } catch {}
+
     const dateVal = newDate || new Date().toISOString().split('T')[0];
     const computedEnd = computeEndTimeFromStart(newStartTime, vol, dateVal) || newEndTime.trim();
     const id = editingBatch ? editingBatch.sourceId : `MANUAL-${Date.now()}`;
@@ -834,6 +890,7 @@ export const RMCBatchReportPage: React.FC = () => {
       vehicleNo: newVehicleNo.trim().toUpperCase(),
       mixGrade: newMixGrade.trim().toUpperCase() || 'M25',
       volumeM3: vol,
+      totalOrderQtyM3: orderQtyVal,
       slumpMm: Number(newSlumpMm) || 120,
       startTime: newStartTime.trim(),
       endTime: computedEnd
@@ -893,6 +950,7 @@ export const RMCBatchReportPage: React.FC = () => {
           vehicle_no: entry.vehicleNo,
           mix_grade: entry.mixGrade,
           volume_m3: entry.volumeM3,
+          total_order_qty_m3: entry.totalOrderQtyM3,
           slump_mm: entry.slumpMm || 120,
           start_time: entry.startTime || '',
           end_time: entry.endTime || '',
@@ -979,6 +1037,39 @@ export const RMCBatchReportPage: React.FC = () => {
     });
   }, [batches, searchTerm, selectedDate]);
 
+  // Site-wide totals (Total Created m3 vs Total Order Qty m3)
+  const totalCreatedM3 = useMemo(() => {
+    const sum = batches.reduce((acc, b) => acc + (Number(b.batchQtyM3) || 0), 0);
+    return Number(sum.toFixed(2));
+  }, [batches]);
+
+  const siteTotalOrderQtyM3 = useMemo(() => {
+    if (batches.length > 0 && batches[0].totalOrderQtyM3 > 0) {
+      return batches[0].totalOrderQtyM3;
+    }
+    return getSavedOrderQtyForSite(currentSite, 8);
+  }, [batches, currentSite]);
+
+  const remainingSiteOrderM3 = useMemo(() => {
+    return Math.max(0, Number((siteTotalOrderQtyM3 - totalCreatedM3).toFixed(2)));
+  }, [siteTotalOrderQtyM3, totalCreatedM3]);
+
+  // Live modal totals for Create / Edit Modal
+  const modalAlreadyCreatedM3 = useMemo(() => {
+    const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
+    return getCreatedVolumeForSite(targetSiteKey, editingBatch?.sourceId || null);
+  }, [newSiteName, currentSite, editingBatch, batches]);
+
+  const modalCumulativeAfterLoadM3 = useMemo(() => {
+    const load = parseFloat(newVolumeM3) || 0;
+    return Number((modalAlreadyCreatedM3 + Math.max(0, load)).toFixed(2));
+  }, [modalAlreadyCreatedM3, newVolumeM3]);
+
+  const modalRemainingOrderM3 = useMemo(() => {
+    const order = parseFloat(newTotalOrderQtyM3) || 0;
+    return Math.max(0, Number((order - modalCumulativeAfterLoadM3).toFixed(2)));
+  }, [newTotalOrderQtyM3, modalCumulativeAfterLoadM3]);
+
   const handlePrintBatchDocket = (b: BatchRecord) => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
@@ -1001,7 +1092,9 @@ export const RMCBatchReportPage: React.FC = () => {
     } catch {}
 
     const recipeNo = String(b.mixGrade || 'M25').replace(/\D/g, '') || '25';
-    const orderQty = Math.max(b.batchQtyM3, 50);
+    const orderQty = b.totalOrderQtyM3 || Math.max(b.batchQtyM3, 50);
+    const cumulativeCreated = getCreatedVolumeForSite(extractCleanSiteName(b.siteName || currentSite)) || b.batchQtyM3;
+    const leftOrderQty = Math.max(0, Number((orderQty - cumulativeCreated).toFixed(2)));
     const ticketNo = `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${b.invoiceNo.replace(/\D/g, '').padStart(3, '0')}`;
 
     const startTimeStr = b.startTime || '';
@@ -1317,7 +1410,8 @@ export const RMCBatchReportPage: React.FC = () => {
               <div class="meta-line"><span class="meta-key">Order No.</span><span class="meta-val">: ${b.invoiceNo}</span></div>
               <div class="meta-line"><span class="meta-key">Order Qty.</span><span class="meta-val">: ${orderQty}</span></div>
               <div class="meta-line"><span class="meta-key">Ticket Qty.</span><span class="meta-val">: ${b.batchQtyM3}</span></div>
-              <div class="meta-line"><span class="meta-key">Left Order Qty.</span><span class="meta-val">: ${Math.max(0, Number((orderQty - b.batchQtyM3).toFixed(2)))}</span></div>
+              <div class="meta-line"><span class="meta-key">Total Created</span><span class="meta-val">: ${cumulativeCreated}</span></div>
+              <div class="meta-line"><span class="meta-key">Left Order Qty.</span><span class="meta-val">: ${leftOrderQty}</span></div>
               <div class="meta-line"><span class="meta-key">Ticket No.</span><span class="meta-val">: ${ticketNo}</span></div>
             </div>
 
@@ -1555,6 +1649,39 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Site Order vs Total Created m³ Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 flex items-center justify-between shadow-lg">
+          <div>
+            <span className="text-[10px] text-slate-400 uppercase font-bold block">Total Order Quantity</span>
+            <strong className="text-lg font-black text-white">{siteTotalOrderQtyM3} m³</strong>
+          </div>
+          <span className="text-[10px] px-2 py-1 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20 font-bold">
+            {currentSite}
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 flex items-center justify-between shadow-lg">
+          <div>
+            <span className="text-[10px] text-emerald-400 uppercase font-bold block">Total Created (m³)</span>
+            <strong className="text-lg font-black text-emerald-300">{totalCreatedM3} m³</strong>
+          </div>
+          <span className="text-[10px] px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-bold">
+            {batches.length} Loads
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 flex items-center justify-between shadow-lg">
+          <div>
+            <span className="text-[10px] text-amber-400 uppercase font-bold block">Balance Order Left (m³)</span>
+            <strong className="text-lg font-black text-amber-300">{remainingSiteOrderM3} m³</strong>
+          </div>
+          <span className="text-[10px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/20 font-bold">
+            Remaining
+          </span>
+        </div>
+      </div>
+
       {/* Control Filter Bar */}
       <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl">
         <div className="flex flex-wrap items-center gap-3">
@@ -1592,7 +1719,7 @@ export const RMCBatchReportPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400 text-right">
-          Total TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong>
+          Total TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong> • Total Created: <strong className="text-emerald-400">{totalCreatedM3} m³</strong>
         </div>
       </div>
 
@@ -1772,7 +1899,7 @@ export const RMCBatchReportPage: React.FC = () => {
       {/* MODAL: CREATE OR EDIT BATCH REPORT */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4 max-h-[94vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
               <div className="flex items-center gap-2">
                 {editingBatch ? (
@@ -1849,6 +1976,26 @@ export const RMCBatchReportPage: React.FC = () => {
                     onChange={(e) => handleVolumeModalChange(e.target.value)}
                     className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
                   />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Order Quantity (m³)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={newTotalOrderQtyM3}
+                    onChange={(e) => setNewTotalOrderQtyM3(e.target.value)}
+                    placeholder="e.g. 50"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Created (m³)</label>
+                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 flex items-center justify-between">
+                    <span className="text-emerald-300 font-bold">{modalCumulativeAfterLoadM3} m³</span>
+                    <span className="text-[10px] text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
+                  </div>
                 </div>
                 <div>
                   <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Recipe / Grade</label>
