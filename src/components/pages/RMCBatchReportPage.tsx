@@ -667,8 +667,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     loadBatchReports(plantMixerCapacity, updatedMap);
   };
 
-  const loadBatchReports = (overrideCap?: number, overrideMixMap?: Record<string, BatchMixRecipe>) => {
-    const siteKey = getActiveSite();
+  const loadBatchReports = (
+    overrideCap?: number,
+    overrideMixMap?: Record<string, BatchMixRecipe>,
+    overrideSiteKey?: string
+  ) => {
+    const siteKey = overrideSiteKey ? extractCleanSiteName(overrideSiteKey) : getActiveSite();
     setCurrentSite(siteKey);
     const sitesList = loadOngoingSitesFromStorage(siteKey);
     setOngoingSites(sitesList);
@@ -908,12 +912,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     if (expandedBatchId === b.id) {
       setExpandedBatchId(null);
     }
-    loadBatchReports();
+    loadBatchReports(undefined, undefined, targetSiteKey);
 
     if (supabase && b.sourceId) {
       try {
         await (supabase as any).from('batch_reports').delete().eq('id', b.sourceId);
-        await cloudStorage.pullFromCloud();
       } catch {}
     }
   };
@@ -1193,9 +1196,24 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       localStorage.setItem(timingKey, JSON.stringify(timings));
     } catch {}
 
+    if (targetSiteKey !== currentSite) {
+      try {
+        localStorage.setItem('concrete360_selected_site', targetSiteKey);
+        sessionStorage.setItem('concrete360_selected_site', targetSiteKey);
+        const activeRaw = localStorage.getItem('concrete360_active_site');
+        if (activeRaw) {
+          const parsed = JSON.parse(activeRaw);
+          localStorage.setItem(
+            'concrete360_active_site',
+            JSON.stringify({ ...parsed, name: targetSiteKey, siteName: targetSiteKey })
+          );
+        }
+      } catch {}
+    }
+
     setEditingBatch(null);
     setIsCreateModalOpen(false);
-    loadBatchReports();
+    loadBatchReports(undefined, undefined, targetSiteKey);
 
     if (supabase) {
       try {
@@ -1216,7 +1234,6 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           raw_data: entry,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
-        await cloudStorage.pullFromCloud();
       } catch {}
     }
   };
@@ -1244,7 +1261,6 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   useEffect(() => {
-    void cloudStorage.pullFromCloud();
     loadBatchReports();
 
     const handleSiteSwitch = () => {
@@ -1254,13 +1270,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const handleSync = () => loadBatchReports();
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_batch_reports_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_batch_reports_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
