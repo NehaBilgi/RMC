@@ -40,6 +40,7 @@ interface RMCInvoice {
   grandTotal: number;
   date: string;
   workElementId?: string;
+  sourceBatchId?: string;
 }
 
 interface TransitMixerTruck {
