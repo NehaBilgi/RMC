@@ -467,6 +467,45 @@ const getCreatedVolumeForSite = (siteKey: string, excludeSourceId?: string | nul
   return 0;
 };
 
+const getMovedBatchIdsForSite = (siteKey: string): Set<string> => {
+  const moved = new Set<string>();
+  try {
+    const movedRaw = localStorage.getItem(`concrete360_moved_batch_bills_${siteKey}`);
+    if (movedRaw) {
+      const arr = JSON.parse(movedRaw);
+      if (Array.isArray(arr)) {
+        arr.forEach((id: any) => {
+          if (id) moved.add(String(id));
+        });
+      }
+    }
+
+    const invRaw = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
+    if (invRaw) {
+      const invs = JSON.parse(invRaw);
+      if (Array.isArray(invs)) {
+        invs.forEach((inv: any) => {
+          if (inv?.sourceBatchId) moved.add(String(inv.sourceBatchId));
+          if (typeof inv?.id === 'string' && inv.id.startsWith('INV-BATCH-')) {
+            moved.add(inv.id.replace('INV-BATCH-', ''));
+          }
+        });
+      }
+    }
+  } catch {}
+  return moved;
+};
+
+const markBatchesAsMovedToBill = (siteKey: string, sourceIds: string[]) => {
+  try {
+    const current = getMovedBatchIdsForSite(siteKey);
+    sourceIds.forEach(id => {
+      if (id) current.add(String(id));
+    });
+    localStorage.setItem(`concrete360_moved_batch_bills_${siteKey}`, JSON.stringify(Array.from(current)));
+  } catch {}
+};
+
 const getRateForGrade = (gradeStr: string): number => {
   const code = (gradeStr || 'M25').substring(0, 3).toUpperCase();
   const gradeRates: Record<string, number> = {
@@ -522,6 +561,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   const [tmFleet, setTmFleet] = useState<TransitMixerItem[]>(() => loadTransitMixersFromStorage());
   const [ownMixDesigns, setOwnMixDesigns] = useState<Record<string, BatchMixRecipe>>(() =>
     loadOwnMixDesigns(getActiveSite())
+  );
+  const [movedBatchIds, setMovedBatchIds] = useState<Set<string>>(() =>
+    getMovedBatchIdsForSite(getActiveSite())
   );
 
   const [isMixModalOpen, setIsMixModalOpen] = useState(false);
@@ -634,6 +676,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     setTmFleet(fleetList);
     const mixMap = overrideMixMap || loadOwnMixDesigns(siteKey);
     setOwnMixDesigns(mixMap);
+    setMovedBatchIds(getMovedBatchIdsForSite(siteKey));
 
     const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
@@ -948,6 +991,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       } catch {}
     });
 
+    markBatchesAsMovedToBill(targetSiteKey, [b.sourceId]);
+    setMovedBatchIds(getMovedBatchIdsForSite(targetSiteKey));
     window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: targetSiteKey } }));
 
     if (supabase) {
@@ -986,9 +1031,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   const handleMoveAllToBill = async () => {
-    if (filteredBatches.length === 0) return;
+    if (unbilledBatches.length === 0) return;
     const targetSiteKey = extractCleanSiteName(currentSite);
-    const newEntries = filteredBatches.map(b => buildInvoiceFromBatch(b));
+    const newEntries = unbilledBatches.map(b => buildInvoiceFromBatch(b));
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
@@ -1007,6 +1052,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       } catch {}
     });
 
+    markBatchesAsMovedToBill(
+      targetSiteKey,
+      unbilledBatches.map(b => b.sourceId)
+    );
+    setMovedBatchIds(getMovedBatchIdsForSite(targetSiteKey));
     window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: targetSiteKey } }));
 
     if (supabase) {
@@ -1245,6 +1295,16 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       return matchSearch && matchDate;
     });
   }, [batches, searchTerm, selectedDate]);
+
+  const unbilledBatches = useMemo(
+    () => filteredBatches.filter(b => !movedBatchIds.has(String(b.sourceId))),
+    [filteredBatches, movedBatchIds]
+  );
+
+  const unbilledVolumeM3 = useMemo(() => {
+    const sum = unbilledBatches.reduce((acc, b) => acc + (Number(b.batchQtyM3) || 0), 0);
+    return Number(sum.toFixed(2));
+  }, [unbilledBatches]);
 
   // Site-wide totals (Total Created m3 vs Total Order Qty m3)
   const totalCreatedM3 = useMemo(() => {
@@ -1754,7 +1814,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
               <tr class="summary-row">
                 <td class="lbl-left">Avg Act</td>
                 <td colspan="3" class="num">${avg(a20TotAct)}</td>
-                <td colspan="3" className="num">${avg(s1TotAct)}</td>
+                <td colspan="3" class="num">${avg(s1TotAct)}</td>
                 <td colspan="3" class="num">${avg(s2TotAct)}</td>
                 <td colspan="3" class="num">${avg(a10TotAct)}</td>
                 <td colspan="2" class="num">${avg(c1TotAct)}</td>
@@ -1833,15 +1893,15 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
             <span>Create Batch Report</span>
           </button>
 
-          {filteredBatches.length > 0 && (
+          {unbilledBatches.length > 0 && (
             <button
               type="button"
               onClick={() => void handleMoveAllToBill()}
               className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-white bg-blue-600 hover:bg-blue-500 border border-blue-400/30 transition flex items-center gap-1.5 cursor-pointer shadow-lg shadow-blue-600/20"
-              title="Move All Listed Batch Loads to Billing"
+              title="Move Remaining Batch Loads to Billing"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Move All to Bill ({totalCreatedM3} m³)</span>
+              <span>Move All to Bill ({unbilledVolumeM3} m³)</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           )}
@@ -1974,6 +2034,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
               ) : (
                 filteredBatches.map((b) => {
                   const isExpanded = expandedBatchId === b.id;
+                  const isAlreadyMoved = movedBatchIds.has(String(b.sourceId));
                   return (
                     <React.Fragment key={b.id}>
                       <tr className="hover:bg-[#0e1728] transition-colors">
@@ -2026,17 +2087,23 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                         </td>
                         <td className="py-4 px-4 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => void handleMoveToBill(b)}
-                              disabled={movingBatchId === b.id}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600/15 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 transition font-bold text-[11px] cursor-pointer disabled:opacity-60"
-                              title="Move Batch Load to Billing"
-                              aria-label={`Move ${b.indentNo} to Bill`}
-                            >
-                              <span>{movingBatchId === b.id ? 'Moving...' : 'Move to Bill'}</span>
-                              <ArrowUpRight className="w-3.5 h-3.5" />
-                            </button>
+                            {!isAlreadyMoved ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleMoveToBill(b)}
+                                disabled={movingBatchId === b.id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600/15 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 transition font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                                title="Move Batch Load to Billing"
+                                aria-label={`Move ${b.indentNo} to Bill`}
+                              >
+                                <span>{movingBatchId === b.id ? 'Moving...' : 'Move to Bill'}</span>
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold text-[10px]">
+                                Billed
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleEditBatchReport(b)}
