@@ -12,7 +12,8 @@ import {
   Eye, 
   AlertTriangle,
   Phone,
-  Wrench
+  Wrench,
+  Percent
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -113,6 +114,21 @@ const getCurrentMonthBounds = () => {
   return { start: format(firstDay), end: format(lastDay) };
 };
 
+const computeInvoiceTotalWithGst = (inv: RMCInvoice, gstEnabled: boolean): number => {
+  const vol = Number(inv.volumeM3) || 0;
+  const rate = Number(inv.unitRate) || 0;
+  const concreteSub = vol * rate;
+  const discVal = Number(inv.discountValue) || 0;
+  const discAmt = inv.discountType === 'percentage'
+    ? (concreteSub * Math.min(Math.max(discVal, 0), 100)) / 100
+    : Math.min(Math.max(discVal, 0), concreteSub);
+  const discountedConcrete = concreteSub - discAmt;
+  const pumpCharge = inv.pumpType !== 'none' ? (Number(inv.pumpRate) || 0) : 0;
+  const taxableSub = discountedConcrete + pumpCharge;
+  const gstAmt = gstEnabled ? taxableSub * 0.18 : 0;
+  return Math.round(taxableSub + gstAmt);
+};
+
 export const BillingRMC: React.FC = () => {
   const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
     try {
@@ -169,6 +185,17 @@ export const BillingRMC: React.FC = () => {
     return 5;
   };
 
+  const getSiteBulkGstPreference = (siteKey: string, list: RMCInvoice[]): boolean => {
+    try {
+      const saved = localStorage.getItem(`concrete360_site_bulk_gst_${siteKey}`);
+      if (saved !== null) return saved === 'true';
+    } catch {}
+    if (list.length > 0) {
+      return list.every(inv => inv.applyGst !== false);
+    }
+    return true;
+  };
+
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
@@ -193,6 +220,7 @@ export const BillingRMC: React.FC = () => {
   const [selectedWorkId, setSelectedWorkId] = useState<string>('ALL');
 
   const [invoices, setInvoices] = useState<RMCInvoice[]>([]);
+  const [allBillsGstEnabled, setAllBillsGstEnabled] = useState<boolean>(true);
   const [materialGrades, setMaterialGrades] = useState<MaterialCategoryItem[]>([]);
   const [mixGrade, setMixGrade] = useState('M25');
 
@@ -344,6 +372,74 @@ export const BillingRMC: React.FC = () => {
   return finalTrucks;
   };
 
+  const handleToggleAllBillsGst = async () => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update invoice GST.');
+      return;
+    }
+
+    const nextGstState = !allBillsGstEnabled;
+    setAllBillsGstEnabled(nextGstState);
+    setApplyGst(nextGstState);
+
+    try {
+      localStorage.setItem(`concrete360_site_bulk_gst_${currentSiteKey}`, String(nextGstState));
+    } catch {}
+
+    const updatedInvoices = invoices.map(inv => ({
+      ...inv,
+      applyGst: nextGstState,
+      grandTotal: computeInvoiceTotalWithGst(inv, nextGstState)
+    }));
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
+      } catch {}
+    });
+    setInvoices(updatedInvoices);
+
+    if (supabase && updatedInvoices.length > 0) {
+      try {
+        const rows = updatedInvoices.map(inv => {
+          const vol = Number(inv.volumeM3) || 0;
+          const rate = Number(inv.unitRate) || 0;
+          const concreteSub = vol * rate;
+          const discVal = Number(inv.discountValue) || 0;
+          const discAmt = inv.discountType === 'percentage'
+            ? (concreteSub * Math.min(Math.max(discVal, 0), 100)) / 100
+            : Math.min(Math.max(discVal, 0), concreteSub);
+          const pumpCharge = inv.pumpType !== 'none' ? (Number(inv.pumpRate) || 0) : 0;
+          const basic = Number((concreteSub - discAmt + pumpCharge).toFixed(2));
+          const cgst = nextGstState ? Number((basic * 0.09).toFixed(2)) : 0;
+          const sgst = nextGstState ? Number((basic * 0.09).toFixed(2)) : 0;
+          return {
+            id: inv.id,
+            site_name: currentSiteKey,
+            invoice_no: inv.invoiceNo,
+            date: inv.date,
+            customer_name: inv.clientName,
+            customer_gst: nextGstState ? inv.clientGstin : '',
+            mix_grade: inv.mixGrade,
+            volume_m3: inv.volumeM3,
+            rate_per_m3: inv.unitRate,
+            basic_amount: basic,
+            cgst_amount: cgst,
+            sgst_amount: sgst,
+            total_tax: Number((cgst + sgst).toFixed(2)),
+            total_amount: inv.grandTotal,
+            vehicle_no: inv.vehicleNo,
+            payment_mode: 'PENDING',
+            payment_status: 'UNPAID',
+            raw_data: inv,
+            updated_at: new Date().toISOString()
+          };
+        });
+        await (supabase as any).from('invoices').upsert(rows, { onConflict: 'id' });
+      } catch {}
+    }
+  };
+
   const loadSiteData = (preserveModalInputs = false) => {
   const siteKey = getActiveSiteKey();
   setCurrentSiteKey(siteKey);
@@ -415,6 +511,9 @@ export const BillingRMC: React.FC = () => {
       setInvoices([]);
     }
 
+    const bulkGst = getSiteBulkGstPreference(siteKey, existingInvoices);
+    setAllBillsGstEnabled(bulkGst);
+
     const measurementsRaw = localStorage.getItem(`concrete360_advanced_measurements_${siteKey}`);
     let parsedM: any[] = [];
     if (measurementsRaw) {
@@ -452,6 +551,7 @@ export const BillingRMC: React.FC = () => {
       const reportGrade = resolveGradeFromReports(siteKey, parsedM);
       setMixGrade(reportGrade);
       setUnitRate(fetchRateForGrade(reportGrade));
+      setApplyGst(bulkGst);
 
       let activeVNo = selectedVehicleNo;
       if (!activeVNo || !loadedTrucks.some(t => t.vehicleNo === activeVNo)) {
@@ -594,7 +694,7 @@ export const BillingRMC: React.FC = () => {
     setDiscountValue('');
     setPumpType('none');
     setPumpRate(10000);
-    setApplyGst(true);
+    setApplyGst(allBillsGstEnabled);
     setInvoiceDate(new Date().toISOString().split('T')[0]);
     setIsModalOpen(true);
   };
@@ -1088,11 +1188,22 @@ export const BillingRMC: React.FC = () => {
 
     const targetId = invoiceToDelete.id;
     const deletedVol = invoiceToDelete.volumeM3;
+    const linkedBatchId = invoiceToDelete.sourceBatchId;
     const updated = invoices.filter(i => i.id !== targetId);
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
         localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updated));
+        if (linkedBatchId) {
+          const movedRaw = localStorage.getItem(`concrete360_moved_batch_bills_${currentSiteKey}`);
+          if (movedRaw) {
+            const movedList: string[] = JSON.parse(movedRaw) || [];
+            localStorage.setItem(
+              `concrete360_moved_batch_bills_${currentSiteKey}`,
+              JSON.stringify(movedList.filter(id => String(id) !== String(linkedBatchId)))
+            );
+          }
+        }
       } catch {}
     });
 
@@ -1123,15 +1234,34 @@ export const BillingRMC: React.FC = () => {
           )}
         </div>
 
-        {canCreate && (
-          <button
-            onClick={handleOpenAddModal}
-            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95 shrink-0"
-          >
-            <FileText className="w-4 h-4" />
-            <span>+ Generate Customer Invoice</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canEditOrDelete && (
+            <button
+              type="button"
+              onClick={() => void handleToggleAllBillsGst()}
+              className={`px-4 py-2.5 font-bold text-xs rounded-xl border flex items-center justify-center gap-2 cursor-pointer transition active:scale-95 ${
+                allBillsGstEnabled
+                  ? 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                  : 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border-amber-500/40'
+              }`}
+              title="Toggle 18% GST for all bills on this site"
+            >
+              <Percent className="w-3.5 h-3.5" />
+              <span>{allBillsGstEnabled ? 'GST Applied (All Bills)' : 'No GST (All Bills)'}</span>
+            </button>
+          )}
+
+          {canCreate && (
+            <button
+              type="button"
+              onClick={handleOpenAddModal}
+              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+            >
+              <FileText className="w-4 h-4" />
+              <span>+ Generate Customer Invoice</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Remaining Report Volume Banner */}
