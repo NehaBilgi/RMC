@@ -737,12 +737,7 @@ export const BillingRMC: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handlePrintInvoice = async (inv: RMCInvoice) => {
-    if (!canPrint) {
-      alert('Permission Denied: Read-Only accounts cannot print invoice documents.');
-      return;
-    }
-
+  const getCompanyProfileForPrint = async (): Promise<Record<string, any>> => {
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
       unitSubtitle: 'Unit of M/S MOHAMMED JAFAR BASHEER AHMED BILGI',
@@ -817,9 +812,14 @@ export const BillingRMC: React.FC = () => {
       }
     } catch {}
 
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
+    return compProfile;
+  };
 
+  const buildInvoicePageHtml = (
+    inv: RMCInvoice,
+    compProfile: Record<string, any>,
+    isLastPage: boolean
+  ): string => {
     const companyContactNumbers = [compProfile.phonePrimary, compProfile.phoneSecondary]
       .map(n => String(n || '').trim())
       .filter(Boolean)
@@ -884,74 +884,42 @@ export const BillingRMC: React.FC = () => {
       companyContactNumbers ? `Contact: <strong>${companyContactNumbers}</strong>` : ''
     ].filter(Boolean).join('  |  ');
 
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>RMC Tax Invoice - ${inv.invoiceNo}</title>
-          <style>
-            @page {
-              size: A4;
-              margin: 0mm;
-            }
-            body { font-family: Helvetica, Arial, sans-serif; padding: 20mm; color: #111; font-size: 11px; line-height: 1.4; margin: 0; }
-            .top-header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #f97316; padding-bottom: 12px; margin-bottom: 12px; }
-            .brand h1 { font-size: 20px; font-weight: 900; color: #0f172a; margin: 0; }
-            .brand h1 span { color: #f97316; }
-            .brand .unit-subtitle { font-size: 10.5px; font-weight: 500; color: #1e293b; margin: 2px 0 3px 0; }
-            .brand p { font-size: 9px; color: #475569; margin: 2px 0 0 0; }
-            .invoice-meta { text-align: right; }
-            .parties { display: flex; justify-content: space-between; border: 1px solid #cbd5e1; margin-bottom: 12px; background: #f8fafc; }
-            .party-box { width: 50%; padding: 10px; }
-            .party-box:first-child { border-right: 1px solid #cbd5e1; }
-            .party-title { font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th { background: #0f172a; color: #ffffff; font-size: 9px; font-weight: bold; text-transform: uppercase; padding: 6px 8px; text-align: left; border: 1px solid #0f172a; }
-            td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
-            .text-right { text-align: right; }
-            .summary-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; margin-bottom: 25px; }
-            .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 8px; background: #f8fafc; font-size: 9px; }
-            .totals-box { width: 42%; border: 1px solid #cbd5e1; }
-            .totals-row { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
-            .totals-row:last-child { border-bottom: none; font-weight: bold; background: #f1f5f9; font-size: 11px; color: #0f172a; }
-            .signatures { display: flex; justify-content: space-between; margin-top: 40px; font-size: 9px; }
-            .sig-line { width: 160px; border-top: 1px dashed #64748b; text-align: center; padding-top: 4px; }
-          </style>
-        </head>
-        <body>
-          <div class="top-header">
-            <div class="brand">
-              <h1>${compProfile.name}</h1>
-              ${isGstActive && compProfile.unitSubtitle ? `<div class="unit-subtitle">${compProfile.unitSubtitle}</div>` : ''}
-              <p>${compProfile.division} • ${compProfile.plantMake}<br/>
-              Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
-            </div>
-            <div class="invoice-meta">
-              <div style="font-size: 10px; color: #334155;">
-                Invoice No: <strong>${inv.invoiceNo}</strong><br/>
-                Invoice Date: <strong>${formattedPrintDate}</strong><br/>
-                ${linkedReport ? `Linked Report ID: <strong>${linkedReport.id}</strong>` : ''}
-              </div>
+    return `
+      <div class="invoice-page ${isLastPage ? 'last-page' : ''}">
+        <div class="top-header">
+          <div class="brand">
+            <h1>${compProfile.name}</h1>
+            ${isGstActive && compProfile.unitSubtitle ? `<div class="unit-subtitle">${compProfile.unitSubtitle}</div>` : ''}
+            <p>${compProfile.division} • ${compProfile.plantMake}<br/>
+            Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
+          </div>
+          <div class="invoice-meta">
+            <div style="font-size: 10px; color: #334155;">
+              Invoice No: <strong>${inv.invoiceNo}</strong><br/>
+              Invoice Date: <strong>${formattedPrintDate}</strong><br/>
+              ${linkedReport ? `Linked Report ID: <strong>${linkedReport.id}</strong>` : ''}
             </div>
           </div>
+        </div>
 
-          <div class="parties">
-            <div class="party-box">
-              <div class="party-title">Billed To (Buyer Details):</div>
-              <div><strong>${inv.clientName}</strong></div>
-              <div>${inv.clientAddress}</div>
-              ${isGstActive ? `<div>GSTIN / Tax ID: ${inv.clientGstin || '29UNREGISTERED'}</div>` : ''}
-              ${dynamicPhone ? `<div>Phone No: <strong>${dynamicPhone}</strong></div>` : ''}
-            </div>
-            <div class="party-box">
-              <div class="party-title">Delivery / Site Dispatch Destination:</div>
-              <div><strong>Project:</strong> ${inv.projectSite}</div>
-              <div><strong>Site Address:</strong> ${inv.siteAddress}</div>
-              <div><strong>HSN/SAC Code:</strong> ${inv.hsnCode}</div>
-              <div><strong>Transit Mixer Billed:</strong> 1 Load (${inv.volumeM3} m³ total) [V.No: ${inv.vehicleNo}]</div>
-            </div>
+        <div class="parties">
+          <div class="party-box">
+            <div class="party-title">Billed To (Buyer Details):</div>
+            <div><strong>${inv.clientName}</strong></div>
+            <div>${inv.clientAddress}</div>
+            ${isGstActive ? `<div>GSTIN / Tax ID: ${inv.clientGstin || '29UNREGISTERED'}</div>` : ''}
+            ${dynamicPhone ? `<div>Phone No: <strong>${dynamicPhone}</strong></div>` : ''}
           </div>
+          <div class="party-box">
+            <div class="party-title">Delivery / Site Dispatch Destination:</div>
+            <div><strong>Project:</strong> ${inv.projectSite}</div>
+            <div><strong>Site Address:</strong> ${inv.siteAddress}</div>
+            <div><strong>HSN/SAC Code:</strong> ${inv.hsnCode}</div>
+            <div><strong>Transit Mixer Billed:</strong> 1 Load (${inv.volumeM3} m³ total) [V.No: ${inv.vehicleNo}]</div>
+          </div>
+        </div>
 
-          <table>
+        <table>
           <thead>
             <tr>
               <th style="width: 5%;">#</th>
@@ -998,7 +966,7 @@ export const BillingRMC: React.FC = () => {
           </tbody>
         </table>
 
-        <div class="summary-section">
+        <div class="summary-section" style="justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'};">
           ${hasRemittanceBank ? `
             <div class="bank-box">
               <strong>${activeBank.title}</strong><br/>
@@ -1022,12 +990,88 @@ export const BillingRMC: React.FC = () => {
           <div class="sig-line">Customer / Receiver Signature & Stamp</div>
           <div class="sig-line" style="visibility: hidden;"></div>
         </div>
+      </div>
+    `;
+  };
 
-        <script>window.print();</script>
-      </body>
-    </html>
-  `);
-  printWindow.document.close();
+  const renderInvoicesPrintWindow = (
+    listToPrint: RMCInvoice[],
+    compProfile: Record<string, any>,
+    docTitle: string
+  ) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+
+    const pagesHtml = listToPrint
+      .map((inv, idx) => buildInvoicePageHtml(inv, compProfile, idx === listToPrint.length - 1))
+      .join('');
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>${docTitle}</title>
+          <style>
+            @page {
+              size: A4;
+              margin: 0mm;
+            }
+            * { box-sizing: border-box; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #111; font-size: 11px; line-height: 1.4; margin: 0; padding: 0; }
+            .invoice-page { padding: 20mm; page-break-after: always; break-after: page; }
+            .invoice-page.last-page { page-break-after: auto; break-after: auto; }
+            .top-header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #f97316; padding-bottom: 12px; margin-bottom: 12px; }
+            .brand h1 { font-size: 20px; font-weight: 900; color: #0f172a; margin: 0; }
+            .brand h1 span { color: #f97316; }
+            .brand .unit-subtitle { font-size: 10.5px; font-weight: 500; color: #1e293b; margin: 2px 0 3px 0; }
+            .brand p { font-size: 9px; color: #475569; margin: 2px 0 0 0; }
+            .invoice-meta { text-align: right; }
+            .parties { display: flex; justify-content: space-between; border: 1px solid #cbd5e1; margin-bottom: 12px; background: #f8fafc; }
+            .party-box { width: 50%; padding: 10px; }
+            .party-box:first-child { border-right: 1px solid #cbd5e1; }
+            .party-title { font-weight: bold; font-size: 10px; color: #0f172a; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin-bottom: 5px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+            th { background: #0f172a; color: #ffffff; font-size: 9px; font-weight: bold; text-transform: uppercase; padding: 6px 8px; text-align: left; border: 1px solid #0f172a; }
+            td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
+            .text-right { text-align: right; }
+            .summary-section { display: flex; justify-content: space-between; margin-bottom: 25px; }
+            .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 8px; background: #f8fafc; font-size: 9px; }
+            .totals-box { width: 42%; border: 1px solid #cbd5e1; }
+            .totals-row { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
+            .totals-row:last-child { border-bottom: none; font-weight: bold; background: #f1f5f9; font-size: 11px; color: #0f172a; }
+            .signatures { display: flex; justify-content: space-between; margin-top: 40px; font-size: 9px; }
+            .sig-line { width: 160px; border-top: 1px dashed #64748b; text-align: center; padding-top: 4px; }
+          </style>
+        </head>
+        <body>
+          ${pagesHtml}
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  const handlePrintInvoice = async (inv: RMCInvoice) => {
+    if (!canPrint) {
+      alert('Permission Denied: Read-Only accounts cannot print invoice documents.');
+      return;
+    }
+    const compProfile = await getCompanyProfileForPrint();
+    renderInvoicesPrintWindow([inv], compProfile, `RMC Tax Invoice - ${inv.invoiceNo}`);
+  };
+
+  const handlePrintAllInvoices = async () => {
+    if (!canPrint) {
+      alert('Permission Denied: Read-Only accounts cannot print invoice documents.');
+      return;
+    }
+    if (filteredInvoices.length === 0) return;
+    const compProfile = await getCompanyProfileForPrint();
+    renderInvoicesPrintWindow(
+      filteredInvoices,
+      compProfile,
+      `RMC Tax Invoices (${currentSiteKey}) - ${filteredInvoices.length} Bills`
+    );
   };
 
   const handleSaveInvoice = async (e: React.FormEvent) => {
@@ -1235,6 +1279,18 @@ export const BillingRMC: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canPrint && filteredInvoices.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handlePrintAllInvoices()}
+              className="px-4 py-2.5 bg-[#0b1322] hover:bg-[#121c2d] text-cyan-300 hover:text-white font-bold text-xs rounded-xl border border-cyan-500/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+              title="Print all filtered bills on separate pages"
+            >
+              <Printer className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Print All ({filteredInvoices.length})</span>
+            </button>
+          )}
+
           {canEditOrDelete && (
             <button
               type="button"
