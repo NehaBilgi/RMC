@@ -14,7 +14,9 @@ import {
   Plus,
   Pencil,
   Trash2,
-  Sliders
+  Sliders,
+  ArrowUpRight,
+  FileText
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -212,6 +214,10 @@ interface BatchRecord {
   operator: string;
   startTime: string;
   endTime: string;
+}
+
+interface RMCBatchReportPageProps {
+  onNavigateToBilling?: (invoiceData?: any) => void;
 }
 
 const extractCleanSiteName = (name: string): string => {
@@ -461,7 +467,41 @@ const getCreatedVolumeForSite = (siteKey: string, excludeSourceId?: string | nul
   return 0;
 };
 
-export const RMCBatchReportPage: React.FC = () => {
+const getRateForGrade = (gradeStr: string): number => {
+  const code = (gradeStr || 'M25').substring(0, 3).toUpperCase();
+  const gradeRates: Record<string, number> = {
+    M10: 3600,
+    M15: 3900,
+    M20: 4200,
+    M25: 4500,
+    M30: 4800,
+    M35: 5200,
+    M40: 5600,
+    M45: 6000,
+    M50: 6500
+  };
+
+  try {
+    const keys = ['concrete360_material_categories', 'pave_material_categories', 'concrete360_mix_designs'];
+    for (const k of keys) {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const found = parsed.find((m: any) =>
+            String(m.grade || m.name || m.code || '').toUpperCase().includes(code)
+          );
+          const r = Number(found?.rate || found?.unitRate || found?.price);
+          if (!Number.isNaN(r) && r > 0) return r;
+        }
+      }
+    }
+  } catch {}
+
+  return gradeRates[code] || 4500;
+};
+
+export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNavigateToBilling }) => {
   const getActiveSite = (): string => {
     try {
       const activeRaw = localStorage.getItem('concrete360_active_site');
@@ -526,6 +566,7 @@ export const RMCBatchReportPage: React.FC = () => {
   const [batches, setBatches] = useState<BatchRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>('');
+  const [movingBatchId, setMovingBatchId] = useState<string | null>(null);
 
   const getOwnMixRecipe = (mixMap: Record<string, BatchMixRecipe>, gradeStr: string) => {
     const gradeKey = (gradeStr || 'M25').substring(0, 3).toUpperCase();
@@ -832,6 +873,174 @@ export const RMCBatchReportPage: React.FC = () => {
         await cloudStorage.pullFromCloud();
       } catch {}
     }
+  };
+
+  const buildInvoiceFromBatch = (b: BatchRecord) => {
+    const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
+    const unitRate = getRateForGrade(b.mixGrade);
+    const concreteSubtotal = Number((b.batchQtyM3 * unitRate).toFixed(2));
+    const gstAmount = Number((concreteSubtotal * 0.18).toFixed(2));
+    const grandTotal = Math.round(concreteSubtotal + gstAmount);
+
+    return {
+      id: `INV-BATCH-${b.sourceId}`,
+      invoiceNo: b.invoiceNo || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
+      indentNo: b.indentNo,
+      clientName: b.clientName || targetSiteKey,
+      clientAddress: 'Vijayapura',
+      clientGstin: '',
+      paymentTerms: 'Advance',
+      projectSite: targetSiteKey,
+      siteAddress: 'Vijayapura',
+      hsnCode: '38245010 (Ready-Mix Concrete)',
+      mixGrade: b.mixGrade,
+      vehicleNo: b.vehicleNo,
+      volumeM3: b.batchQtyM3,
+      unitRate,
+      discountType: 'flat' as const,
+      discountValue: 0,
+      pumpType: 'none' as const,
+      pumpRate: 0,
+      applyGst: true,
+      grandTotal,
+      date: b.date || new Date().toISOString().split('T')[0],
+      sourceBatchId: b.sourceId
+    };
+  };
+
+  const navigateToBillingView = (payload?: any) => {
+    if (onNavigateToBilling) {
+      onNavigateToBilling(payload);
+    }
+    try {
+      if (payload) {
+        localStorage.setItem('concrete360_move_to_bill_payload', JSON.stringify(payload));
+        sessionStorage.setItem('concrete360_move_to_bill_payload', JSON.stringify(payload));
+      }
+      localStorage.setItem('concrete360_active_tab', 'billing');
+      sessionStorage.setItem('concrete360_active_tab', 'billing');
+      window.dispatchEvent(new CustomEvent('concrete360_navigate_tab', { detail: 'billing' }));
+      window.dispatchEvent(new CustomEvent('concrete360_move_to_bill', { detail: payload }));
+    } catch {}
+  };
+
+  const handleMoveToBill = async (b: BatchRecord) => {
+    const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
+    const invoiceEntry = buildInvoiceFromBatch(b);
+    setMovingBatchId(b.id);
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        const invKey = `concrete360_site_invoices_${targetSiteKey}`;
+        const existingRaw = localStorage.getItem(invKey);
+        const existing = existingRaw ? JSON.parse(existingRaw) : [];
+        const list = Array.isArray(existing) ? existing : [];
+
+        const existingIdx = list.findIndex(
+          (item: any) => item.id === invoiceEntry.id || item.sourceBatchId === b.sourceId
+        );
+        const nextInvoices =
+          existingIdx >= 0
+            ? list.map((item: any, idx: number) => (idx === existingIdx ? { ...item, ...invoiceEntry } : item))
+            : [invoiceEntry, ...list];
+
+        localStorage.setItem(invKey, JSON.stringify(nextInvoices));
+      } catch {}
+    });
+
+    window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: targetSiteKey } }));
+
+    if (supabase) {
+      try {
+        const basic = Number((invoiceEntry.volumeM3 * invoiceEntry.unitRate).toFixed(2));
+        const taxTotal = Number((basic * 0.18).toFixed(2));
+        await (supabase as any).from('invoices').upsert(
+          {
+            id: invoiceEntry.id,
+            site_name: targetSiteKey,
+            invoice_no: invoiceEntry.invoiceNo,
+            date: invoiceEntry.date,
+            customer_name: invoiceEntry.clientName,
+            customer_gst: '',
+            mix_grade: invoiceEntry.mixGrade,
+            volume_m3: invoiceEntry.volumeM3,
+            rate_per_m3: invoiceEntry.unitRate,
+            basic_amount: basic,
+            cgst_amount: Number((basic * 0.09).toFixed(2)),
+            sgst_amount: Number((basic * 0.09).toFixed(2)),
+            total_tax: taxTotal,
+            total_amount: invoiceEntry.grandTotal,
+            vehicle_no: invoiceEntry.vehicleNo,
+            payment_mode: 'PENDING',
+            payment_status: 'UNPAID',
+            raw_data: invoiceEntry,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'id' }
+        );
+      } catch {}
+    }
+
+    setMovingBatchId(null);
+    navigateToBillingView(invoiceEntry);
+  };
+
+  const handleMoveAllToBill = async () => {
+    if (filteredBatches.length === 0) return;
+    const targetSiteKey = extractCleanSiteName(currentSite);
+    const newEntries = filteredBatches.map(b => buildInvoiceFromBatch(b));
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        const invKey = `concrete360_site_invoices_${targetSiteKey}`;
+        const existingRaw = localStorage.getItem(invKey);
+        const existing = existingRaw ? JSON.parse(existingRaw) : [];
+        const list = Array.isArray(existing) ? existing : [];
+
+        const mergedMap = new Map<string, any>();
+        [...newEntries, ...list].forEach((item: any) => {
+          const key = item.sourceBatchId || item.id;
+          if (!mergedMap.has(key)) mergedMap.set(key, item);
+        });
+
+        localStorage.setItem(invKey, JSON.stringify(Array.from(mergedMap.values())));
+      } catch {}
+    });
+
+    window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: targetSiteKey } }));
+
+    if (supabase) {
+      try {
+        const rows = newEntries.map(inv => {
+          const basic = Number((inv.volumeM3 * inv.unitRate).toFixed(2));
+          const taxTotal = Number((basic * 0.18).toFixed(2));
+          return {
+            id: inv.id,
+            site_name: targetSiteKey,
+            invoice_no: inv.invoiceNo,
+            date: inv.date,
+            customer_name: inv.clientName,
+            customer_gst: '',
+            mix_grade: inv.mixGrade,
+            volume_m3: inv.volumeM3,
+            rate_per_m3: inv.unitRate,
+            basic_amount: basic,
+            cgst_amount: Number((basic * 0.09).toFixed(2)),
+            sgst_amount: Number((basic * 0.09).toFixed(2)),
+            total_tax: taxTotal,
+            total_amount: inv.grandTotal,
+            vehicle_no: inv.vehicleNo,
+            payment_mode: 'PENDING',
+            payment_status: 'UNPAID',
+            raw_data: inv,
+            updated_at: new Date().toISOString()
+          };
+        });
+        await (supabase as any).from('invoices').upsert(rows, { onConflict: 'id' });
+      } catch {}
+    }
+
+    navigateToBillingView(newEntries[0]);
   };
 
   const handleSelectOngoingSite = (selectedName: string) => {
@@ -1545,7 +1754,7 @@ export const RMCBatchReportPage: React.FC = () => {
               <tr class="summary-row">
                 <td class="lbl-left">Avg Act</td>
                 <td colspan="3" class="num">${avg(a20TotAct)}</td>
-                <td colspan="3" class="num">${avg(s1TotAct)}</td>
+                <td colspan="3" className="num">${avg(s1TotAct)}</td>
                 <td colspan="3" class="num">${avg(s2TotAct)}</td>
                 <td colspan="3" class="num">${avg(a10TotAct)}</td>
                 <td colspan="2" class="num">${avg(c1TotAct)}</td>
@@ -1613,7 +1822,7 @@ export const RMCBatchReportPage: React.FC = () => {
           </h2>
         </div>
 
-        {/* Create Report, Batch Mix Design & Mixer Capacity Actions */}
+        {/* Create Report, Move All to Bill, Batch Mix Design & Mixer Capacity Actions */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1623,6 +1832,19 @@ export const RMCBatchReportPage: React.FC = () => {
             <Plus className="w-3.5 h-3.5" />
             <span>Create Batch Report</span>
           </button>
+
+          {filteredBatches.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleMoveAllToBill()}
+              className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-white bg-blue-600 hover:bg-blue-500 border border-blue-400/30 transition flex items-center gap-1.5 cursor-pointer shadow-lg shadow-blue-600/20"
+              title="Move All Listed Batch Loads to Billing"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Move All to Bill ({totalCreatedM3} m³)</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -1803,7 +2025,18 @@ export const RMCBatchReportPage: React.FC = () => {
                           {b.agg20mmActualKg} / {b.agg10mmActualKg}
                         </td>
                         <td className="py-4 px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => void handleMoveToBill(b)}
+                              disabled={movingBatchId === b.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600/15 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 transition font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                              title="Move Batch Load to Billing"
+                              aria-label={`Move ${b.indentNo} to Bill`}
+                            >
+                              <span>{movingBatchId === b.id ? 'Moving...' : 'Move to Bill'}</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleEditBatchReport(b)}
