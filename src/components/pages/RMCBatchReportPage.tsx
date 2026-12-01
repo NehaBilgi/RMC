@@ -220,11 +220,52 @@ interface RMCBatchReportPageProps {
   onNavigateToBilling?: (invoiceData?: any) => void;
 }
 
+const MANUAL_REPORTS_PREFIX = 'concrete360_manual_batch_reports_';
+const MANUAL_REPORTS_BACKUP_PREFIX = 'concrete360_manual_batch_reports_backup_';
+
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'BASVARAJ';
   let clean = String(name).trim();
   if (clean.includes('(')) clean = clean.split('(')[0].trim();
   return clean.toUpperCase();
+};
+
+const saveManualBatchReports = (siteKey: string, list: ManualBatchInput[]) => {
+  const cleanKey = extractCleanSiteName(siteKey);
+  const serialized = JSON.stringify(list);
+  localStorage.setItem(`${MANUAL_REPORTS_PREFIX}${cleanKey}`, serialized);
+  localStorage.setItem(`${MANUAL_REPORTS_BACKUP_PREFIX}${cleanKey}`, serialized);
+};
+
+const readManualBatchReports = (siteKey: string): ManualBatchInput[] => {
+  const cleanKey = extractCleanSiteName(siteKey);
+  const primaryRaw = localStorage.getItem(`${MANUAL_REPORTS_PREFIX}${cleanKey}`);
+  const backupRaw = localStorage.getItem(`${MANUAL_REPORTS_BACKUP_PREFIX}${cleanKey}`);
+
+  let primary: ManualBatchInput[] = [];
+  let backup: ManualBatchInput[] = [];
+
+  try {
+    if (primaryRaw) primary = JSON.parse(primaryRaw) || [];
+  } catch {}
+  try {
+    if (backupRaw) backup = JSON.parse(backupRaw) || [];
+  } catch {}
+
+  if (!Array.isArray(primary)) primary = [];
+  if (!Array.isArray(backup)) backup = [];
+
+  if (backup.length > primary.length) {
+    const mergedMap = new Map<string, ManualBatchInput>();
+    [...primary, ...backup].forEach((item) => {
+      if (item?.id) mergedMap.set(String(item.id), item);
+    });
+    const restored = Array.from(mergedMap.values());
+    localStorage.setItem(`${MANUAL_REPORTS_PREFIX}${cleanKey}`, JSON.stringify(restored));
+    return restored;
+  }
+
+  return primary;
 };
 
 const pickDefinedNumber = (...candidates: any[]): number | undefined => {
@@ -454,9 +495,7 @@ const getSavedOrderQtyForSite = (siteKey: string, fallbackLoadVol = 8): number =
 
 const getCreatedVolumeForSite = (siteKey: string, excludeSourceId?: string | null): number => {
   try {
-    const raw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
-    if (!raw) return 0;
-    const list: ManualBatchInput[] = JSON.parse(raw) || [];
+    const list: ManualBatchInput[] = readManualBatchReports(siteKey);
     if (!Array.isArray(list)) return 0;
     const sum = list.reduce((acc, item) => {
       if (excludeSourceId && String(item.id) === String(excludeSourceId)) return acc;
@@ -685,12 +724,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
 
     try {
-      let manualReports: ManualBatchInput[] = [];
-      try {
-        const manualRaw = localStorage.getItem(`concrete360_manual_batch_reports_${siteKey}`);
-        if (manualRaw) manualReports = JSON.parse(manualRaw) || [];
-      } catch {}
-
+      const manualReports = readManualBatchReports(siteKey);
       const sources = Array.isArray(manualReports) ? manualReports : [];
 
       let savedTimings: Record<string, BatchTiming> = {};
@@ -887,15 +921,13 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
     cloudStorage.runWithoutCloudQueue(() => {
       try {
-        const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
-        const existingRaw = localStorage.getItem(storageKey);
-        const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+        const existing: ManualBatchInput[] = readManualBatchReports(targetSiteKey);
         const updated = existing.filter(item => {
           const matchesId = item.id && String(item.id) === b.sourceId;
           const matchesInvoice = item.invoiceNo === b.invoiceNo && item.date === b.date;
           return !(matchesId || matchesInvoice);
         });
-        localStorage.setItem(storageKey, JSON.stringify(updated));
+        saveManualBatchReports(targetSiteKey, updated);
 
         const timingKey = `concrete360_batch_timings_${targetSiteKey}`;
         const timingsRaw = localStorage.getItem(timingKey);
@@ -1160,23 +1192,20 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
-        const storageKey = `concrete360_manual_batch_reports_${targetSiteKey}`;
-        const existingRaw = localStorage.getItem(storageKey);
-        const existing: ManualBatchInput[] = existingRaw ? JSON.parse(existingRaw) || [] : [];
+        const existing: ManualBatchInput[] = readManualBatchReports(targetSiteKey);
 
         if (editingBatch) {
           const nextList = existing.map(item => (String(item.id) === editingBatch.sourceId ? entry : item));
-          localStorage.setItem(storageKey, JSON.stringify(nextList));
+          saveManualBatchReports(targetSiteKey, nextList);
           if (editingBatch.siteKey !== targetSiteKey) {
-            const oldKey = `concrete360_manual_batch_reports_${editingBatch.siteKey}`;
-            const oldRaw = localStorage.getItem(oldKey);
-            if (oldRaw) {
-              const oldList: ManualBatchInput[] = JSON.parse(oldRaw) || [];
-              localStorage.setItem(oldKey, JSON.stringify(oldList.filter(item => String(item.id) !== editingBatch.sourceId)));
-            }
+            const oldList: ManualBatchInput[] = readManualBatchReports(editingBatch.siteKey);
+            saveManualBatchReports(
+              editingBatch.siteKey,
+              oldList.filter(item => String(item.id) !== editingBatch.sourceId)
+            );
           }
         } else {
-          localStorage.setItem(storageKey, JSON.stringify([entry, ...existing]));
+          saveManualBatchReports(targetSiteKey, [entry, ...existing]);
         }
       } catch {}
     });
@@ -1506,7 +1535,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         <td class="num">${r.wAct}</td>
         <td class="num">${r.adj}</td>
         <td class="num">0</td>
-        <td class="num">0</td>
+        <td className="num">0</td>
         <td class="num">${r.add1Set}</td>
         <td class="num">${r.add1Act}</td>
         <td class="num">0</td>
