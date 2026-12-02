@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+  import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Building2, 
   RotateCcw, 
@@ -8,7 +8,8 @@ import {
   Trash2, 
   Edit3, 
   Eye, 
-  FlaskConical
+  FlaskConical,
+  ArrowUpDown
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -61,11 +62,57 @@ const extractCleanSiteName = (name: string): string => {
 
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
-  const parts = dateStr.split('-');
-  if (parts.length === 3) {
-    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  const clean = String(dateStr).trim();
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return `${Number(isoMatch[3])}-${Number(isoMatch[2])}-${isoMatch[1]}`;
+  }
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return `${Number(dmyMatch[1])}-${Number(dmyMatch[2])}-${dmyMatch[3]}`;
   }
   return dateStr;
+};
+
+const parseComparableDate = (dateStr?: string): number => {
+  if (!dateStr) return 0;
+  const clean = String(dateStr).trim();
+
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return new Date(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]) - 1,
+      Number(isoMatch[3])
+    ).getTime();
+  }
+
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return new Date(
+      Number(dmyMatch[3]),
+      Number(dmyMatch[2]) - 1,
+      Number(dmyMatch[1])
+    ).getTime();
+  }
+
+  const parsed = Date.parse(clean);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const sortByDateField = <T extends { date?: string; testDate?: string; id?: string }>(
+  list: T[],
+  direction: 'asc' | 'desc' = 'asc'
+): T[] => {
+  return [...list].sort((a, b) => {
+    const rawA = a.date ?? a.testDate ?? '';
+    const rawB = b.date ?? b.testDate ?? '';
+    const diff = parseComparableDate(rawA) - parseComparableDate(rawB);
+    if (diff !== 0) {
+      return direction === 'asc' ? diff : -diff;
+    }
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  });
 };
 
 const getCurrentMonthBounds = () => {
@@ -126,6 +173,7 @@ export const TotalBillPage: React.FC = () => {
   const [ledgerItems, setLedgerItems] = useState<LedgerItem[]>([]);
   const [siteTests, setSiteTests] = useState<ConcreteSiteTest[]>([]);
   const [vehicleOptions, setVehicleOptions] = useState<VehicleItem[]>([]);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
   const monthBounds = getCurrentMonthBounds();
   const [fromDate, setFromDate] = useState<string>(monthBounds.start);
@@ -180,13 +228,13 @@ export const TotalBillPage: React.FC = () => {
           }))
         : [];
 
-      setLedgerItems([...invoiceLedger, ...haulageLedger]);
+      setLedgerItems(sortByDateField([...invoiceLedger, ...haulageLedger], sortDirection));
 
       // 3. QA / QC Concrete Tests
       const savedTests = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
       if (savedTests) {
         const parsedT = JSON.parse(savedTests);
-        if (Array.isArray(parsedT)) setSiteTests(parsedT);
+        if (Array.isArray(parsedT)) setSiteTests(sortByDateField(parsedT, sortDirection));
       } else {
         setSiteTests([]);
       }
@@ -221,7 +269,7 @@ export const TotalBillPage: React.FC = () => {
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
-  }, []);
+  }, [sortDirection]);
 
   const handleVehicleChange = (selectedVehicleNo: string) => {
     const found = vehicleOptions.find(v => v.vehicleNo === selectedVehicleNo);
@@ -367,21 +415,27 @@ export const TotalBillPage: React.FC = () => {
     setIsModalOpen(false);
   };
 
-  // Filtered Ledger Items
-  const filteredItems = ledgerItems.filter(item => {
-    if (!item.date) return true;
-    if (fromDate && item.date < fromDate) return false;
-    if (toDate && item.date > toDate) return false;
-    return true;
-  });
+  // Filtered & Date-Sorted Ledger Items
+  const filteredItems = useMemo(() => {
+    const matching = ledgerItems.filter(item => {
+      if (!item.date) return true;
+      if (fromDate && item.date < fromDate) return false;
+      if (toDate && item.date > toDate) return false;
+      return true;
+    });
+    return sortByDateField(matching, sortDirection);
+  }, [ledgerItems, fromDate, toDate, sortDirection]);
 
-  // Filtered Quality Tests
-  const filteredTests = siteTests.filter(t => {
-    if (!t.testDate) return true;
-    if (fromDate && t.testDate < fromDate) return false;
-    if (toDate && t.testDate > toDate) return false;
-    return true;
-  });
+  // Filtered & Date-Sorted Quality Tests
+  const filteredTests = useMemo(() => {
+    const matching = siteTests.filter(t => {
+      if (!t.testDate) return true;
+      if (fromDate && t.testDate < fromDate) return false;
+      if (toDate && t.testDate > toDate) return false;
+      return true;
+    });
+    return sortByDateField(matching, sortDirection);
+  }, [siteTests, fromDate, toDate, sortDirection]);
 
   const totalBillSum = filteredItems.reduce((sum, item) => sum + (Number(item.grandTotal) || 0), 0);
   const totalVolDelivered = filteredItems.reduce((sum, item) => sum + (Number(item.volumeM3) || 0), 0);
@@ -712,6 +766,16 @@ export const TotalBillPage: React.FC = () => {
               className="bg-transparent text-white outline-none cursor-pointer text-xs"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => setSortDirection(prev => (prev === 'asc' ? 'desc' : 'asc'))}
+            className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-cyan-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            title="Toggle date order"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-cyan-400" />
+            <span>{sortDirection === 'asc' ? 'Date: 1-12 → 2-12' : 'Date: Latest First'}</span>
+          </button>
 
           {(fromDate || toDate) && (
             <button
