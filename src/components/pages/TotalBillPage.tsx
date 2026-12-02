@@ -544,7 +544,6 @@ export const TotalBillPage: React.FC = () => {
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .est-tag { font-size: 8px; font-weight: 800; color: #92400e; background: #fef3c7; border: 1px solid #f59e0b; padding: 1px 4px; border-radius: 3px; margin-left: 4px; }
             .bottom-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 20px; margin-top: 15px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 10px; background: #f8fafc; font-size: 10px; }
             .totals-box { width: 42%; border: 1px solid #cbd5e1; }
@@ -593,19 +592,16 @@ export const TotalBillPage: React.FC = () => {
             <tbody>
               ${filteredItems.length === 0 ? `
                 <tr><td colspan="6" style="text-align: center; padding: 15px;">No records found for this range.</td></tr>
-              ` : filteredItems.map((item, idx) => {
-                const isNonGstItem = item.type === 'INVOICE' && item.applyGst === false;
-                return `
-                  <tr>
-                    <td>${idx + 1}</td>
-                    <td>${formatDateDDMMYYYY(item.date)}</td>
-                    <td><strong>${item.vehicleNo}</strong></td>
-                    <td>${item.clientName}${isNonGstItem ? `<span class="est-tag">ESTIMATED</span>` : ''}</td>
-                    <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
-                    <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}${isNonGstItem ? `<span class="est-tag">ESTIMATED</span>` : ''}</td>
-                  </tr>
-                `;
-              }).join('')}
+              ` : filteredItems.map((item, idx) => `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td>${formatDateDDMMYYYY(item.date)}</td>
+                  <td><strong>${item.vehicleNo}</strong></td>
+                  <td>${item.clientName}</td>
+                  <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
+                  <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
+                </tr>
+              `).join('')}
             </tbody>
           </table>
 
@@ -775,70 +771,53 @@ export const TotalBillPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredItems.map((item) => {
-                  const isNonGstItem = item.type === 'INVOICE' && item.applyGst === false;
-                  return (
-                    <tr key={item.id} className="hover:bg-[#0e1728] transition-colors group">
-                      <td className="py-4 px-6 text-slate-300 font-bold">
-                        {formatDateDDMMYYYY(item.date)}
-                      </td>
-                      <td className="py-4 px-6 text-amber-400 font-black text-sm">
-                        {item.vehicleNo}
-                      </td>
-                      <td className="py-4 px-6 font-sans font-bold text-cyan-300">
-                        <div className="inline-flex items-center gap-2 flex-wrap">
-                          <span>{item.clientName}</span>
-                          {isNonGstItem && (
-                            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                              ESTIMATED
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-4 px-6 text-cyan-400">{item.mixGrade}</td>
-                      <td className="py-4 px-6 font-bold">{item.type === 'INVOICE' ? `${item.volumeM3} m³` : '-'}</td>
-                      <td className="py-4 px-6 text-emerald-400 font-extrabold">
-                        <div className="inline-flex items-center gap-2 flex-wrap">
-                          <span>₹{item.grandTotal.toLocaleString('en-IN')}</span>
-                          {isNonGstItem && (
-                            <span className="text-[9px] font-mono font-bold uppercase text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                              ESTIMATED
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        {item.type === 'HAULAGE' ? (
-                          canEditOrDelete ? (
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => handleOpenEditModal(item)}
-                                title="Edit Rental Record"
-                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteHaulageTrip(item)}
-                                title="Delete Rental Record"
-                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-slate-500 text-[10px] inline-flex items-center gap-1 font-mono">
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View Only</span>
-                            </span>
-                          )
+                filteredItems.map((item) => (
+                  <tr key={item.id} className="hover:bg-[#0e1728] transition-colors group">
+                    <td className="py-4 px-6 text-slate-300 font-bold">
+                      {formatDateDDMMYYYY(item.date)}
+                    </td>
+                    <td className="py-4 px-6 text-amber-400 font-black text-sm">
+                      {item.vehicleNo}
+                    </td>
+                    <td className="py-4 px-6 font-sans font-bold text-cyan-300">
+                      {item.clientName}
+                    </td>
+                    <td className="py-4 px-6 text-cyan-400">{item.mixGrade}</td>
+                    <td className="py-4 px-6 font-bold">{item.type === 'INVOICE' ? `${item.volumeM3} m³` : '-'}</td>
+                    <td className="py-4 px-6 text-emerald-400 font-extrabold">
+                      ₹{item.grandTotal.toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-4 px-6 text-right">
+                      {item.type === 'HAULAGE' ? (
+                        canEditOrDelete ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleOpenEditModal(item)}
+                              title="Edit Rental Record"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteHaulageTrip(item)}
+                              title="Delete Rental Record"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         ) : (
-                          <span className="text-slate-600 text-[10px]">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
+                          <span className="text-slate-500 text-[10px] inline-flex items-center gap-1 font-mono">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Only</span>
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-slate-600 text-[10px]">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
