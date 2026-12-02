@@ -447,43 +447,27 @@ export const TotalBillPage: React.FC = () => {
         nonGstBankName:
           parsedP.nonGstBankName ||
           parsedP.non_gst_bank_name ||
-          parsedP.nonGstBank ||
           parsedNonGst.nonGstBankName ||
-          parsedNonGst.bankName ||
           '',
         nonGstAccountName:
           parsedP.nonGstAccountName ||
           parsedP.non_gst_account_name ||
-          parsedP.nonGstAccountHolder ||
-          parsedP.non_gst_account_holder ||
           parsedNonGst.nonGstAccountName ||
-          parsedNonGst.accountName ||
           '',
         nonGstAccountNo:
           parsedP.nonGstAccountNo ||
           parsedP.non_gst_account_no ||
-          parsedP.nonGstAccountNumber ||
-          parsedP.non_gst_account_number ||
           parsedNonGst.nonGstAccountNo ||
-          parsedNonGst.accountNo ||
-          parsedNonGst.accountNumber ||
           '',
         nonGstIfscSwift:
           parsedP.nonGstIfscSwift ||
           parsedP.non_gst_ifsc_swift ||
-          parsedP.nonGstIfsc ||
-          parsedP.non_gst_ifsc ||
           parsedNonGst.nonGstIfscSwift ||
-          parsedNonGst.ifscSwift ||
-          parsedNonGst.ifsc ||
           '',
         nonGstBranch:
           parsedP.nonGstBranch ||
           parsedP.non_gst_branch ||
-          parsedP.nonGstBranchLocation ||
-          parsedP.non_gst_branch_location ||
           parsedNonGst.nonGstBranch ||
-          parsedNonGst.branch ||
           ''
       };
     } catch {}
@@ -533,7 +517,17 @@ export const TotalBillPage: React.FC = () => {
             .top-header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 8px; }
             .brand h1 { font-size: 20px; font-weight: 900; color: #0f172a; margin: 0; }
             .brand p { font-size: 9px; color: #475569; margin: 3px 0 0 0; }
-            .doc-badge { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.6px; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+            .doc-badge {
+              display: inline-block;
+              margin-top: 2px;
+              font-size: 7.5px;
+              font-weight: 500;
+              letter-spacing: 0.8px;
+              color: #94a3b8;
+              background: transparent;
+              border: none;
+              padding: 0;
+            }
             .orange-bar { border-bottom: 2px solid #f97316; margin-top: 10px; margin-bottom: 15px; }
             .parties { display: flex; justify-content: space-between; border: 1px solid #cbd5e1; margin-bottom: 15px; background: #f8fafc; }
             .party-box { width: 50%; padding: 10px; }
@@ -618,7 +612,7 @@ export const TotalBillPage: React.FC = () => {
 
             <div class="totals-box">
               <div class="totals-row"><span>Total Concrete Volume:</span><span>${totalVolDelivered.toFixed(2)} m³</span></div>
-              <div class="totals-row" style="font-weight: bold; background: #f1f5f9; color: #0f172a; font-size: 11px;"><span>${isNonGstReport ? 'ESTIMATED ' : ''}TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
+              <div class="totals-row"><span>${isNonGstReport ? 'ESTIMATED ' : ''}TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
             </div>
           </div>
 
@@ -640,7 +634,7 @@ export const TotalBillPage: React.FC = () => {
           <h2 className="text-xl font-black text-white mt-1 flex items-center gap-2 flex-wrap">
             <span>Total Bill & Site QA Summary</span>
             {hasAnyNonGstInvoice && (
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-full">
+              <span className="text-[10px] font-mono font-medium uppercase tracking-wider text-slate-500">
                 ESTIMATED
               </span>
             )}
