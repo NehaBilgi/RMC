@@ -10,7 +10,8 @@ import {
   Phone,
   Filter,
   Layers,
-  RotateCcw
+  RotateCcw,
+  SlidersHorizontal
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -32,6 +33,14 @@ export interface TermConditionItem {
   id: string;
   title?: string;
   text: string;
+}
+
+export interface QuotationPrintPermissions {
+  showClientBuyer: boolean;
+  showBankAccount: boolean;
+  showMeasurementDetails: boolean;
+  showScopeRemarks: boolean;
+  showClientSignStamp: boolean;
 }
 
 export interface StudioWorkEntry {
@@ -98,7 +107,16 @@ interface RMCQuotation {
   remarks: string;
   termsList?: TermConditionItem[];
   measurementLines?: MeasurementPrintLine[];
+  printPermissions?: QuotationPrintPermissions;
 }
+
+const DEFAULT_PRINT_PERMISSIONS: QuotationPrintPermissions = {
+  showClientBuyer: true,
+  showBankAccount: true,
+  showMeasurementDetails: true,
+  showScopeRemarks: true,
+  showClientSignStamp: true,
+};
 
 const STANDARD_RMC_RATES: Record<string, number> = {
   'M10': 3600,
@@ -596,7 +614,12 @@ export const QuotationRMC: React.FC = () => {
   const [pumpRentPerShift, setPumpRentPerShift] = useState<number | string>(5000);
   const [pumpShifts, setPumpShifts] = useState<number | string>(1);
   const [applyGst, setApplyGst] = useState<boolean>(false);
-  const [remarks, setRemarks] = useState<string>('Valid for 15 days.');
+  const [remarks, setRemarks] = useState<string>('Scope: BILGI. Valid for 15 days.');
+
+  // Print Section Permissions
+  const [printPermissions, setPrintPermissions] = useState<QuotationPrintPermissions>(() => ({
+    ...DEFAULT_PRINT_PERMISSIONS,
+  }));
 
   // Editable, Deletable & Addable General Terms & Conditions
   const [termsList, setTermsList] = useState<TermConditionItem[]>(() => getDefaultTerms(false));
@@ -753,7 +776,6 @@ export const QuotationRMC: React.FC = () => {
       if (savedQuotes) {
         const parsed = JSON.parse(savedQuotes);
         if (Array.isArray(parsed)) {
-          // Strict site filter: only show quotations belonging to the active site
           const siteSpecificQuotes = parsed.filter(
             (q: RMCQuotation) =>
               (!q.projectSite && !q.clientName) ||
@@ -806,6 +828,7 @@ export const QuotationRMC: React.FC = () => {
     setTermsList(getDefaultTerms(false));
     setNewConditionTitle('');
     setNewConditionText('');
+    setPrintPermissions({ ...DEFAULT_PRINT_PERMISSIONS });
     const parsedM = loadStudioWorksForSite(siteKey);
 
     if (parsedM.length > 0) {
@@ -848,6 +871,10 @@ export const QuotationRMC: React.FC = () => {
           : term
       )
     );
+  };
+
+  const handlePermissionToggle = (key: keyof QuotationPrintPermissions) => {
+    setPrintPermissions(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
   // Handlers for multiple concrete grades
@@ -959,7 +986,6 @@ export const QuotationRMC: React.FC = () => {
     const combinedGradeLabel = Array.from(new Set(normalizedGrades.map(g => g.mixGrade))).join(' + ');
     const primaryGrade = normalizedGrades[0] || { mixGrade: 'M20', quantityM3: 0, unitRate: 4200 };
 
-    // Include any pending condition typed in the input even if user didn't click "+ Add" first
     const finalTermsList = [...termsList];
     if (newConditionText.trim()) {
       finalTermsList.push({
@@ -1000,6 +1026,7 @@ export const QuotationRMC: React.FC = () => {
         collectedMeasurementLines.length > 0
           ? collectedMeasurementLines
           : [{ element: 'Structural Works', dimensionText: siteDetails.projectSite || currentSiteKey, quantityM3: totalQtyNum }],
+      printPermissions: { ...printPermissions },
     };
 
     const updated = [newQuote, ...quotations];
@@ -1033,6 +1060,7 @@ export const QuotationRMC: React.FC = () => {
           remarks: newQuote.remarks || '',
           terms_list: newQuote.termsList || [],
           measurement_lines: newQuote.measurementLines || [],
+          print_permissions: newQuote.printPermissions || DEFAULT_PRINT_PERMISSIONS,
           raw_data: newQuote,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
@@ -1214,6 +1242,11 @@ export const QuotationRMC: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const perms: QuotationPrintPermissions = {
+      ...DEFAULT_PRINT_PERMISSIONS,
+      ...(q.printPermissions || {}),
+    };
+
     const companyContactNumbers = [compProfile.phonePrimary, compProfile.phoneSecondary]
       .map(n => String(n || '').trim())
       .filter(Boolean)
@@ -1233,7 +1266,6 @@ export const QuotationRMC: React.FC = () => {
     const isGstActive = Boolean(q.applyGst);
     const gst = isGstActive ? sub * 0.18 : 0;
 
-    // Build header GSTIN & Contact line based on whether GST is applied
     const headerGstinAndContact = [
       isGstActive ? `Company GSTIN: <strong>${compProfile.gstin}</strong>` : '',
       companyContactNumbers ? `Contact: <strong>${companyContactNumbers}</strong>` : ''
@@ -1299,7 +1331,38 @@ export const QuotationRMC: React.FC = () => {
         `
       : '';
 
-    const bottomMeasurementTableHtml = lines.length > 0 ? `
+    const gridHtml = `
+      <div class="grid">
+        ${perms.showClientBuyer ? `
+          <div>
+            <strong>TO (CLIENT / BUYER):</strong><br/>
+            <strong>${q.clientName}</strong><br/>
+            ${q.clientAddress}<br/>
+            ${isGstActive ? `GSTIN / Tax ID: ${q.clientGstin || '29UNREGISTERED'}<br/>` : ''}
+            ${q.clientPhone ? `Phone: <strong>${q.clientPhone}</strong>` : ''}
+          </div>
+        ` : ''}
+        <div>
+          <strong>SITE / CONCRETE SCOPE:</strong><br/>
+          Project: <strong>${q.projectSite}</strong><br/>
+          Scope: <strong>${q.workElementLabel || 'All Site Works'}</strong><br/>
+          Delivery Location: ${q.clientAddress}<br/>
+          HSN Code: 38245010
+        </div>
+      </div>
+    `;
+
+    const bankBoxHtml = perms.showBankAccount ? `
+      <div class="bank-box">
+        <strong>COMPANY REMITTANCE BANK ACCOUNT:</strong><br/>
+        Bank Name: <strong>${compProfile.bankName}</strong><br/>
+        Account Name: <strong>${compProfile.accountName}</strong><br/>
+        Account Number: <strong>${compProfile.accountNo}</strong><br/>
+        IFSC / Swift: <strong>${compProfile.ifscSwift}</strong> | Branch: ${compProfile.branch}
+      </div>
+    ` : '';
+
+    const bottomMeasurementTableHtml = perms.showMeasurementDetails && lines.length > 0 ? `
       <div style="margin-top:20px; page-break-inside:avoid;">
         <div style="font-size:10px; font-weight:bold; text-transform:uppercase; color:#0f172a; margin-bottom:6px; letter-spacing:0.4px;">
           Measurement Details
@@ -1359,6 +1422,17 @@ export const QuotationRMC: React.FC = () => {
         `
         : '';
 
+    const scopeRemarksHtml = perms.showScopeRemarks && cleanPrintRemarks
+      ? `<p style="margin-top:14px;font-size:10px;"><strong>Scope & Remarks:</strong> ${cleanPrintRemarks}</p>`
+      : '';
+
+    const signatureSectionHtml = `
+      <div style="margin-top:30px;display:flex;justify-content:${perms.showClientSignStamp ? 'space-between' : 'flex-end'};font-size:10px;">
+        ${perms.showClientSignStamp ? `<div style="border-top:1px dashed #64748b;width:180px;text-align:center;padding-top:4px;">Client Acceptance Sign & Stamp</div>` : ''}
+        <div style="border-top:1px dashed #64748b;width:180px;text-align:center;padding-top:4px;">For ${compProfile.name}</div>
+      </div>
+    `;
+
     win.document.write(`
       <html>
         <head>
@@ -1375,7 +1449,7 @@ export const QuotationRMC: React.FC = () => {
             table.commercial th { background: #0f172a; color: #fff; padding: 6px 8px; text-align: left; font-size: 9px; text-transform: uppercase; }
             table.commercial td { border: 1px solid #cbd5e1; padding: 6px 8px; font-size: 10px; vertical-align: top; }
             .right { text-align: right; }
-            .summary-section { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+            .summary-section { display: flex; justify-content: ${perms.showBankAccount ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
             .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 8px 10px; background: #f8fafc; font-size: 9.5px; line-height: 1.45; }
             .totals { width: 42%; border: 1px solid #cbd5e1; }
             .totals div { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid #cbd5e1; }
@@ -1402,22 +1476,7 @@ export const QuotationRMC: React.FC = () => {
             </div>
           </div>
 
-          <div class="grid">
-            <div>
-              <strong>TO (CLIENT / BUYER):</strong><br/>
-              <strong>${q.clientName}</strong><br/>
-              ${q.clientAddress}<br/>
-              ${isGstActive ? `GSTIN / Tax ID: ${q.clientGstin || '29UNREGISTERED'}<br/>` : ''}
-              ${q.clientPhone ? `Phone: <strong>${q.clientPhone}</strong>` : ''}
-            </div>
-            <div>
-              <strong>SITE / CONCRETE SCOPE:</strong><br/>
-              Project: <strong>${q.projectSite}</strong><br/>
-              Scope: <strong>${q.workElementLabel || 'All Site Works'}</strong><br/>
-              Delivery Location: ${q.clientAddress}<br/>
-              HSN Code: 38245010
-            </div>
-          </div>
+          ${gridHtml}
 
           <table class="commercial">
             <thead>
@@ -1436,13 +1495,7 @@ export const QuotationRMC: React.FC = () => {
           </table>
 
           <div class="summary-section">
-            <div class="bank-box">
-              <strong>COMPANY REMITTANCE BANK ACCOUNT:</strong><br/>
-              Bank Name: <strong>${compProfile.bankName}</strong><br/>
-              Account Name: <strong>${compProfile.accountName}</strong><br/>
-              Account Number: <strong>${compProfile.accountNo}</strong><br/>
-              IFSC / Swift: <strong>${compProfile.ifscSwift}</strong> | Branch: ${compProfile.branch}
-            </div>
+            ${bankBoxHtml}
             <div class="totals">
               <div><span>Estimated Subtotal:</span><span>₹${Math.round(sub).toLocaleString('en-IN')}</span></div>
               ${isGstActive ? `<div><span>GST (18%):</span><span>₹${Math.round(gst).toLocaleString('en-IN')}</span></div>` : ''}
@@ -1454,11 +1507,8 @@ export const QuotationRMC: React.FC = () => {
 
           ${generalTermsHtml}
 
-          <p style="margin-top:14px;font-size:10px;"><strong>Scope & Remarks:</strong> ${cleanPrintRemarks}</p>
-          <div style="margin-top:30px;display:flex;justify-content:space-between;font-size:10px;">
-            <div style="border-top:1px dashed #64748b;width:180px;text-align:center;padding-top:4px;">Client Acceptance Sign & Stamp</div>
-            <div style="border-top:1px dashed #64748b;width:180px;text-align:center;padding-top:4px;">For ${compProfile.name}</div>
-          </div>
+          ${scopeRemarksHtml}
+          ${signatureSectionHtml}
 
           <script>window.print();</script>
         </body>
@@ -1864,149 +1914,3 @@ export const QuotationRMC: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              <label className="flex items-center gap-2 cursor-pointer text-slate-300 font-bold">
-                <input
-                  type="checkbox"
-                  checked={applyGst}
-                  onChange={(e) => handleGstToggle(e.target.checked)}
-                  className="w-4 h-4 rounded text-blue-600"
-                />
-                <span>Include GST (18%) in Estimate</span>
-              </label>
-
-              <div>
-                <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1">Commercial Terms / Remarks</label>
-                <input
-                  type="text"
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-slate-200 outline-none font-sans"
-                />
-              </div>
-
-              {/* GENERAL TERMS & CONDITIONS MANAGER (ADD / DELETE SPECIFIC CONDITIONS) */}
-              <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-300 font-bold uppercase text-[10px]">
-                    General Terms & Conditions ({termsList.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleResetDefaultTerms}
-                    className="inline-flex items-center gap-1 text-[10px] text-cyan-400 hover:text-cyan-300 cursor-pointer font-bold"
-                    title="Restore all default terms"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Reset Defaults</span>
-                  </button>
-                </div>
-
-                {/* Active Conditions List with Delete Button per Item */}
-                {termsList.length > 0 ? (
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1 font-sans">
-                    {termsList.map((term) => (
-                      <div
-                        key={term.id}
-                        className="flex items-start justify-between gap-2 bg-[#0b1322] border border-[#17253e] p-2.5 rounded-xl text-[11px] text-slate-300"
-                      >
-                        <div className="leading-snug">
-                          {term.title && <strong className="text-white">{term.title}: </strong>}
-                          <span>{term.text}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCondition(term.id)}
-                          className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 shrink-0 cursor-pointer transition"
-                          title="Delete this condition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500 font-sans">
-                    No conditions selected. Add a new condition below or click Reset Defaults.
-                  </p>
-                )}
-
-                {/* Add New Condition Form Row */}
-                <div className="pt-2 border-t border-[#142033] space-y-2">
-                  <span className="text-[9px] font-bold uppercase text-amber-400 block">
-                    + Add New Condition
-                  </span>
-                  <div className="grid grid-cols-12 gap-2">
-                    <input
-                      type="text"
-                      value={newConditionTitle}
-                      onChange={(e) => setNewConditionTitle(e.target.value)}
-                      placeholder="Heading (e.g. Unloading)"
-                      className="col-span-4 px-2.5 py-2 bg-[#0b1322] border border-[#1b273d] rounded-lg text-white outline-none font-sans text-[11px]"
-                    />
-                    <input
-                      type="text"
-                      value={newConditionText}
-                      onChange={(e) => setNewConditionText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddCondition();
-                        }
-                      }}
-                      placeholder="Write condition details..."
-                      className="col-span-6 px-2.5 py-2 bg-[#0b1322] border border-[#1b273d] rounded-lg text-slate-200 outline-none font-sans text-[11px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddCondition}
-                      className="col-span-2 px-2 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-[10px] cursor-pointer transition flex items-center justify-center gap-1"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-1.5">
-                <div className="flex justify-between text-slate-400">
-                  <span>Estimated Subtotal:</span>
-                  <span>₹{Math.round(subtotal).toLocaleString('en-IN')}</span>
-                </div>
-                {applyGst && (
-                  <div className="flex justify-between text-slate-400">
-                    <span>GST (18%):</span>
-                    <span>₹{Math.round(gstAmount).toLocaleString('en-IN')}</span>
-                  </div>
-                )}
-                <div className="flex justify-between items-center pt-2 border-t border-[#1b273d] text-sm font-black text-emerald-400">
-                  <span>Estimated Grand Total:</span>
-                  <span>₹{grandTotal.toLocaleString('en-IN')}</span>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-2 border-t border-[#1b273d]">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-5 py-2.5 bg-[#070d1a] text-slate-300 font-bold rounded-xl cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer"
-                >
-                  Save & Issue Quotation
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-export default QuotationRMC;
