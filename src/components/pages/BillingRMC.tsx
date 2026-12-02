@@ -13,7 +13,8 @@ import {
   AlertTriangle,
   Phone,
   Wrench,
-  Percent
+  Percent,
+  ArrowUpDown
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -95,6 +96,45 @@ const formatDateDDMMYYYY = (dateStr: string) => {
     return `${parts[2]}-${parts[1]}-${parts[0]}`;
   }
   return dateStr;
+};
+
+const parseComparableDate = (dateStr?: string): number => {
+  if (!dateStr) return 0;
+  const clean = String(dateStr).trim();
+
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return new Date(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]) - 1,
+      Number(isoMatch[3])
+    ).getTime();
+  }
+
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return new Date(
+      Number(dmyMatch[3]),
+      Number(dmyMatch[2]) - 1,
+      Number(dmyMatch[1])
+    ).getTime();
+  }
+
+  const parsed = Date.parse(clean);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const sortInvoicesByDate = (
+  list: RMCInvoice[],
+  direction: 'desc' | 'asc' = 'desc'
+): RMCInvoice[] => {
+  return [...list].sort((a, b) => {
+    const diff = parseComparableDate(a.date) - parseComparableDate(b.date);
+    if (diff !== 0) {
+      return direction === 'desc' ? -diff : diff;
+    }
+    return String(b.invoiceNo || b.id || '').localeCompare(String(a.invoiceNo || a.id || ''));
+  });
 };
 
 const getCurrentMonthBounds = () => {
@@ -200,6 +240,7 @@ export const BillingRMC: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
   const [invoiceToDelete, setInvoiceToDelete] = useState<RMCInvoice | null>(null);
+  const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
 
   const monthBounds = getCurrentMonthBounds();
   const [fromDate, setFromDate] = useState<string>(monthBounds.start);
@@ -386,11 +427,14 @@ export const BillingRMC: React.FC = () => {
       localStorage.setItem(`concrete360_site_bulk_gst_${currentSiteKey}`, String(nextGstState));
     } catch {}
 
-    const updatedInvoices = invoices.map(inv => ({
-      ...inv,
-      applyGst: nextGstState,
-      grandTotal: computeInvoiceTotalWithGst(inv, nextGstState)
-    }));
+    const updatedInvoices = sortInvoicesByDate(
+      invoices.map(inv => ({
+        ...inv,
+        applyGst: nextGstState,
+        grandTotal: computeInvoiceTotalWithGst(inv, nextGstState)
+      })),
+      sortDirection
+    );
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
@@ -502,8 +546,9 @@ export const BillingRMC: React.FC = () => {
     if (savedInvoices) {
       const parsedI = JSON.parse(savedInvoices);
       if (Array.isArray(parsedI)) {
-        existingInvoices = parsedI;
-        setInvoices(parsedI);
+        const sortedI = sortInvoicesByDate(parsedI, sortDirection);
+        existingInvoices = sortedI;
+        setInvoices(sortedI);
       } else {
         setInvoices([]);
       }
@@ -600,16 +645,17 @@ export const BillingRMC: React.FC = () => {
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
-  }, [selectedWorkId, isModalOpen]);
+  }, [selectedWorkId, isModalOpen, sortDirection]);
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter(inv => {
+    const matching = invoices.filter(inv => {
       if (!inv.date) return true;
       if (fromDate && inv.date < fromDate) return false;
       if (toDate && inv.date > toDate) return false;
       return true;
     });
-  }, [invoices, fromDate, toDate]);
+    return sortInvoicesByDate(matching, sortDirection);
+  }, [invoices, fromDate, toDate, sortDirection]);
 
   const handleVehicleChange = (vNo: string) => {
     setSelectedVehicleNo(vNo);
@@ -1095,29 +1141,32 @@ export const BillingRMC: React.FC = () => {
       const oldVol = oldInv ? oldInv.volumeM3 : 0;
       const volDiff = finalVolume - oldVol;
 
-      const updatedInvoices = invoices.map(i => i.id === editingInvoiceId ? {
-        ...i,
-        clientName: siteDetails.clientName || i.clientName,
-        clientAddress: siteDetails.clientAddress || i.clientAddress,
-        clientGstin: siteDetails.clientGstin || i.clientGstin,
-        clientPhone: resolvedPhone || i.clientPhone || '',
-        paymentTerms: siteDetails.paymentTerms || i.paymentTerms,
-        projectSite: siteDetails.projectSite || i.projectSite,
-        siteAddress: siteDetails.siteAddress || i.siteAddress,
-        hsnCode: siteDetails.hsnCode || i.hsnCode,
-        mixGrade,
-        vehicleNo: finalVehicle,
-        volumeM3: finalVolume,
-        unitRate: finalRate,
-        discountType,
-        discountValue: Number(discountValue) || 0,
-        pumpType,
-        pumpRate: Number(pumpRate) || 0,
-        applyGst,
-        grandTotal: Math.round(grandTotal),
-        date: invoiceDate,
-        workElementId: selectedWorkId
-      } : i);
+      const updatedInvoices = sortInvoicesByDate(
+        invoices.map(i => i.id === editingInvoiceId ? {
+          ...i,
+          clientName: siteDetails.clientName || i.clientName,
+          clientAddress: siteDetails.clientAddress || i.clientAddress,
+          clientGstin: siteDetails.clientGstin || i.clientGstin,
+          clientPhone: resolvedPhone || i.clientPhone || '',
+          paymentTerms: siteDetails.paymentTerms || i.paymentTerms,
+          projectSite: siteDetails.projectSite || i.projectSite,
+          siteAddress: siteDetails.siteAddress || i.siteAddress,
+          hsnCode: siteDetails.hsnCode || i.hsnCode,
+          mixGrade,
+          vehicleNo: finalVehicle,
+          volumeM3: finalVolume,
+          unitRate: finalRate,
+          discountType,
+          discountValue: Number(discountValue) || 0,
+          pumpType,
+          pumpRate: Number(pumpRate) || 0,
+          applyGst,
+          grandTotal: Math.round(grandTotal),
+          date: invoiceDate,
+          workElementId: selectedWorkId
+        } : i),
+        sortDirection
+      );
 
       cloudStorage.runWithoutCloudQueue(() => {
         try {
@@ -1184,7 +1233,7 @@ export const BillingRMC: React.FC = () => {
         workElementId: selectedWorkId
       };
 
-      const updatedInvoices = [newInvoice, ...invoices];
+      const updatedInvoices = sortInvoicesByDate([newInvoice, ...invoices], sortDirection);
       cloudStorage.runWithoutCloudQueue(() => {
         try {
           localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
@@ -1233,7 +1282,10 @@ export const BillingRMC: React.FC = () => {
     const targetId = invoiceToDelete.id;
     const deletedVol = invoiceToDelete.volumeM3;
     const linkedBatchId = invoiceToDelete.sourceBatchId;
-    const updated = invoices.filter(i => i.id !== targetId);
+    const updated = sortInvoicesByDate(
+      invoices.filter(i => i.id !== targetId),
+      sortDirection
+    );
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
@@ -1355,8 +1407,19 @@ export const BillingRMC: React.FC = () => {
             />
           </div>
 
+          <button
+            type="button"
+            onClick={() => setSortDirection(prev => (prev === 'desc' ? 'asc' : 'desc'))}
+            className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-cyan-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            title="Toggle date sorting order"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-cyan-400" />
+            <span>{sortDirection === 'desc' ? 'Date: Newest First' : 'Date: Oldest First'}</span>
+          </button>
+
           {(fromDate || toDate) && (
             <button
+              type="button"
               onClick={() => {
                 const b = getCurrentMonthBounds();
                 setFromDate(b.start);
