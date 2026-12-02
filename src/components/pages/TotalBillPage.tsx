@@ -399,11 +399,8 @@ export const TotalBillPage: React.FC = () => {
     if (!printWindow) return;
 
     const invoiceRows = filteredItems.filter(item => item.type === 'INVOICE');
-    const isGstBill =
-      invoiceRows.length > 0
-        ? invoiceRows.some(inv => inv.applyGst !== false)
-        : true;
-    const isEstimatedDoc = invoiceRows.length > 0 && invoiceRows.every(inv => inv.applyGst === false);
+    const isNonGstReport = invoiceRows.some(inv => inv.applyGst === false);
+    const isGstBill = !isNonGstReport;
 
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
@@ -416,8 +413,8 @@ export const TotalBillPage: React.FC = () => {
       accountName: 'M/s MOHAMMED JAFAR BASHEER AHMED BILGI',
       accountNo: '9449817122',
       accountNumber: '9449817122',
-      ifscSwift: 'KKBK0008324',
-      ifsc: 'KKBK0008324',
+      ifscSwift: 'KKBK0008234',
+      ifsc: 'KKBK0008234',
       branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101',
       nonGstBankName: '',
       nonGstAccountName: '',
@@ -450,27 +447,43 @@ export const TotalBillPage: React.FC = () => {
         nonGstBankName:
           parsedP.nonGstBankName ||
           parsedP.non_gst_bank_name ||
+          parsedP.nonGstBank ||
           parsedNonGst.nonGstBankName ||
+          parsedNonGst.bankName ||
           '',
         nonGstAccountName:
           parsedP.nonGstAccountName ||
           parsedP.non_gst_account_name ||
+          parsedP.nonGstAccountHolder ||
+          parsedP.non_gst_account_holder ||
           parsedNonGst.nonGstAccountName ||
+          parsedNonGst.accountName ||
           '',
         nonGstAccountNo:
           parsedP.nonGstAccountNo ||
           parsedP.non_gst_account_no ||
+          parsedP.nonGstAccountNumber ||
+          parsedP.non_gst_account_number ||
           parsedNonGst.nonGstAccountNo ||
+          parsedNonGst.accountNo ||
+          parsedNonGst.accountNumber ||
           '',
         nonGstIfscSwift:
           parsedP.nonGstIfscSwift ||
           parsedP.non_gst_ifsc_swift ||
+          parsedP.nonGstIfsc ||
+          parsedP.non_gst_ifsc ||
           parsedNonGst.nonGstIfscSwift ||
+          parsedNonGst.ifscSwift ||
+          parsedNonGst.ifsc ||
           '',
         nonGstBranch:
           parsedP.nonGstBranch ||
           parsedP.non_gst_branch ||
+          parsedP.nonGstBranchLocation ||
+          parsedP.non_gst_branch_location ||
           parsedNonGst.nonGstBranch ||
+          parsedNonGst.branch ||
           ''
       };
     } catch {}
@@ -510,7 +523,7 @@ export const TotalBillPage: React.FC = () => {
     printWindow.document.write(`
       <html>
         <head>
-          <title>${isEstimatedDoc ? 'ESTIMATED ' : ''}TOTAL BILL & SITE SUMMARY - ${currentSiteKey}</title>
+          <title>${isNonGstReport ? 'ESTIMATED ' : ''}TOTAL BILL & SITE SUMMARY - ${currentSiteKey}</title>
           <style>
             @page {
               size: auto;
@@ -543,7 +556,7 @@ export const TotalBillPage: React.FC = () => {
           <div class="top-header">
             <div class="brand">
               <h1>${compProfile.name}</h1>
-              ${isEstimatedDoc ? `<div class="doc-badge">ESTIMATED</div>` : ''}
+              ${isNonGstReport ? `<div class="doc-badge">ESTIMATED</div>` : ''}
               <p>${compProfile.division}<br/>
               Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
             </div>
@@ -566,7 +579,6 @@ export const TotalBillPage: React.FC = () => {
             </div>
           </div>
 
-          <!-- PRIMARY FINANCIAL LEDGER TABLE -->
           <table>
             <thead>
               <tr>
@@ -610,7 +622,7 @@ export const TotalBillPage: React.FC = () => {
 
             <div class="totals-box">
               <div class="totals-row"><span>Total Concrete Volume:</span><span>${totalVolDelivered.toFixed(2)} m³</span></div>
-              <div class="totals-row" style="font-weight: bold; background: #f1f5f9; color: #0f172a; font-size: 11px;"><span>${isEstimatedDoc ? 'ESTIMATED ' : ''}TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
+              <div class="totals-row" style="font-weight: bold; background: #f1f5f9; color: #0f172a; font-size: 11px;"><span>${isNonGstReport ? 'ESTIMATED ' : ''}TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
             </div>
           </div>
 
