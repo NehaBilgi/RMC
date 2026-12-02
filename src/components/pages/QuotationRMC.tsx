@@ -38,7 +38,9 @@ export interface TermConditionItem {
 
 export interface QuotationPrintPermissions {
   showClientBuyer: boolean;
+  showSiteConcreteScope: boolean;
   showBankAccount: boolean;
+  showEstimatedGrandTotal: boolean;
   showMeasurementDetails: boolean;
   showScopeRemarks: boolean;
   showClientSignStamp: boolean;
@@ -113,7 +115,9 @@ interface RMCQuotation {
 
 const DEFAULT_PRINT_PERMISSIONS: QuotationPrintPermissions = {
   showClientBuyer: true,
+  showSiteConcreteScope: true,
   showBankAccount: true,
+  showEstimatedGrandTotal: true,
   showMeasurementDetails: true,
   showScopeRemarks: true,
   showClientSignStamp: true,
@@ -1397,26 +1401,39 @@ export const QuotationRMC: React.FC = () => {
         `
       : '';
 
-    const gridHtml = `
-      <div class="grid">
-        ${perms.showClientBuyer ? `
+    const siteScopeBlockHtml = perms.showSiteConcreteScope
+      ? `
           <div>
-            <strong>TO (CLIENT / BUYER):</strong><br/>
-            <strong>${q.clientName}</strong><br/>
-            ${q.clientAddress}<br/>
-            ${isGstActive ? `GSTIN / Tax ID: ${q.clientGstin || '29UNREGISTERED'}<br/>` : ''}
-            ${q.clientPhone ? `Phone: <strong>${q.clientPhone}</strong>` : ''}
+            <strong>SITE / CONCRETE SCOPE:</strong><br/>
+            Project: <strong>${q.projectSite}</strong><br/>
+            Scope: <strong>${q.workElementLabel || 'All Site Works'}</strong><br/>
+            Delivery Location: ${q.clientAddress}<br/>
+            HSN Code: 38245010
           </div>
-        ` : ''}
-        <div>
-          <strong>SITE / CONCRETE SCOPE:</strong><br/>
-          Project: <strong>${q.projectSite}</strong><br/>
-          Scope: <strong>${q.workElementLabel || 'All Site Works'}</strong><br/>
-          Delivery Location: ${q.clientAddress}<br/>
-          HSN Code: 38245010
-        </div>
-      </div>
-    `;
+        `
+      : '';
+
+    const gridHtml =
+      perms.showClientBuyer || perms.showSiteConcreteScope
+        ? `
+          <div class="grid">
+            ${
+              perms.showClientBuyer
+                ? `
+                  <div>
+                    <strong>TO (CLIENT / BUYER):</strong><br/>
+                    <strong>${q.clientName}</strong><br/>
+                    ${q.clientAddress}<br/>
+                    ${isGstActive ? `GSTIN / Tax ID: ${q.clientGstin || '29UNREGISTERED'}<br/>` : ''}
+                    ${q.clientPhone ? `Phone: <strong>${q.clientPhone}</strong>` : ''}
+                  </div>
+                `
+                : ''
+            }
+            ${siteScopeBlockHtml}
+          </div>
+        `
+        : '';
 
     const bankBoxHtml = perms.showBankAccount ? `
       <div class="bank-box">
@@ -1565,7 +1582,7 @@ export const QuotationRMC: React.FC = () => {
             <div class="totals">
               <div><span>Estimated Subtotal:</span><span>₹${Math.round(sub).toLocaleString('en-IN')}</span></div>
               ${isGstActive ? `<div><span>GST (18%):</span><span>₹${Math.round(gst).toLocaleString('en-IN')}</span></div>` : ''}
-              <div><span>ESTIMATED GRAND TOTAL:</span><span>₹${q.grandTotal.toLocaleString('en-IN')}</span></div>
+              ${perms.showEstimatedGrandTotal ? `<div><span>ESTIMATED GRAND TOTAL:</span><span>₹${q.grandTotal.toLocaleString('en-IN')}</span></div>` : ''}
             </div>
           </div>
 
@@ -2023,11 +2040,31 @@ export const QuotationRMC: React.FC = () => {
                   <label className="flex items-center gap-2 cursor-pointer text-slate-200 bg-[#0b1322] border border-[#17253e] px-2.5 py-2 rounded-xl">
                     <input
                       type="checkbox"
+                      checked={printPermissions.showSiteConcreteScope}
+                      onChange={() => handlePermissionToggle('showSiteConcreteScope')}
+                      className="w-3.5 h-3.5 rounded text-blue-600"
+                    />
+                    <span>SITE / CONCRETE SCOPE</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-slate-200 bg-[#0b1322] border border-[#17253e] px-2.5 py-2 rounded-xl">
+                    <input
+                      type="checkbox"
                       checked={printPermissions.showBankAccount}
                       onChange={() => handlePermissionToggle('showBankAccount')}
                       className="w-3.5 h-3.5 rounded text-blue-600"
                     />
                     <span>COMPANY REMITTANCE BANK ACCOUNT</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-slate-200 bg-[#0b1322] border border-[#17253e] px-2.5 py-2 rounded-xl">
+                    <input
+                      type="checkbox"
+                      checked={printPermissions.showEstimatedGrandTotal}
+                      onChange={() => handlePermissionToggle('showEstimatedGrandTotal')}
+                      className="w-3.5 h-3.5 rounded text-blue-600"
+                    />
+                    <span>ESTIMATED GRAND TOTAL</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer text-slate-200 bg-[#0b1322] border border-[#17253e] px-2.5 py-2 rounded-xl">
