@@ -11,7 +11,8 @@ import {
   Filter,
   Layers,
   RotateCcw,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Pencil
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -130,6 +131,9 @@ const STANDARD_RMC_RATES: Record<string, number> = {
   'M50': 6500
 };
 
+const QUOTES_PREFIX = 'concrete360_site_quotations_';
+const QUOTES_BACKUP_PREFIX = 'concrete360_site_quotations_backup_';
+
 const getDefaultTerms = (isGstIncluded: boolean): TermConditionItem[] => [
   {
     id: 'term-measurement',
@@ -175,6 +179,50 @@ const extractCleanSiteName = (name: string): string => {
   let clean = String(name).trim();
   if (clean.includes('(')) clean = clean.split('(')[0].trim();
   return clean.toUpperCase();
+};
+
+const saveQuotationsForSite = (siteKey: string, list: RMCQuotation[]) => {
+  const cleanKey = extractCleanSiteName(siteKey);
+  if (!cleanKey) return;
+  const serialized = JSON.stringify(list);
+  localStorage.setItem(`${QUOTES_PREFIX}${cleanKey}`, serialized);
+  localStorage.setItem(`${QUOTES_BACKUP_PREFIX}${cleanKey}`, serialized);
+};
+
+const readQuotationsForSite = (siteKey: string): RMCQuotation[] => {
+  const cleanKey = extractCleanSiteName(siteKey);
+  if (!cleanKey) return [];
+
+  let primary: RMCQuotation[] = [];
+  let backup: RMCQuotation[] = [];
+
+  try {
+    const raw = localStorage.getItem(`${QUOTES_PREFIX}${cleanKey}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) primary = parsed;
+    }
+  } catch {}
+
+  try {
+    const bRaw = localStorage.getItem(`${QUOTES_BACKUP_PREFIX}${cleanKey}`);
+    if (bRaw) {
+      const parsed = JSON.parse(bRaw);
+      if (Array.isArray(parsed)) backup = parsed;
+    }
+  } catch {}
+
+  if (backup.length > primary.length) {
+    const mergedMap = new Map<string, RMCQuotation>();
+    [...primary, ...backup].forEach((q) => {
+      if (q?.id) mergedMap.set(String(q.id), q);
+    });
+    const restored = Array.from(mergedMap.values());
+    localStorage.setItem(`${QUOTES_PREFIX}${cleanKey}`, JSON.stringify(restored));
+    return restored;
+  }
+
+  return primary;
 };
 
 const formatDateDDMMYYYY = (dateStr: string) => {
@@ -586,6 +634,7 @@ export const QuotationRMC: React.FC = () => {
   const [quotations, setQuotations] = useState<RMCQuotation[]>([]);
   const [measurementItems, setMeasurementItems] = useState<StudioWorkEntry[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingQuote, setEditingQuote] = useState<RMCQuotation | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [siteDetails, setSiteDetails] = useState({
@@ -610,7 +659,7 @@ export const QuotationRMC: React.FC = () => {
   ]);
 
   const [wastagePercent, setWastagePercent] = useState<number | string>(0);
-  const [includePump, setIncludePump] = useState<boolean>(true);
+  const [includePump, setIncludePump] = useState<boolean>(false);
   const [pumpRentPerShift, setPumpRentPerShift] = useState<number | string>(5000);
   const [pumpShifts, setPumpShifts] = useState<number | string>(1);
   const [applyGst, setApplyGst] = useState<boolean>(false);
@@ -772,20 +821,15 @@ export const QuotationRMC: React.FC = () => {
       const loadedMeasurements = loadStudioWorksForSite(siteKey);
       setMeasurementItems(loadedMeasurements);
 
-      const savedQuotes = localStorage.getItem(`concrete360_site_quotations_${siteKey}`);
-      if (savedQuotes) {
-        const parsed = JSON.parse(savedQuotes);
-        if (Array.isArray(parsed)) {
-          const siteSpecificQuotes = parsed.filter(
-            (q: RMCQuotation) =>
-              (!q.projectSite && !q.clientName) ||
-              extractCleanSiteName(q.projectSite) === siteKey ||
-              extractCleanSiteName(q.clientName) === siteKey
-          );
-          setQuotations(siteSpecificQuotes);
-        } else {
-          setQuotations([]);
-        }
+      const savedQuotes = readQuotationsForSite(siteKey);
+      if (savedQuotes.length > 0) {
+        const siteSpecificQuotes = savedQuotes.filter(
+          (q: RMCQuotation) =>
+            (!q.projectSite && !q.clientName) ||
+            extractCleanSiteName(q.projectSite) === siteKey ||
+            extractCleanSiteName(q.clientName) === siteKey
+        );
+        setQuotations(siteSpecificQuotes);
       } else {
         setQuotations([]);
       }
@@ -795,7 +839,6 @@ export const QuotationRMC: React.FC = () => {
   };
 
   useEffect(() => {
-    void cloudStorage.pullFromCloud();
     loadSiteAndQuotes();
 
     const handleSiteSwitch = (e?: any) => {
@@ -807,14 +850,12 @@ export const QuotationRMC: React.FC = () => {
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_measurement_updated', handleSync);
     window.addEventListener('concrete360_quotations_updated', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_measurement_updated', handleSync);
       window.removeEventListener('concrete360_quotations_updated', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -823,7 +864,15 @@ export const QuotationRMC: React.FC = () => {
   const handleOpenCreateModal = () => {
     const siteKey = getActiveSiteKey();
     loadSiteAndQuotes(siteKey);
+    setEditingQuote(null);
     setSelectedWorkId('ALL');
+    setQuoteDate(new Date().toISOString().split('T')[0]);
+    const nextValid = new Date();
+    nextValid.setDate(nextValid.getDate() + 15);
+    setValidUntil(nextValid.toISOString().split('T')[0]);
+    setIncludePump(false);
+    setPumpRentPerShift(5000);
+    setPumpShifts(1);
     setApplyGst(false);
     setTermsList(getDefaultTerms(false));
     setNewConditionTitle('');
@@ -840,6 +889,40 @@ export const QuotationRMC: React.FC = () => {
       ]);
       setRemarks(`Scope: ${siteKey}. Valid for 15 days.`);
     }
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (q: RMCQuotation) => {
+    setEditingQuote(q);
+    setSelectedWorkId(q.workElementId || 'ALL');
+    setQuoteDate(q.date || new Date().toISOString().split('T')[0]);
+    setValidUntil(q.validUntil || new Date().toISOString().split('T')[0]);
+
+    const existingGrades =
+      q.gradeItems && q.gradeItems.length > 0
+        ? q.gradeItems.map((g, i) => ({
+            id: `GRADE-EDIT-${i}-${Date.now()}`,
+            mixGrade: g.mixGrade,
+            quantityM3: g.quantityM3,
+            unitRate: g.unitRate,
+          }))
+        : [{ id: `GRADE-EDIT-0-${Date.now()}`, mixGrade: q.mixGrade || 'M20', quantityM3: q.estimatedQtyM3, unitRate: q.unitRate }];
+
+    setGradeItems(existingGrades);
+    setWastagePercent(q.wastagePercent ?? 0);
+    setIncludePump(Boolean(q.includePump));
+    setPumpRentPerShift(q.pumpRentPerShift ?? 5000);
+    setPumpShifts(q.pumpShifts ?? 1);
+    const gstVal = Boolean(q.applyGst);
+    setApplyGst(gstVal);
+    setRemarks(q.remarks || `Scope: ${currentSiteKey}. Valid for 15 days.`);
+    setTermsList(q.termsList && q.termsList.length > 0 ? [...q.termsList] : getDefaultTerms(gstVal));
+    setNewConditionTitle('');
+    setNewConditionText('');
+    setPrintPermissions({
+      ...DEFAULT_PRINT_PERMISSIONS,
+      ...(q.printPermissions || {}),
+    });
     setIsModalOpen(true);
   };
 
@@ -886,7 +969,7 @@ export const QuotationRMC: React.FC = () => {
       {
         id: `GRADE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         mixGrade: nextGrade,
-        quantityM3: 5,
+        quantityM3: 1,
         unitRate: resolveGradeCatalogRate(nextGrade),
       },
     ]);
@@ -974,6 +1057,9 @@ export const QuotationRMC: React.FC = () => {
   const handleCreateQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const targetSiteKey = extractCleanSiteName(currentSiteKey || getActiveSiteKey());
+    if (!targetSiteKey) return;
+
     const idx = selectedWorkId !== 'ALL' ? measurementItems.findIndex(it => it.id === selectedWorkId) : -1;
     const selectedItemObj = idx >= 0 ? measurementItems[idx] : null;
 
@@ -995,16 +1081,16 @@ export const QuotationRMC: React.FC = () => {
       });
     }
 
-    const newQuote: RMCQuotation = {
-      id: `QT-${Date.now()}`,
-      quoteNo: `QT-2026-${Math.floor(100 + Math.random() * 900)}`,
+    const quoteRecord: RMCQuotation = {
+      id: editingQuote ? editingQuote.id : `QT-${Date.now()}`,
+      quoteNo: editingQuote ? editingQuote.quoteNo : `QT-2026-${Math.floor(100 + Math.random() * 900)}`,
       date: quoteDate,
       validUntil,
-      clientName: siteDetails.clientName || currentSiteKey,
+      clientName: siteDetails.clientName || targetSiteKey,
       clientAddress: siteDetails.clientAddress || 'Ainapur Site',
       clientGstin: siteDetails.clientGstin || '29UNREGISTERED',
       clientPhone: siteDetails.clientPhone,
-      projectSite: siteDetails.projectSite || currentSiteKey,
+      projectSite: siteDetails.projectSite || targetSiteKey,
       workElementId: selectedWorkId,
       workElementLabel: selectedItemObj ? resolveWorkLabel(selectedItemObj, idx) : 'All Site Structural Works',
       mixGrade: combinedGradeLabel,
@@ -1019,59 +1105,67 @@ export const QuotationRMC: React.FC = () => {
       pumpShifts: Number(pumpShifts) || 1,
       applyGst,
       grandTotal,
-      status: 'SENT',
+      status: editingQuote ? editingQuote.status : 'SENT',
       remarks,
       termsList: finalTermsList,
       measurementLines:
         collectedMeasurementLines.length > 0
           ? collectedMeasurementLines
-          : [{ element: 'Structural Works', dimensionText: siteDetails.projectSite || currentSiteKey, quantityM3: totalQtyNum }],
+          : [{ element: 'Structural Works', dimensionText: siteDetails.projectSite || targetSiteKey, quantityM3: totalQtyNum }],
       printPermissions: { ...printPermissions },
     };
 
-    const updated = [newQuote, ...quotations];
+    const currentSaved = readQuotationsForSite(targetSiteKey);
+    const updated = editingQuote
+      ? currentSaved.map(item => (item.id === editingQuote.id ? quoteRecord : item))
+      : [quoteRecord, ...currentSaved];
+
     setQuotations(updated);
     cloudStorage.runWithoutCloudQueue(() => {
-      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+      saveQuotationsForSite(targetSiteKey, updated);
     });
 
     if (supabase) {
       try {
         await (supabase as any).from('quotations').upsert({
-          id: newQuote.id,
-          quote_no: newQuote.quoteNo,
-          site_name: currentSiteKey,
-          date: newQuote.date,
-          valid_until: newQuote.validUntil || '',
-          client_name: newQuote.clientName,
-          client_address: newQuote.clientAddress,
-          client_gstin: newQuote.clientGstin,
-          client_phone: newQuote.clientPhone || '',
-          mix_grade: newQuote.mixGrade,
-          grade_items: newQuote.gradeItems || [],
-          estimated_qty_m3: newQuote.estimatedQtyM3,
-          unit_rate: newQuote.unitRate,
-          include_pump: newQuote.includePump,
-          pump_rent_per_shift: newQuote.pumpRentPerShift,
-          pump_shifts: newQuote.pumpShifts,
-          apply_gst: newQuote.applyGst,
-          grand_total: newQuote.grandTotal,
-          status: newQuote.status,
-          remarks: newQuote.remarks || '',
-          terms_list: newQuote.termsList || [],
-          measurement_lines: newQuote.measurementLines || [],
-          print_permissions: newQuote.printPermissions || DEFAULT_PRINT_PERMISSIONS,
-          raw_data: newQuote,
+          id: quoteRecord.id,
+          quote_no: quoteRecord.quoteNo,
+          site_name: targetSiteKey,
+          date: quoteRecord.date,
+          valid_until: quoteRecord.validUntil || '',
+          client_name: quoteRecord.clientName,
+          client_address: quoteRecord.clientAddress,
+          client_gstin: quoteRecord.clientGstin,
+          client_phone: quoteRecord.clientPhone || '',
+          mix_grade: quoteRecord.mixGrade,
+          grade_items: quoteRecord.gradeItems || [],
+          estimated_qty_m3: quoteRecord.estimatedQtyM3,
+          unit_rate: quoteRecord.unitRate,
+          include_pump: quoteRecord.includePump,
+          pump_rent_per_shift: quoteRecord.pumpRentPerShift,
+          pump_shifts: quoteRecord.pumpShifts,
+          apply_gst: quoteRecord.applyGst,
+          grand_total: quoteRecord.grandTotal,
+          status: quoteRecord.status,
+          remarks: quoteRecord.remarks || '',
+          terms_list: quoteRecord.termsList || [],
+          measurement_lines: quoteRecord.measurementLines || [],
+          print_permissions: quoteRecord.printPermissions || DEFAULT_PRINT_PERMISSIONS,
+          raw_data: quoteRecord,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
-        await cloudStorage.pullFromCloud();
       } catch (err) {
         console.warn('[QuotationRMC] Supabase quotation upsert warning:', err);
       }
     }
 
+    setEditingQuote(null);
     setIsModalOpen(false);
-    setToastMsg(`Quotation ${newQuote.quoteNo} created for ${currentSiteKey}!`);
+    setToastMsg(
+      editingQuote
+        ? `Quotation ${quoteRecord.quoteNo} updated for ${targetSiteKey}!`
+        : `Quotation ${quoteRecord.quoteNo} created for ${targetSiteKey}!`
+    );
     setTimeout(() => setToastMsg(null), 3500);
   };
 
@@ -1113,7 +1207,7 @@ export const QuotationRMC: React.FC = () => {
 
     cloudStorage.runWithoutCloudQueue(() => {
       localStorage.setItem(invKey, JSON.stringify(updatedInvoices));
-      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updatedQuotes));
+      saveQuotationsForSite(currentSiteKey, updatedQuotes);
     });
     window.dispatchEvent(new CustomEvent('concrete360_invoices_updated', { detail: { siteKey: currentSiteKey } }));
     setQuotations(updatedQuotes);
@@ -1143,7 +1237,6 @@ export const QuotationRMC: React.FC = () => {
           raw_data: convertedQuote,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
-        await cloudStorage.pullFromCloud();
       } catch {}
     }
 
@@ -1156,12 +1249,11 @@ export const QuotationRMC: React.FC = () => {
     const updated = quotations.filter(q => q.id !== id);
     setQuotations(updated);
     cloudStorage.runWithoutCloudQueue(() => {
-      localStorage.setItem(`concrete360_site_quotations_${currentSiteKey}`, JSON.stringify(updated));
+      saveQuotationsForSite(currentSiteKey, updated);
     });
     if (supabase) {
       try {
         await (supabase as any).from('quotations').delete().eq('id', id);
-        await cloudStorage.pullFromCloud();
       } catch (err) {
         console.warn('[QuotationRMC] Supabase quotation delete warning:', err);
       }
@@ -1211,32 +1303,6 @@ export const QuotationRMC: React.FC = () => {
         ifscSwift: parsedP.ifscSwift || parsedP.ifsc_swift || compProfile.ifscSwift,
         branch: parsedP.branch || compProfile.branch
       };
-
-      if (!savedProf && supabase) {
-        const { data } = await (supabase as any)
-          .from('company_profile')
-          .select('*')
-          .eq('id', 'primary_company')
-          .maybeSingle();
-
-        if (data) {
-          compProfile = {
-            ...compProfile,
-            name: data.name || compProfile.name,
-            gstin: data.gstin || compProfile.gstin,
-            address: data.address || compProfile.address,
-            division: data.division || compProfile.division,
-            phonePrimary: data.phone_primary || compProfile.phonePrimary,
-            phoneSecondary: data.phone_secondary || compProfile.phoneSecondary,
-            bankName: data.bank_name || compProfile.bankName,
-            accountName: data.account_name || compProfile.accountName,
-            accountNo: data.account_no || compProfile.accountNo,
-            ifscSwift: data.ifsc_swift || compProfile.ifscSwift,
-            branch: data.branch || compProfile.branch
-          };
-          localStorage.setItem('concrete360_company_profile', JSON.stringify(compProfile));
-        }
-      }
     } catch {}
 
     const win = window.open('', '_blank');
@@ -1660,6 +1726,14 @@ export const QuotationRMC: React.FC = () => {
                           </button>
                         )}
                         <button
+                          onClick={() => handleOpenEditModal(q)}
+                          className="text-slate-400 hover:text-amber-400 p-1 transition cursor-pointer"
+                          title="Edit Quotation"
+                          aria-label={`Edit ${q.quoteNo}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => void handlePrintQuotation(q)}
                           className="text-slate-400 hover:text-cyan-400 p-1 transition cursor-pointer"
                           title="Print Commercial Quotation"
@@ -1683,7 +1757,7 @@ export const QuotationRMC: React.FC = () => {
         </div>
       </div>
 
-      {/* Create Quotation Modal */}
+      {/* Create / Edit Quotation Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-lg shadow-2xl p-6 space-y-5 font-mono max-h-[92vh] overflow-y-auto">
@@ -1694,7 +1768,7 @@ export const QuotationRMC: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-white uppercase tracking-wider font-sans">
-                    NEW RMC ESTIMATE / QUOTATION
+                    {editingQuote ? `EDIT ESTIMATE / QUOTATION (${editingQuote.quoteNo})` : 'NEW RMC ESTIMATE / QUOTATION'}
                   </h3>
                   <p className="text-[11px] text-cyan-400">
                     Client: <strong className="text-white">{siteDetails.clientName || currentSiteKey}</strong>
@@ -1703,7 +1777,10 @@ export const QuotationRMC: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setEditingQuote(null);
+                  setIsModalOpen(false);
+                }}
                 className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -2080,7 +2157,7 @@ export const QuotationRMC: React.FC = () => {
               <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-1.5">
                 <div className="flex justify-between text-slate-400">
                   <span>Estimated Subtotal:</span>
-                  <span>₹{Math.round(subtotal).toLocaleString('en-IN')}</span>
+                  <span className="text-white font-bold">₹{Math.round(subtotal).toLocaleString('en-IN')}</span>
                 </div>
                 {applyGst && (
                   <div className="flex justify-between text-slate-400">
@@ -2089,7 +2166,7 @@ export const QuotationRMC: React.FC = () => {
                   </div>
                 )}
                 <div className="flex justify-between items-center pt-2 border-t border-[#1b273d] text-sm font-black text-emerald-400">
-                  <span>Estimated Grand Total:</span>
+                  <span>ESTIMATED GRAND TOTAL:</span>
                   <span>₹{grandTotal.toLocaleString('en-IN')}</span>
                 </div>
               </div>
@@ -2097,7 +2174,10 @@ export const QuotationRMC: React.FC = () => {
               <div className="flex justify-end gap-3 pt-2 border-t border-[#1b273d]">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setEditingQuote(null);
+                    setIsModalOpen(false);
+                  }}
                   className="px-5 py-2.5 bg-[#070d1a] text-slate-300 font-bold rounded-xl cursor-pointer"
                 >
                   Cancel
@@ -2106,7 +2186,7 @@ export const QuotationRMC: React.FC = () => {
                   type="submit"
                   className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer"
                 >
-                  Save & Issue Quotation
+                  {editingQuote ? 'Update Quotation' : 'Save & Issue Quotation'}
                 </button>
               </div>
             </form>
