@@ -12,11 +12,23 @@ import {
   ChevronDown,
   ChevronUp,
   BookOpen,
+  Wallet,
+  X,
+  Check,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 
+type PaymentStatusType = 'CLEARED' | 'HALF_PAID' | 'PENDING';
+
+interface PaymentRecord {
+  paidAmount: number;
+  status: PaymentStatusType;
+  updatedAt?: string;
+}
+
 interface BillDispatchItem {
   id: string;
+  siteKey: string;
   invoiceNo: string;
   date: string;
   siteName: string;
@@ -31,6 +43,9 @@ interface BillDispatchItem {
   pumpRate?: number;
   applyGst?: boolean;
   grandTotal: number;
+  paidAmount: number;
+  balanceAmount: number;
+  paymentStatus: PaymentStatusType;
 }
 
 interface ClientLedgerAccount {
@@ -40,6 +55,8 @@ interface ClientLedgerAccount {
   totalLoads: number;
   totalVolumeM3: number;
   totalBilledAmount: number;
+  totalPaidAmount: number;
+  totalBalanceAmount: number;
   gradesUsed: string[];
   lastDispatchDate: string;
   bills: BillDispatchItem[];
@@ -47,8 +64,45 @@ interface ClientLedgerAccount {
 
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
-  const parts = dateStr.split('-');
-  return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : dateStr;
+  const clean = String(dateStr).trim();
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return `${Number(isoMatch[3])}-${Number(isoMatch[2])}-${isoMatch[1]}`;
+  }
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return `${Number(dmyMatch[1])}-${Number(dmyMatch[2])}-${dmyMatch[3]}`;
+  }
+  return dateStr;
+};
+
+const resolvePaymentState = (
+  grandTotal: number,
+  saved?: PaymentRecord
+): { paidAmount: number; balanceAmount: number; paymentStatus: PaymentStatusType } => {
+  const total = Math.max(0, Math.round(Number(grandTotal) || 0));
+  if (!saved) {
+    return { paidAmount: 0, balanceAmount: total, paymentStatus: 'PENDING' };
+  }
+
+  if (saved.status === 'CLEARED') {
+    return { paidAmount: total, balanceAmount: 0, paymentStatus: 'CLEARED' };
+  }
+
+  const paid = Math.min(Math.max(0, Math.round(Number(saved.paidAmount) || 0)), total);
+  const balance = Math.max(0, total - paid);
+
+  if (paid <= 0) {
+    return { paidAmount: 0, balanceAmount: total, paymentStatus: 'PENDING' };
+  }
+  if (balance <= 0) {
+    return { paidAmount: total, balanceAmount: 0, paymentStatus: 'CLEARED' };
+  }
+  return {
+    paidAmount: paid,
+    balanceAmount: balance,
+    paymentStatus: 'HALF_PAID',
+  };
 };
 
 const computeBillBreakdown = (inv: any) => {
@@ -88,6 +142,11 @@ export const TotalWorkDonePage: React.FC = () => {
   const [expandedAccountKey, setExpandedAccountKey] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
+  // Payment modal state
+  const [editingBill, setEditingBill] = useState<BillDispatchItem | null>(null);
+  const [draftPaid, setDraftPaid] = useState<string>('0');
+  const [draftStatus, setDraftStatus] = useState<PaymentStatusType>('PENDING');
+
   useEffect(() => {
     void cloudStorage.pullFromCloud();
     const handleSync = () => setRefreshTick((t) => t + 1);
@@ -114,18 +173,27 @@ export const TotalWorkDonePage: React.FC = () => {
           const siteKey = key.replace('concrete360_site_invoices_', '').trim().toUpperCase();
           const invoices = JSON.parse(localStorage.getItem(key) || '[]');
 
+          let paymentMap: Record<string, PaymentRecord> = {};
+          try {
+            const payRaw = localStorage.getItem(`concrete360_site_payments_${siteKey}`);
+            if (payRaw) paymentMap = JSON.parse(payRaw) || {};
+          } catch {}
+
           if (Array.isArray(invoices)) {
             invoices.forEach((inv: any, idx: number) => {
               if (fromDate && inv.date && inv.date < fromDate) return;
               if (toDate && inv.date && inv.date > toDate) return;
 
+              const billId = String(inv.id || `${siteKey}-${idx}`);
               const clientLabel = String(inv.clientName || siteKey).trim();
               const ledgerKey = clientLabel.toUpperCase();
               const grade = String(inv.mixGrade || 'M25').toUpperCase();
               const calc = computeBillBreakdown(inv);
+              const pay = resolvePaymentState(calc.total, paymentMap[billId]);
 
               const billItem: BillDispatchItem = {
-                id: String(inv.id || `${siteKey}-${idx}`),
+                id: billId,
+                siteKey,
                 invoiceNo: String(inv.invoiceNo || `INV-${idx + 1}`),
                 date: String(inv.date || ''),
                 siteName: String(inv.projectSite || siteKey).trim(),
@@ -140,6 +208,9 @@ export const TotalWorkDonePage: React.FC = () => {
                 pumpRate: Number(inv.pumpRate) || 0,
                 applyGst: calc.gstEnabled,
                 grandTotal: calc.total,
+                paidAmount: pay.paidAmount,
+                balanceAmount: pay.balanceAmount,
+                paymentStatus: pay.paymentStatus,
               };
 
               allBills.push(billItem);
@@ -152,6 +223,8 @@ export const TotalWorkDonePage: React.FC = () => {
                   totalLoads: 0,
                   totalVolumeM3: 0,
                   totalBilledAmount: 0,
+                  totalPaidAmount: 0,
+                  totalBalanceAmount: 0,
                   gradesUsed: [],
                   lastDispatchDate: billItem.date,
                   bills: [],
@@ -162,6 +235,8 @@ export const TotalWorkDonePage: React.FC = () => {
               acc.totalLoads += 1;
               acc.totalVolumeM3 = Number((acc.totalVolumeM3 + calc.vol).toFixed(2));
               acc.totalBilledAmount += calc.total;
+              acc.totalPaidAmount += pay.paidAmount;
+              acc.totalBalanceAmount += pay.balanceAmount;
               acc.bills.push(billItem);
 
               if (billItem.siteName && !acc.sites.includes(billItem.siteName)) {
@@ -212,6 +287,12 @@ export const TotalWorkDonePage: React.FC = () => {
     const grandTotalAmount = Math.round(
       filteredAccounts.reduce((sum, a) => sum + a.totalBilledAmount, 0)
     );
+    const grandTotalPaid = Math.round(
+      filteredAccounts.reduce((sum, a) => sum + a.totalPaidAmount, 0)
+    );
+    const grandTotalBalance = Math.round(
+      filteredAccounts.reduce((sum, a) => sum + a.totalBalanceAmount, 0)
+    );
 
     return {
       allAccounts,
@@ -220,9 +301,60 @@ export const TotalWorkDonePage: React.FC = () => {
       grandTotalVolumeM3,
       grandTotalLoads,
       grandTotalAmount,
+      grandTotalPaid,
+      grandTotalBalance,
       totalAllBillsCount: allBills.length,
     };
   }, [fromDate, toDate, searchQuery, selectedLedgerKey, refreshTick]);
+
+  const handleOpenBillPaymentModal = (e: React.MouseEvent, bill: BillDispatchItem) => {
+    e.stopPropagation();
+    setEditingBill(bill);
+    setDraftStatus(bill.paymentStatus);
+    setDraftPaid(String(bill.paidAmount));
+  };
+
+  const handleSaveBillPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBill) return;
+
+    const total = Math.max(0, Math.round(editingBill.grandTotal));
+    let paid = Math.min(Math.max(0, Math.round(Number(draftPaid) || 0)), total);
+    let finalStatus: PaymentStatusType = draftStatus;
+
+    if (draftStatus === 'CLEARED') {
+      paid = total;
+      finalStatus = 'CLEARED';
+    } else if (draftStatus === 'PENDING' && paid <= 0) {
+      paid = 0;
+      finalStatus = 'PENDING';
+    } else if (paid >= total && total > 0) {
+      paid = total;
+      finalStatus = 'CLEARED';
+    } else if (paid > 0) {
+      finalStatus = 'HALF_PAID';
+    } else {
+      paid = 0;
+      finalStatus = 'PENDING';
+    }
+
+    try {
+      const payKey = `concrete360_site_payments_${editingBill.siteKey}`;
+      const existingRaw = localStorage.getItem(payKey);
+      const existingMap: Record<string, PaymentRecord> = existingRaw ? JSON.parse(existingRaw) || {} : {};
+      existingMap[editingBill.id] = {
+        paidAmount: paid,
+        status: finalStatus,
+        updatedAt: new Date().toISOString(),
+      };
+      cloudStorage.runWithoutCloudQueue(() => {
+        localStorage.setItem(payKey, JSON.stringify(existingMap));
+      });
+    } catch {}
+
+    setEditingBill(null);
+    setRefreshTick((t) => t + 1);
+  };
 
   const handlePrintLedgerReport = () => {
     const win = window.open('', '_blank');
@@ -242,9 +374,9 @@ export const TotalWorkDonePage: React.FC = () => {
                 <td>${b.vehicleNo}</td>
                 <td>${b.mixGrade}</td>
                 <td class="right">${b.volumeM3.toFixed(2)} m³</td>
-                <td class="right">₹${b.unitRate.toLocaleString('en-IN')}</td>
-                <td class="right">${calc.gstEnabled ? `₹${calc.gstAmt.toLocaleString('en-IN')}` : 'No GST'}</td>
-                <td class="right"><strong>₹${calc.total.toLocaleString('en-IN')}</strong></td>
+                <td class="right">₹${calc.total.toLocaleString('en-IN')}</td>
+                <td class="right">₹${b.paidAmount.toLocaleString('en-IN')}</td>
+                <td class="right"><strong>₹${b.balanceAmount.toLocaleString('en-IN')}</strong></td>
               </tr>
             `;
           })
@@ -254,7 +386,11 @@ export const TotalWorkDonePage: React.FC = () => {
           <div class="ledger-block">
             <div class="ledger-title">
               <span>${idx + 1}. Ledger Account: <strong>${acc.clientName}</strong> (${acc.sites.join(', ')})</span>
-              <span>Loads: <strong>${acc.totalLoads}</strong> | Vol: <strong>${acc.totalVolumeM3.toFixed(2)} m³</strong> | Total: <strong>₹${Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong></span>
+              <span>
+                Billed: <strong>₹${Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong> |
+                Paid: <strong>₹${Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong> |
+                Balance: <strong>₹${Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong>
+              </span>
             </div>
             <table>
               <thead>
@@ -266,9 +402,9 @@ export const TotalWorkDonePage: React.FC = () => {
                   <th>Vehicle No</th>
                   <th>Grade</th>
                   <th class="right">Qty</th>
-                  <th class="right">Rate</th>
-                  <th class="right">GST</th>
                   <th class="right">Bill Total</th>
+                  <th class="right">Paid</th>
+                  <th class="right">Balance</th>
                 </tr>
               </thead>
               <tbody>
@@ -295,7 +431,7 @@ export const TotalWorkDonePage: React.FC = () => {
             th { background: #0f172a; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
             .right { text-align: right; }
-            .grand-box { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 20px; font-weight: 800; font-size: 11px; }
+            .grand-box { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 18px; font-weight: 800; font-size: 10.5px; }
           </style>
         </head>
         <body>
@@ -314,10 +450,10 @@ export const TotalWorkDonePage: React.FC = () => {
           ${sectionsHtml || '<div style="text-align:center;padding:20px;">No ledger records match the current filter.</div>'}
 
           <div class="grand-box">
-            <span>Accounts: ${ledgerData.filteredAccounts.length}</span>
-            <span>Bills: ${ledgerData.grandTotalLoads}</span>
             <span>Volume: ${ledgerData.grandTotalVolumeM3.toFixed(2)} m³</span>
-            <span>Grand Total: ₹${ledgerData.grandTotalAmount.toLocaleString('en-IN')}</span>
+            <span>Total Billed: ₹${ledgerData.grandTotalAmount.toLocaleString('en-IN')}</span>
+            <span>Total Paid: ₹${ledgerData.grandTotalPaid.toLocaleString('en-IN')}</span>
+            <span>Balance Due: ₹${ledgerData.grandTotalBalance.toLocaleString('en-IN')}</span>
           </div>
           <script>window.print();</script>
         </body>
@@ -431,38 +567,49 @@ export const TotalWorkDonePage: React.FC = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-6 shadow-xl">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
           <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
             <Layers className="w-3.5 h-3.5" />
             <span>TOTAL CONCRETE SUPPLIED</span>
           </span>
-          <div className="text-3xl font-black text-white mt-2">
-            {ledgerData.grandTotalVolumeM3.toFixed(2)} <span className="text-sm font-bold text-cyan-400">m³</span>
+          <div className="text-2xl font-black text-white mt-2">
+            {ledgerData.grandTotalVolumeM3.toFixed(2)} <span className="text-xs font-bold text-cyan-400">m³</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Across {ledgerData.filteredAccounts.length} ledger account(s)</p>
+          <p className="text-[11px] text-slate-400 mt-1">{ledgerData.grandTotalLoads} bill(s) across {ledgerData.filteredAccounts.length} account(s)</p>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-6 shadow-xl">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 flex items-center gap-1.5">
             <Truck className="w-3.5 h-3.5" />
-            <span>TOTAL BILLS / TM TRIPS</span>
+            <span>TOTAL BILLED AMOUNT</span>
           </span>
-          <div className="text-3xl font-black text-amber-400 mt-2">
-            {ledgerData.grandTotalLoads} <span className="text-sm font-bold text-slate-300">Bills</span>
-          </div>
-          <p className="text-[11px] text-slate-400 mt-1">Recorded RMC invoices</p>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-6 shadow-xl">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-            <IndianRupee className="w-3.5 h-3.5" />
-            <span>TOTAL LEDGER BILLED VALUE</span>
-          </span>
-          <div className="text-3xl font-black text-emerald-400 mt-2">
+          <div className="text-2xl font-black text-white mt-2">
             ₹{ledgerData.grandTotalAmount.toLocaleString('en-IN')}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Gross billed receivable value</p>
+          <p className="text-[11px] text-slate-400 mt-1">Gross billed value</p>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+            <IndianRupee className="w-3.5 h-3.5" />
+            <span>TOTAL AMOUNT PAID</span>
+          </span>
+          <div className="text-2xl font-black text-emerald-400 mt-2">
+            ₹{ledgerData.grandTotalPaid.toLocaleString('en-IN')}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Cleared & advance received</p>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+            <Wallet className="w-3.5 h-3.5" />
+            <span>BALANCE DUE</span>
+          </span>
+          <div className="text-2xl font-black text-amber-400 mt-2">
+            ₹{ledgerData.grandTotalBalance.toLocaleString('en-IN')}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1">Pending ledger balance</p>
         </div>
       </div>
 
@@ -480,13 +627,13 @@ export const TotalWorkDonePage: React.FC = () => {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                <th className="py-4 px-6">Client / Ledger Name</th>
-                <th className="py-4 px-6">Site(s)</th>
-                <th className="py-4 px-6">Grades</th>
-                <th className="py-4 px-6">Last Bill Date</th>
-                <th className="py-4 px-6">Bills</th>
-                <th className="py-4 px-6">Volume</th>
-                <th className="py-4 px-6 text-right">Ledger Total (₹)</th>
+                <th className="py-4 px-5">Client / Ledger Name</th>
+                <th className="py-4 px-5">Site(s)</th>
+                <th className="py-4 px-5">Last Bill Date</th>
+                <th className="py-4 px-5">Volume</th>
+                <th className="py-4 px-5 text-right">Total Billed</th>
+                <th className="py-4 px-5 text-right">Amount Paid</th>
+                <th className="py-4 px-5 text-right">Balance Due</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
@@ -507,7 +654,7 @@ export const TotalWorkDonePage: React.FC = () => {
                         }
                         className="hover:bg-[#0e1728] transition-colors cursor-pointer"
                       >
-                        <td className="py-4 px-6 font-sans font-bold text-cyan-300">
+                        <td className="py-4 px-5 font-sans font-bold text-cyan-300">
                           <div className="inline-flex items-center gap-2">
                             {isExpanded ? (
                               <ChevronUp className="w-4 h-4 text-cyan-400 shrink-0" />
@@ -517,13 +664,17 @@ export const TotalWorkDonePage: React.FC = () => {
                             <span>{acc.clientName}</span>
                           </div>
                         </td>
-                        <td className="py-4 px-6 font-bold text-white">{acc.sites.join(', ')}</td>
-                        <td className="py-4 px-6 text-slate-300">{acc.gradesUsed.join(', ')}</td>
-                        <td className="py-4 px-6 text-slate-400">{formatDateDDMMYYYY(acc.lastDispatchDate)}</td>
-                        <td className="py-4 px-6 font-bold text-amber-400">{acc.totalLoads}</td>
-                        <td className="py-4 px-6 font-extrabold text-cyan-300">{acc.totalVolumeM3.toFixed(2)} m³</td>
-                        <td className="py-4 px-6 text-right font-extrabold text-emerald-400">
+                        <td className="py-4 px-5 font-bold text-white">{acc.sites.join(', ')}</td>
+                        <td className="py-4 px-5 text-slate-400">{formatDateDDMMYYYY(acc.lastDispatchDate)}</td>
+                        <td className="py-4 px-5 font-extrabold text-cyan-300">{acc.totalVolumeM3.toFixed(2)} m³</td>
+                        <td className="py-4 px-5 text-right font-bold text-white">
                           ₹{Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-5 text-right font-extrabold text-emerald-400">
+                          ₹{Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-5 text-right font-extrabold text-amber-400">
+                          ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
                         </td>
                       </tr>
 
@@ -536,8 +687,9 @@ export const TotalWorkDonePage: React.FC = () => {
                                   Ledger Statement — {acc.clientName} ({acc.bills.length} Bill{acc.bills.length === 1 ? '' : 's'})
                                 </span>
                                 <span className="text-slate-400">
-                                  Total Qty: <strong className="text-white">{acc.totalVolumeM3.toFixed(2)} m³</strong> • Total Billed:{' '}
-                                  <strong className="text-emerald-400">₹{Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong>
+                                  Billed: <strong className="text-white">₹{Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong> • Paid:{' '}
+                                  <strong className="text-emerald-400">₹{Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong> • Balance:{' '}
+                                  <strong className="text-amber-400">₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong>
                                 </span>
                               </div>
                               <div className="overflow-x-auto">
@@ -547,12 +699,12 @@ export const TotalWorkDonePage: React.FC = () => {
                                       <th className="py-2.5 px-4">Date</th>
                                       <th className="py-2.5 px-4">Bill / Invoice No</th>
                                       <th className="py-2.5 px-4">Site</th>
-                                      <th className="py-2.5 px-4">Vehicle No</th>
-                                      <th className="py-2.5 px-4">Grade</th>
+                                      <th className="py-2.5 px-4">Vehicle / Grade</th>
                                       <th className="py-2.5 px-4 text-right">Volume</th>
-                                      <th className="py-2.5 px-4 text-right">Rate (₹/m³)</th>
-                                      <th className="py-2.5 px-4 text-right">GST</th>
                                       <th className="py-2.5 px-4 text-right">Bill Amount</th>
+                                      <th className="py-2.5 px-4 text-right">Paid</th>
+                                      <th className="py-2.5 px-4 text-right">Balance</th>
+                                      <th className="py-2.5 px-4 text-right">Payment</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[#121c2d]">
@@ -563,15 +715,37 @@ export const TotalWorkDonePage: React.FC = () => {
                                           <td className="py-2.5 px-4 text-slate-300">{formatDateDDMMYYYY(bill.date)}</td>
                                           <td className="py-2.5 px-4 font-bold text-blue-300">{bill.invoiceNo}</td>
                                           <td className="py-2.5 px-4 text-slate-200">{bill.siteName}</td>
-                                          <td className="py-2.5 px-4 font-bold text-amber-400">{bill.vehicleNo}</td>
-                                          <td className="py-2.5 px-4 text-cyan-300 font-bold">{bill.mixGrade}</td>
+                                          <td className="py-2.5 px-4 text-amber-400 font-bold">
+                                            {bill.vehicleNo} <span className="text-cyan-300">({bill.mixGrade})</span>
+                                          </td>
                                           <td className="py-2.5 px-4 text-right font-bold text-white">{bill.volumeM3.toFixed(2)} m³</td>
-                                          <td className="py-2.5 px-4 text-right text-slate-300">₹{bill.unitRate.toLocaleString('en-IN')}</td>
-                                          <td className="py-2.5 px-4 text-right text-slate-400">
-                                            {calc.gstEnabled ? `₹${calc.gstAmt.toLocaleString('en-IN')}` : 'No GST'}
+                                          <td className="py-2.5 px-4 text-right font-bold text-white">
+                                            ₹{calc.total.toLocaleString('en-IN')}
                                           </td>
                                           <td className="py-2.5 px-4 text-right font-extrabold text-emerald-400">
-                                            ₹{calc.total.toLocaleString('en-IN')}
+                                            ₹{bill.paidAmount.toLocaleString('en-IN')}
+                                          </td>
+                                          <td className="py-2.5 px-4 text-right font-extrabold text-amber-400">
+                                            ₹{bill.balanceAmount.toLocaleString('en-IN')}
+                                          </td>
+                                          <td className="py-2.5 px-4 text-right">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => handleOpenBillPaymentModal(e, bill)}
+                                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
+                                                bill.paymentStatus === 'CLEARED'
+                                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                                  : bill.paymentStatus === 'HALF_PAID'
+                                                    ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                                                    : 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                              }`}
+                                            >
+                                              {bill.paymentStatus === 'CLEARED'
+                                                ? 'Cleared'
+                                                : bill.paymentStatus === 'HALF_PAID'
+                                                  ? 'Half Paid'
+                                                  : 'Update'}
+                                            </button>
                                           </td>
                                         </tr>
                                       );
@@ -591,6 +765,150 @@ export const TotalWorkDonePage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Bill Payment Modal */}
+      {editingBill && (
+        <div
+          onClick={() => setEditingBill(null)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+              <div className="flex items-center gap-2.5">
+                <Wallet className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h3 className="text-white font-bold text-base">Bill Payment & Balance</h3>
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    {editingBill.invoiceNo} • Bill Total: ₹{editingBill.grandTotal.toLocaleString('en-IN')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingBill(null)}
+                className="text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBillPayment} className="p-6 space-y-4 text-xs font-mono">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftStatus('CLEARED');
+                    setDraftPaid(String(editingBill.grandTotal));
+                  }}
+                  className={`py-2 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftStatus === 'CLEARED'
+                      ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Clear Full
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftStatus('HALF_PAID');
+                    setDraftPaid(String(Math.round(editingBill.grandTotal / 2)));
+                  }}
+                  className={`py-2 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftStatus === 'HALF_PAID'
+                      ? 'bg-cyan-600/25 border-cyan-400 text-cyan-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Half Paid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftStatus('PENDING');
+                    setDraftPaid('0');
+                  }}
+                  className={`py-2 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftStatus === 'PENDING'
+                      ? 'bg-amber-600/25 border-amber-400 text-amber-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Pending
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                  Amount Paid / Advance (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={editingBill.grandTotal}
+                  value={draftPaid}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraftPaid(val);
+                    const num = Math.max(0, Number(val) || 0);
+                    if (num >= editingBill.grandTotal && editingBill.grandTotal > 0) {
+                      setDraftStatus('CLEARED');
+                    } else if (num > 0) {
+                      setDraftStatus('HALF_PAID');
+                    } else {
+                      setDraftStatus('PENDING');
+                    }
+                  }}
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-emerald-300 font-bold text-sm outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-3.5 space-y-1.5">
+                <div className="flex justify-between text-slate-400">
+                  <span>Bill Total:</span>
+                  <span className="text-white font-bold">₹{editingBill.grandTotal.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between text-emerald-400">
+                  <span>Amount Paid:</span>
+                  <span className="font-bold">
+                    ₹{Math.min(Math.max(0, Number(draftPaid) || 0), editingBill.grandTotal).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-300 border-t border-[#1e293b] pt-1.5 font-bold">
+                  <span>Balance Due:</span>
+                  <span>
+                    ₹{Math.max(
+                      0,
+                      editingBill.grandTotal -
+                        Math.min(Math.max(0, Number(draftPaid) || 0), editingBill.grandTotal)
+                    ).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingBill(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
