@@ -1,4 +1,4 @@
-  import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Building2, 
   RotateCcw, 
@@ -9,10 +9,20 @@ import {
   Edit3, 
   Eye, 
   FlaskConical,
-  ArrowUpDown
+  ArrowUpDown,
+  Wallet,
+  Check
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
+
+type PaymentStatusType = 'CLEARED' | 'HALF_PAID' | 'PENDING';
+
+interface PaymentRecord {
+  paidAmount: number;
+  status: PaymentStatusType;
+  updatedAt?: string;
+}
 
 interface LedgerItem {
   id: string;
@@ -24,6 +34,9 @@ interface LedgerItem {
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
+  paidAmount: number;
+  pendingAmount: number;
+  paymentStatus: PaymentStatusType;
   applyGst?: boolean;
   originalData?: any;
 }
@@ -115,6 +128,35 @@ const sortByDateField = <T extends { date?: string; testDate?: string; id?: stri
   });
 };
 
+const resolvePaymentState = (
+  grandTotal: number,
+  saved?: PaymentRecord
+): { paidAmount: number; pendingAmount: number; paymentStatus: PaymentStatusType } => {
+  const total = Math.max(0, Number(grandTotal) || 0);
+  if (!saved) {
+    return { paidAmount: 0, pendingAmount: total, paymentStatus: 'PENDING' };
+  }
+
+  if (saved.status === 'CLEARED') {
+    return { paidAmount: total, pendingAmount: 0, paymentStatus: 'CLEARED' };
+  }
+
+  const paid = Math.min(Math.max(0, Number(saved.paidAmount) || 0), total);
+  const pending = Math.max(0, total - paid);
+
+  if (paid <= 0) {
+    return { paidAmount: 0, pendingAmount: total, paymentStatus: 'PENDING' };
+  }
+  if (pending <= 0) {
+    return { paidAmount: total, pendingAmount: 0, paymentStatus: 'CLEARED' };
+  }
+  return {
+    paidAmount: paid,
+    pendingAmount: pending,
+    paymentStatus: 'HALF_PAID'
+  };
+};
+
 const getCurrentMonthBounds = () => {
   const now = new Date();
   const year = now.getFullYear();
@@ -188,44 +230,69 @@ export const TotalBillPage: React.FC = () => {
     rent: 5000
   });
 
+  // Payment Status Modal State
+  const [paymentModalItem, setPaymentModalItem] = useState<LedgerItem | null>(null);
+  const [draftPaidAmount, setDraftPaidAmount] = useState<string>('0');
+  const [draftPaymentStatus, setDraftPaymentStatus] = useState<PaymentStatusType>('PENDING');
+
   const loadData = () => {
     const siteKey = getActiveSiteKey();
     setCurrentSiteKey(siteKey);
     try {
+      let paymentMap: Record<string, PaymentRecord> = {};
+      try {
+        const payRaw = localStorage.getItem(`concrete360_site_payments_${siteKey}`);
+        if (payRaw) paymentMap = JSON.parse(payRaw) || {};
+      } catch {}
+
       // 1. Invoices
       const savedInvoices = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
       const parsedInvoices = savedInvoices ? JSON.parse(savedInvoices) : [];
       const invoiceLedger: LedgerItem[] = Array.isArray(parsedInvoices)
-        ? parsedInvoices.map((inv: any) => ({
-            id: inv.id,
-            type: 'INVOICE',
-            vehicleNo: inv.vehicleNo || 'N/A',
-            invoiceNo: inv.invoiceNo || inv.id,
-            date: inv.date,
-            clientName: inv.clientName || siteKey,
-            mixGrade: inv.mixGrade || 'M25',
-            volumeM3: Number(inv.volumeM3) || 0,
-            grandTotal: Number(inv.grandTotal) || 0,
-            applyGst: inv.applyGst ?? true
-          }))
+        ? parsedInvoices.map((inv: any) => {
+            const total = Number(inv.grandTotal) || 0;
+            const pay = resolvePaymentState(total, paymentMap[inv.id]);
+            return {
+              id: inv.id,
+              type: 'INVOICE',
+              vehicleNo: inv.vehicleNo || 'N/A',
+              invoiceNo: inv.invoiceNo || inv.id,
+              date: inv.date,
+              clientName: inv.clientName || siteKey,
+              mixGrade: inv.mixGrade || 'M25',
+              volumeM3: Number(inv.volumeM3) || 0,
+              grandTotal: total,
+              paidAmount: pay.paidAmount,
+              pendingAmount: pay.pendingAmount,
+              paymentStatus: pay.paymentStatus,
+              applyGst: inv.applyGst ?? true
+            };
+          })
         : [];
 
       // 2. Haulage / Rental Trips
       const savedTrips = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
       const parsedTrips = savedTrips ? JSON.parse(savedTrips) : [];
       const haulageLedger: LedgerItem[] = Array.isArray(parsedTrips)
-        ? parsedTrips.map((trip: any) => ({
-            id: trip.id,
-            type: 'HAULAGE',
-            vehicleNo: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP',
-            invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
-            date: trip.date || trip.tripDate,
-            clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
-            mixGrade: 'Vehicle Rental & Haulage',
-            volumeM3: 0,
-            grandTotal: Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0,
-            originalData: trip
-          }))
+        ? parsedTrips.map((trip: any) => {
+            const total = Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0;
+            const pay = resolvePaymentState(total, paymentMap[trip.id]);
+            return {
+              id: trip.id,
+              type: 'HAULAGE',
+              vehicleNo: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP',
+              invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
+              date: trip.date || trip.tripDate,
+              clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
+              mixGrade: 'Vehicle Rental & Haulage',
+              volumeM3: 0,
+              grandTotal: total,
+              paidAmount: pay.paidAmount,
+              pendingAmount: pay.pendingAmount,
+              paymentStatus: pay.paymentStatus,
+              originalData: trip
+            };
+          })
         : [];
 
       setLedgerItems(sortByDateField([...invoiceLedger, ...haulageLedger], sortDirection));
@@ -270,6 +337,84 @@ export const TotalBillPage: React.FC = () => {
       window.removeEventListener('focus', handleSync);
     };
   }, [sortDirection]);
+
+  const handleOpenPaymentModal = (item: LedgerItem) => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update payment status.');
+      return;
+    }
+    setPaymentModalItem(item);
+    setDraftPaymentStatus(item.paymentStatus);
+    setDraftPaidAmount(String(item.paidAmount));
+  };
+
+  const handleQuickPresetStatus = (preset: PaymentStatusType) => {
+    if (!paymentModalItem) return;
+    const total = paymentModalItem.grandTotal;
+    setDraftPaymentStatus(preset);
+    if (preset === 'CLEARED') {
+      setDraftPaidAmount(String(total));
+    } else if (preset === 'HALF_PAID') {
+      setDraftPaidAmount(String(Math.round(total / 2)));
+    } else {
+      setDraftPaidAmount('0');
+    }
+  };
+
+  const handleSavePaymentStatus = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalItem) return;
+
+    const total = Math.max(0, Number(paymentModalItem.grandTotal) || 0);
+    let paid = Math.min(Math.max(0, Number(draftPaidAmount) || 0), total);
+    let finalStatus: PaymentStatusType = draftPaymentStatus;
+
+    if (draftPaymentStatus === 'CLEARED') {
+      paid = total;
+      finalStatus = 'CLEARED';
+    } else if (draftPaymentStatus === 'PENDING' && paid <= 0) {
+      paid = 0;
+      finalStatus = 'PENDING';
+    } else if (paid >= total && total > 0) {
+      paid = total;
+      finalStatus = 'CLEARED';
+    } else if (paid > 0) {
+      finalStatus = 'HALF_PAID';
+    } else {
+      paid = 0;
+      finalStatus = 'PENDING';
+    }
+
+    const pending = Math.max(0, total - paid);
+
+    try {
+      const payKey = `concrete360_site_payments_${currentSiteKey}`;
+      const existingRaw = localStorage.getItem(payKey);
+      const existingMap: Record<string, PaymentRecord> = existingRaw ? JSON.parse(existingRaw) || {} : {};
+      existingMap[paymentModalItem.id] = {
+        paidAmount: paid,
+        status: finalStatus,
+        updatedAt: new Date().toISOString()
+      };
+      cloudStorage.runWithoutCloudQueue(() => {
+        localStorage.setItem(payKey, JSON.stringify(existingMap));
+      });
+    } catch {}
+
+    setLedgerItems(prev =>
+      prev.map(row =>
+        row.id === paymentModalItem.id
+          ? {
+              ...row,
+              paidAmount: paid,
+              pendingAmount: pending,
+              paymentStatus: finalStatus
+            }
+          : row
+      )
+    );
+    setPaymentModalItem(null);
+  };
 
   const handleVehicleChange = (selectedVehicleNo: string) => {
     const found = vehicleOptions.find(v => v.vehicleNo === selectedVehicleNo);
@@ -438,6 +583,8 @@ export const TotalBillPage: React.FC = () => {
   }, [siteTests, fromDate, toDate, sortDirection]);
 
   const totalBillSum = filteredItems.reduce((sum, item) => sum + (Number(item.grandTotal) || 0), 0);
+  const totalPaidSum = filteredItems.reduce((sum, item) => sum + (Number(item.paidAmount) || 0), 0);
+  const totalPendingSum = filteredItems.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
   const totalVolDelivered = filteredItems.reduce((sum, item) => sum + (Number(item.volumeM3) || 0), 0);
   const hasAnyNonGstInvoice = filteredItems.some(
     item => item.type === 'INVOICE' && item.applyGst === false
@@ -630,26 +777,36 @@ export const TotalBillPage: React.FC = () => {
             <thead>
               <tr>
                 <th style="width: 5%;">#</th>
-                <th style="width: 15%;">Date</th>
-                <th style="width: 20%;">Vehicle No</th>
-                <th style="width: 30%;">Client / Equipment</th>
-                <th style="width: 15%;">Volume / Category</th>
-                <th style="width: 15%;" class="text-right">Amount (₹)</th>
+                <th style="width: 14%;">Date</th>
+                <th style="width: 18%;">Vehicle No</th>
+                <th style="width: 25%;">Client / Equipment</th>
+                <th style="width: 12%;">Volume</th>
+                <th style="width: 13%;">Status</th>
+                <th style="width: 13%;" class="text-right">Amount (₹)</th>
               </tr>
             </thead>
             <tbody>
               ${filteredItems.length === 0 ? `
-                <tr><td colspan="6" style="text-align: center; padding: 15px;">No records found for this range.</td></tr>
-              ` : filteredItems.map((item, idx) => `
-                <tr>
-                  <td>${idx + 1}</td>
-                  <td>${formatDateDDMMYYYY(item.date)}</td>
-                  <td><strong>${item.vehicleNo}</strong></td>
-                  <td>${item.clientName}</td>
-                  <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
-                  <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
-                </tr>
-              `).join('')}
+                <tr><td colspan="7" style="text-align: center; padding: 15px;">No records found for this range.</td></tr>
+              ` : filteredItems.map((item, idx) => {
+                const statusLabel =
+                  item.paymentStatus === 'CLEARED'
+                    ? 'Cleared'
+                    : item.paymentStatus === 'HALF_PAID'
+                      ? `Half Paid (Bal ₹${item.pendingAmount.toLocaleString('en-IN')})`
+                      : 'Pending';
+                return `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td>${formatDateDDMMYYYY(item.date)}</td>
+                    <td><strong>${item.vehicleNo}</strong></td>
+                    <td>${item.clientName}</td>
+                    <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
+                    <td>${statusLabel}</td>
+                    <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
 
@@ -666,6 +823,8 @@ export const TotalBillPage: React.FC = () => {
 
             <div class="totals-box">
               <div class="totals-row"><span>Total Concrete Volume:</span><span>${totalVolDelivered.toFixed(2)} m³</span></div>
+              <div class="totals-row"><span>Cleared Amount:</span><span>₹${totalPaidSum.toLocaleString('en-IN')}</span></div>
+              <div class="totals-row"><span>Pending Amount:</span><span>₹${totalPendingSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
             </div>
           </div>
@@ -719,22 +878,40 @@ export const TotalBillPage: React.FC = () => {
       </div>
 
       {/* Summary Card Banner */}
-      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl flex flex-col sm:flex-row items-center justify-between gap-6 font-mono">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-            <Building2 className="w-7 h-7" />
+      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 font-mono">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <Building2 className="w-6 h-6" />
           </div>
           <div>
             <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
-              Total Financial Ledger ({currentSiteKey})
+              Total Ledger ({currentSiteKey})
             </span>
-            <div className="text-3xl font-black text-emerald-400 mt-0.5">
+            <div className="text-2xl font-black text-white mt-0.5">
               ₹{totalBillSum.toLocaleString('en-IN')}
             </div>
           </div>
         </div>
 
-        <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6 text-right w-full sm:w-auto">
+        <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6">
+          <span className="text-[10px] text-emerald-400 uppercase tracking-wider block font-bold">
+            Cleared Amount
+          </span>
+          <div className="text-2xl font-black text-emerald-400 mt-0.5">
+            ₹{totalPaidSum.toLocaleString('en-IN')}
+          </div>
+        </div>
+
+        <div className="border-t lg:border-t-0 lg:border-l border-[#17253d] pt-4 lg:pt-0 lg:pl-6">
+          <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
+            Pending / Balance Amount
+          </span>
+          <div className="text-2xl font-black text-amber-400 mt-0.5">
+            ₹{totalPendingSum.toLocaleString('en-IN')}
+          </div>
+        </div>
+
+        <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6 text-left sm:text-right">
           <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
             Total Billed Concrete Volume
           </span>
@@ -817,6 +994,7 @@ export const TotalBillPage: React.FC = () => {
                 <th className="py-4 px-6">Client / Equipment</th>
                 <th className="py-4 px-6">Grade / Category</th>
                 <th className="py-4 px-6">Volume</th>
+                <th className="py-4 px-6">Payment Status</th>
                 <th className="py-4 px-6">Amount</th>
                 <th className="py-4 px-6 text-right">Actions</th>
               </tr>
@@ -824,7 +1002,7 @@ export const TotalBillPage: React.FC = () => {
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
               {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-500 font-sans">
+                  <td colSpan={8} className="py-16 text-center text-slate-500 font-sans">
                     No records found for this site in the selected date range.
                   </td>
                 </tr>
@@ -842,6 +1020,39 @@ export const TotalBillPage: React.FC = () => {
                     </td>
                     <td className="py-4 px-6 text-cyan-400">{item.mixGrade}</td>
                     <td className="py-4 px-6 font-bold">{item.type === 'INVOICE' ? `${item.volumeM3} m³` : '-'}</td>
+                    <td className="py-4 px-6">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPaymentModal(item)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                          item.paymentStatus === 'CLEARED'
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
+                            : item.paymentStatus === 'HALF_PAID'
+                              ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
+                              : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                        }`}
+                        title="Click to update payment status (Cleared / Half Paid / Pending)"
+                      >
+                        <Wallet className="w-3 h-3" />
+                        <span>
+                          {item.paymentStatus === 'CLEARED'
+                            ? 'Cleared'
+                            : item.paymentStatus === 'HALF_PAID'
+                              ? 'Half Paid'
+                              : 'Pending'}
+                        </span>
+                      </button>
+                      {item.paymentStatus === 'HALF_PAID' && (
+                        <div className="text-[10px] text-slate-400 mt-1">
+                          Paid: ₹{item.paidAmount.toLocaleString('en-IN')} • Bal: <strong className="text-amber-300">₹{item.pendingAmount.toLocaleString('en-IN')}</strong>
+                        </div>
+                      )}
+                      {item.paymentStatus === 'PENDING' && item.grandTotal > 0 && (
+                        <div className="text-[10px] text-amber-400/90 mt-1">
+                          Due: ₹{item.pendingAmount.toLocaleString('en-IN')}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-4 px-6 text-emerald-400 font-extrabold">
                       ₹{item.grandTotal.toLocaleString('en-IN')}
                     </td>
@@ -973,6 +1184,135 @@ export const TotalBillPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Payment Status Modal (Cleared / Half Paid / Pending) */}
+      {paymentModalItem && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans">
+          <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+              <div className="flex items-center gap-2.5">
+                <Wallet className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <h3 className="text-white font-bold text-base">Update Payment Status</h3>
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    {paymentModalItem.clientName} • Bill Total: ₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModalItem(null)}
+                className="text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePaymentStatus} className="p-6 space-y-4 text-xs font-mono">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleQuickPresetStatus('CLEARED')}
+                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftPaymentStatus === 'CLEARED'
+                      ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Cleared
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickPresetStatus('HALF_PAID')}
+                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftPaymentStatus === 'HALF_PAID'
+                      ? 'bg-cyan-600/25 border-cyan-400 text-cyan-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Half Paid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickPresetStatus('PENDING')}
+                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                    draftPaymentStatus === 'PENDING'
+                      ? 'bg-amber-600/25 border-amber-400 text-amber-300'
+                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Pending
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                  Received / Paid Amount (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={paymentModalItem.grandTotal}
+                  value={draftPaidAmount}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraftPaidAmount(val);
+                    const num = Math.max(0, Number(val) || 0);
+                    if (num >= paymentModalItem.grandTotal && paymentModalItem.grandTotal > 0) {
+                      setDraftPaymentStatus('CLEARED');
+                    } else if (num > 0) {
+                      setDraftPaymentStatus('HALF_PAID');
+                    } else {
+                      setDraftPaymentStatus('PENDING');
+                    }
+                  }}
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-emerald-300 font-bold text-sm outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-3.5 space-y-1.5">
+                <div className="flex justify-between text-slate-400">
+                  <span>Bill Amount:</span>
+                  <span className="text-white font-bold">₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between text-emerald-400">
+                  <span>Paid Amount:</span>
+                  <span className="font-bold">
+                    ₹{Math.min(Math.max(0, Number(draftPaidAmount) || 0), paymentModalItem.grandTotal).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between text-amber-300 border-t border-[#1e293b] pt-1.5 font-bold">
+                  <span>Balance To Give / Pending:</span>
+                  <span>
+                    ₹{Math.max(
+                      0,
+                      paymentModalItem.grandTotal -
+                        Math.min(Math.max(0, Number(draftPaidAmount) || 0), paymentModalItem.grandTotal)
+                    ).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentModalItem(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save Status</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Log / Edit Haulage Trips Modal */}
       {isModalOpen && (
