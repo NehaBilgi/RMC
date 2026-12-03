@@ -11,7 +11,8 @@ import {
   FlaskConical,
   ArrowUpDown,
   Wallet,
-  Check
+  Check,
+  CheckCircle2
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -230,6 +231,9 @@ export const TotalBillPage: React.FC = () => {
     rent: 5000
   });
 
+  // Quick Advance / Settlement Bar Input
+  const [advanceInput, setAdvanceInput] = useState<string>('');
+
   // Payment Status Modal State
   const [paymentModalItem, setPaymentModalItem] = useState<LedgerItem | null>(null);
   const [draftPaidAmount, setDraftPaidAmount] = useState<string>('0');
@@ -338,6 +342,64 @@ export const TotalBillPage: React.FC = () => {
     };
   }, [sortDirection]);
 
+  const persistPaymentMap = (nextMap: Record<string, PaymentRecord>) => {
+    try {
+      const payKey = `concrete360_site_payments_${currentSiteKey}`;
+      cloudStorage.runWithoutCloudQueue(() => {
+        localStorage.setItem(payKey, JSON.stringify(nextMap));
+      });
+    } catch {}
+  };
+
+  const applySettlementToItems = (
+    itemsToUpdate: LedgerItem[],
+    totalAdvanceToAllocate: number,
+    forceClearAll = false
+  ) => {
+    const payKey = `concrete360_site_payments_${currentSiteKey}`;
+    let existingMap: Record<string, PaymentRecord> = {};
+    try {
+      const raw = localStorage.getItem(payKey);
+      if (raw) existingMap = JSON.parse(raw) || {};
+    } catch {}
+
+    let remainingAdvance = Math.max(0, totalAdvanceToAllocate);
+    const updatedIds = new Set(itemsToUpdate.map(it => it.id));
+
+    const nextList = ledgerItems.map(row => {
+      if (!updatedIds.has(row.id)) return row;
+      const total = Math.max(0, Number(row.grandTotal) || 0);
+
+      let paid = 0;
+      if (forceClearAll) {
+        paid = total;
+      } else {
+        paid = Math.min(total, remainingAdvance);
+        remainingAdvance = Math.max(0, remainingAdvance - paid);
+      }
+
+      const pending = Math.max(0, total - paid);
+      const status: PaymentStatusType =
+        paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
+
+      existingMap[row.id] = {
+        paidAmount: paid,
+        status,
+        updatedAt: new Date().toISOString()
+      };
+
+      return {
+        ...row,
+        paidAmount: paid,
+        pendingAmount: pending,
+        paymentStatus: status
+      };
+    });
+
+    persistPaymentMap(existingMap);
+    setLedgerItems(nextList);
+  };
+
   const handleOpenPaymentModal = (item: LedgerItem) => {
     if (!canEditOrDelete) {
       alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update payment status.');
@@ -387,19 +449,18 @@ export const TotalBillPage: React.FC = () => {
 
     const pending = Math.max(0, total - paid);
 
+    const payKey = `concrete360_site_payments_${currentSiteKey}`;
+    let existingMap: Record<string, PaymentRecord> = {};
     try {
-      const payKey = `concrete360_site_payments_${currentSiteKey}`;
       const existingRaw = localStorage.getItem(payKey);
-      const existingMap: Record<string, PaymentRecord> = existingRaw ? JSON.parse(existingRaw) || {} : {};
-      existingMap[paymentModalItem.id] = {
-        paidAmount: paid,
-        status: finalStatus,
-        updatedAt: new Date().toISOString()
-      };
-      cloudStorage.runWithoutCloudQueue(() => {
-        localStorage.setItem(payKey, JSON.stringify(existingMap));
-      });
+      existingMap = existingRaw ? JSON.parse(existingRaw) || {} : {};
     } catch {}
+    existingMap[paymentModalItem.id] = {
+      paidAmount: paid,
+      status: finalStatus,
+      updatedAt: new Date().toISOString()
+    };
+    persistPaymentMap(existingMap);
 
     setLedgerItems(prev =>
       prev.map(row =>
@@ -878,47 +939,104 @@ export const TotalBillPage: React.FC = () => {
       </div>
 
       {/* Summary Card Banner */}
-      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 font-mono">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-            <Building2 className="w-6 h-6" />
+      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl space-y-5 font-mono">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
+                Total Ledger ({currentSiteKey})
+              </span>
+              <div className="text-2xl font-black text-white mt-0.5">
+                ₹{totalBillSum.toLocaleString('en-IN')}
+              </div>
+            </div>
           </div>
-          <div>
-            <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
-              Total Ledger ({currentSiteKey})
+
+          <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6">
+            <span className="text-[10px] text-emerald-400 uppercase tracking-wider block font-bold">
+              Cleared Amount
             </span>
-            <div className="text-2xl font-black text-white mt-0.5">
-              ₹{totalBillSum.toLocaleString('en-IN')}
+            <div className="text-2xl font-black text-emerald-400 mt-0.5">
+              ₹{totalPaidSum.toLocaleString('en-IN')}
+            </div>
+          </div>
+
+          <div className="border-t lg:border-t-0 lg:border-l border-[#17253d] pt-4 lg:pt-0 lg:pl-6">
+            <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
+              Pending / Balance Amount
+            </span>
+            <div className="text-2xl font-black text-amber-400 mt-0.5">
+              ₹{totalPendingSum.toLocaleString('en-IN')}
+            </div>
+          </div>
+
+          <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6 text-left sm:text-right">
+            <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
+              Total Billed Concrete Volume
+            </span>
+            <div className="text-xl font-black text-cyan-400 mt-0.5">
+              {totalVolDelivered.toFixed(2)} <span className="text-xs text-slate-400 font-sans">m³</span>
             </div>
           </div>
         </div>
 
-        <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6">
-          <span className="text-[10px] text-emerald-400 uppercase tracking-wider block font-bold">
-            Cleared Amount
-          </span>
-          <div className="text-2xl font-black text-emerald-400 mt-0.5">
-            ₹{totalPaidSum.toLocaleString('en-IN')}
-          </div>
-        </div>
+        {/* Quick Clear Full Amount or Enter Advance Given */}
+        {canEditOrDelete && filteredItems.length > 0 && (
+          <div className="pt-4 border-t border-[#17253d] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-slate-400 font-bold uppercase text-[10px]">Advance Given (₹):</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Enter advance amount..."
+                value={advanceInput}
+                onChange={(e) => setAdvanceInput(e.target.value)}
+                className="w-44 px-3 py-1.5 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-xl text-cyan-300 font-bold outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const amt = Math.max(0, Number(advanceInput) || 0);
+                  applySettlementToItems(filteredItems, amt, false);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Apply Advance</span>
+              </button>
+            </div>
 
-        <div className="border-t lg:border-t-0 lg:border-l border-[#17253d] pt-4 lg:pt-0 lg:pl-6">
-          <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
-            Pending / Balance Amount
-          </span>
-          <div className="text-2xl font-black text-amber-400 mt-0.5">
-            ₹{totalPendingSum.toLocaleString('en-IN')}
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAdvanceInput(String(totalBillSum));
+                  applySettlementToItems(filteredItems, totalBillSum, true);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition cursor-pointer flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Clear Full Amount (₹{totalBillSum.toLocaleString('en-IN')})</span>
+              </button>
 
-        <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6 text-left sm:text-right">
-          <span className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
-            Total Billed Concrete Volume
-          </span>
-          <div className="text-xl font-black text-cyan-400 mt-0.5">
-            {totalVolDelivered.toFixed(2)} <span className="text-xs text-slate-400 font-sans">m³</span>
+              {totalPaidSum > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdvanceInput('0');
+                    applySettlementToItems(filteredItems, 0, false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white font-bold transition cursor-pointer"
+                >
+                  Reset Pending
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Date Filter Bar */}
@@ -1031,14 +1149,14 @@ export const TotalBillPage: React.FC = () => {
                               ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20'
                               : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
                         }`}
-                        title="Click to update payment status (Cleared / Half Paid / Pending)"
+                        title="Click to clear full amount or enter advance amount"
                       >
                         <Wallet className="w-3 h-3" />
                         <span>
                           {item.paymentStatus === 'CLEARED'
                             ? 'Cleared'
                             : item.paymentStatus === 'HALF_PAID'
-                              ? 'Half Paid'
+                              ? 'Advance / Half Paid'
                               : 'Pending'}
                         </span>
                       </button>
@@ -1185,7 +1303,7 @@ export const TotalBillPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Payment Status Modal (Cleared / Half Paid / Pending) */}
+      {/* Payment Status Modal (Clear Amount / Advance Given / Half Paid / Pending) */}
       {paymentModalItem && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans">
           <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
@@ -1193,7 +1311,7 @@ export const TotalBillPage: React.FC = () => {
               <div className="flex items-center gap-2.5">
                 <Wallet className="w-5 h-5 text-emerald-400" />
                 <div>
-                  <h3 className="text-white font-bold text-base">Update Payment Status</h3>
+                  <h3 className="text-white font-bold text-base">Clear Amount / Advance Given</h3>
                   <p className="text-[11px] text-slate-400 font-mono">
                     {paymentModalItem.clientName} • Bill Total: ₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}
                   </p>
@@ -1219,7 +1337,7 @@ export const TotalBillPage: React.FC = () => {
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
                   }`}
                 >
-                  Cleared
+                  Clear Full
                 </button>
                 <button
                   type="button"
@@ -1247,12 +1365,13 @@ export const TotalBillPage: React.FC = () => {
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
-                  Received / Paid Amount (₹)
+                  Advance / Received Amount (₹)
                 </label>
                 <input
                   type="number"
                   min={0}
                   max={paymentModalItem.grandTotal}
+                  placeholder="Write advance amount given..."
                   value={draftPaidAmount}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -1276,7 +1395,7 @@ export const TotalBillPage: React.FC = () => {
                   <span className="text-white font-bold">₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}</span>
                 </div>
                 <div className="flex justify-between text-emerald-400">
-                  <span>Paid Amount:</span>
+                  <span>Advance / Paid Amount:</span>
                   <span className="font-bold">
                     ₹{Math.min(Math.max(0, Number(draftPaidAmount) || 0), paymentModalItem.grandTotal).toLocaleString('en-IN')}
                   </span>
@@ -1306,7 +1425,7 @@ export const TotalBillPage: React.FC = () => {
                   className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Save Status</span>
+                  <span>Save Payment</span>
                 </button>
               </div>
             </form>
