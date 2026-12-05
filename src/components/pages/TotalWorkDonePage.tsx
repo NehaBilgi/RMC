@@ -386,11 +386,7 @@ export const TotalWorkDonePage: React.FC = () => {
           <div class="ledger-block">
             <div class="ledger-title">
               <span>${idx + 1}. Ledger Account: <strong>${acc.clientName}</strong> (${acc.sites.join(', ')})</span>
-              <span>
-                Billed: <strong>₹${Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong> |
-                Paid: <strong>₹${Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong> |
-                Balance: <strong>₹${Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong>
-              </span>
+              <span>Bills: <strong>${acc.totalLoads}</strong> | Qty: <strong>${acc.totalVolumeM3.toFixed(2)} m³</strong></span>
             </div>
             <table>
               <thead>
@@ -410,6 +406,17 @@ export const TotalWorkDonePage: React.FC = () => {
               <tbody>
                 ${billRows}
               </tbody>
+              <tfoot>
+                <tr class="ledger-footer-row">
+                  <td colspan="6" class="right">
+                    <strong>STATEMENT SUMMARY (${acc.clientName} — ${acc.totalLoads} Bills):</strong>
+                  </td>
+                  <td class="right"><strong>${acc.totalVolumeM3.toFixed(2)} m³</strong></td>
+                  <td class="right"><strong>Billed: ₹${Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong></td>
+                  <td class="right"><strong class="paid-val">Paid: ₹${Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong></td>
+                  <td class="right"><strong class="bal-val">Balance: ₹${Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         `;
@@ -425,11 +432,21 @@ export const TotalWorkDonePage: React.FC = () => {
             body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; line-height: 1.35; }
             .header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; }
             .header h1 { margin: 0; font-size: 17px; font-weight: 900; }
-            .ledger-block { margin-bottom: 14px; }
+            .ledger-block { margin-bottom: 16px; page-break-inside: avoid; }
             .ledger-title { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 5px 8px; font-weight: 700; display: flex; justify-content: space-between; font-size: 10px; }
             table { width: 100%; border-collapse: collapse; margin-top: 4px; }
             th { background: #0f172a; color: #fff; padding: 5px 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
+            tr.ledger-footer-row td {
+              background: #e2e8f0;
+              border-top: 2px solid #0f172a;
+              border-bottom: 2px solid #0f172a;
+              font-size: 10px;
+              padding: 7px 6px;
+              color: #0f172a;
+            }
+            .paid-val { color: #047857; }
+            .bal-val { color: #b45309; }
             .right { text-align: right; }
             .grand-box { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 18px; font-weight: 800; font-size: 10.5px; }
           </style>
