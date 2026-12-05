@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Plus,
   Search,
@@ -6,11 +6,9 @@ import {
   Trash2,
   Edit2,
   Truck,
-  ChevronDown,
   Printer,
   Fuel,
   RotateCcw,
-  KeyRound,
   Eye,
   FileSpreadsheet,
   Layers
@@ -318,7 +316,7 @@ export const syncHaulageTripsFromBill = async (
           id: `BILL-${bill.id}-${s.suffix}`,
           tripDate: bill.date,
           siteName: cleanSite,
-          vehicleNumber: String(bill.vehicleNo || 'N/A').trim().toUpperCase(),
+          vehicleNumber: 'BRASS-HAULAGE',
           materialName: s.materialName,
           purchasedFrom: `BILL ${bill.invoiceNo || bill.id}`,
           dayTrips: 1,
@@ -579,16 +577,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const [tripDate, setTripDate] = useState(new Date().toISOString().split('T')[0]);
-  
-  const [vehicleNumber, setVehicleNumber] = useState('');
-  const [isVehicleMenuOpen, setIsVehicleMenuOpen] = useState(false);
-  const vehicleDropdownRef = useRef<HTMLDivElement>(null);
-
-  const [isAddingVehicle, setIsAddingVehicle] = useState(false);
-  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
-  const [newVNo, setNewVNo] = useState('');
-  const [newVOwnership, setNewVOwnership] = useState<'company' | 'rented'>('rented');
-  const [newVRentalRate, setNewVRentalRate] = useState<number | ''>(1500);
+  const [vehicleNumber, setVehicleNumber] = useState('BRASS-HAULAGE');
 
   const defaultMat = availableRawMaterials[0] || DEFAULT_RAW_MATERIAL_RATES[0];
   const [materialName, setMaterialName] = useState(defaultMat.name);
@@ -640,30 +629,10 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     };
   }, []);
 
-  const selectedVehicleObj = useMemo(() => {
-    return fleetVehicles.find(
-      (v) => v.vehicleNumber.trim().toUpperCase() === vehicleNumber.trim().toUpperCase()
-    );
-  }, [fleetVehicles, vehicleNumber]);
-
-  const isSelectedVehicleRented = selectedVehicleObj?.ownershipType === 'rented';
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (vehicleDropdownRef.current && !vehicleDropdownRef.current.contains(e.target as Node)) {
-        setIsVehicleMenuOpen(false);
-        setIsAddingVehicle(false);
-        setEditingVehicleId(null);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
   const handleMaterialChange = (selectedMatName: string) => {
     setMaterialName(selectedMatName);
     const catalogRate = lookupCatalogRateForMaterial(availableRawMaterials, selectedMatName, 'ANY');
-    if (!isSelectedVehicleRented && catalogRate > 0) {
+    if (catalogRate > 0) {
       setRatePerBrass(catalogRate);
     }
   };
@@ -672,21 +641,15 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     setMaterialName(item.materialName);
     setDayTrips(1);
     setBrassPerTrip(item.totalBrass > 0 ? item.totalBrass : 0);
-    if (!isSelectedVehicleRented) {
-      setRatePerBrass(item.defaultRatePerBrass);
-    }
+    setRatePerBrass(item.defaultRatePerBrass);
   };
 
   const computedTotalAmount = useMemo(() => {
     const tripsNum = Number(dayTrips) || 0;
-    if (isSelectedVehicleRented) {
-      const tripRentalRate = Number(selectedVehicleObj?.rentalAmount) || Number(ratePerBrass) || 1500;
-      return tripsNum * tripRentalRate;
-    }
     const brassNum = Number(brassPerTrip) || 0;
     const rateNum = Number(ratePerBrass) || 0;
     return Math.round(tripsNum * brassNum * rateNum);
-  }, [dayTrips, brassPerTrip, ratePerBrass, isSelectedVehicleRented, selectedVehicleObj]);
+  }, [dayTrips, brassPerTrip, ratePerBrass]);
 
   const filtered = useMemo(() => {
     return trips.filter((t) => {
@@ -696,7 +659,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       const q = searchQuery.toLowerCase().trim();
       const matchQuery =
         !q ||
-        t.vehicleNumber.toLowerCase().includes(q) ||
         t.materialName.toLowerCase().includes(q) ||
         t.tripDate.includes(q) ||
         formatDateDMY(t.tripDate).includes(q);
@@ -714,14 +676,14 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   }, [fleetVehicles]);
 
   const getRowDiesel = (rowDate: string, rowVehicle: string) => {
-    const vObj = rentedVehiclesMap.get(rowVehicle.trim().toUpperCase());
+    const vObj = rentedVehiclesMap.get((rowVehicle || '').trim().toUpperCase());
     const isRented = vObj?.ownershipType === 'rented';
     if (!isRented) return { litres: 0, cost: 0 };
 
     const matchingLogs = dieselLogs.filter(
       (d) =>
         d.date === rowDate &&
-        d.vehicleNumber.trim().toUpperCase() === rowVehicle.trim().toUpperCase() &&
+        d.vehicleNumber.trim().toUpperCase() === (rowVehicle || '').trim().toUpperCase() &&
         (!d.siteName || extractCleanSiteName(d.siteName) === currentSiteKey)
     );
 
@@ -736,17 +698,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
         const tr = Number(t.dayTrips) || 0;
         const totalBrass = Number((tr * (Number(t.brassPerTrip) || 0)).toFixed(2));
         const diesel = getRowDiesel(t.tripDate, t.vehicleNumber);
-
-        const vObj = rentedVehiclesMap.get(t.vehicleNumber.trim().toUpperCase());
-        const isRented = vObj?.ownershipType === 'rented';
-
-        let tripAmount = 0;
-        if (isRented) {
-          const rentalRate = vObj?.rentalAmount ?? Number(t.ratePerBrass) ?? 1500;
-          tripAmount = tr * rentalRate;
-        } else {
-          tripAmount = tr * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
-        }
+        const tripAmount = tr * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
 
         return {
           trips: acc.trips + tr,
@@ -793,8 +745,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     }
     setEditingId(null);
     setTripDate(new Date().toISOString().split('T')[0]);
-    setVehicleNumber('');
-    setIsVehicleMenuOpen(false);
+    setVehicleNumber('BRASS-HAULAGE');
 
     const firstReportMat = reportBrassMaterials[0];
     if (firstReportMat && firstReportMat.totalBrass > 0) {
@@ -819,7 +770,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     }
     setEditingId(trip.id);
     setTripDate(trip.tripDate);
-    setVehicleNumber(trip.vehicleNumber);
+    setVehicleNumber(trip.vehicleNumber || 'BRASS-HAULAGE');
     setMaterialName(trip.materialName);
     setDayTrips(trip.dayTrips);
     setBrassPerTrip(trip.brassPerTrip);
@@ -861,8 +812,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     const record: HaulageTripRecord = {
       id: editingId || `TRIP-${Date.now().toString().slice(-4)}`,
       tripDate,
-      siteName: currentSiteKey, // Strictly saved for this specific site
-      vehicleNumber: vehicleNumber.trim().toUpperCase(),
+      siteName: currentSiteKey,
+      vehicleNumber: vehicleNumber || 'BRASS-HAULAGE',
       purchasedFrom: 'RAW MATERIAL CATALOG',
       materialName,
       dayTrips: Number(dayTrips),
@@ -1034,7 +985,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search by vehicle, material..."
+              placeholder="Search by material, date..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
@@ -1090,7 +1041,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             <thead>
               <tr className="border-b border-[#1E293B] text-[10px] font-extrabold uppercase text-slate-400 bg-[#080d19]/80 font-mono">
                 <th className="py-3 px-4 text-left">DATE</th>
-                <th className="py-3 px-4 text-center">VEHICLE</th>
                 <th className="py-3 px-4 text-left font-sans">RAW MATERIAL (CATALOG)</th>
                 <th className="py-3 px-3 text-center">TRIPS</th>
                 <th className="py-3 px-3 text-right">BRASS / TRIP</th>
@@ -1102,36 +1052,20 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             <tbody className="divide-y divide-[#1E293B]/60 text-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
+                  <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
                     No haulage trips logged for site <strong>{currentSiteKey}</strong> matching the selected range.
                   </td>
                 </tr>
               ) : (
                 filtered.map((t) => {
-                  const vObj = rentedVehiclesMap.get(t.vehicleNumber.trim().toUpperCase());
-                  const isRented = vObj?.ownershipType === 'rented';
-
-                  let rowGrossAmount = 0;
-                  if (isRented) {
-                    const rentalRate = vObj?.rentalAmount ?? Number(t.ratePerBrass) ?? 1500;
-                    rowGrossAmount = Number(t.dayTrips) * rentalRate;
-                  } else {
-                    rowGrossAmount = Math.round(Number(t.dayTrips) * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0));
-                  }
+                  const rowGrossAmount = Math.round(
+                    Number(t.dayTrips) * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0)
+                  );
 
                   return (
                     <tr key={t.id} className="hover:bg-[#121c33]/50 transition-colors">
                       <td className="py-3 px-4 font-mono text-left whitespace-nowrap text-slate-300 font-bold">
                         {formatDateDMY(t.tripDate)}
-                      </td>
-                      
-                      <td className="py-3 px-4 font-mono text-center">
-                        <span className="font-bold text-amber-400">{t.vehicleNumber}</span>
-                        {isRented ? (
-                          <span className="block text-[9px] text-purple-400 font-sans font-bold uppercase">(Rented)</span>
-                        ) : (
-                          <span className="block text-[9px] text-blue-400 font-sans font-bold uppercase">(Company)</span>
-                        )}
                       </td>
 
                       <td className="py-3 px-4 font-bold text-cyan-300 font-sans">{t.materialName}</td>
@@ -1142,7 +1076,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 text-right font-mono text-emerald-400">
-                        ₹{(isRented ? (vObj?.rentalAmount ?? t.ratePerBrass) : t.ratePerBrass).toLocaleString('en-IN')} / Brass
+                        ₹{Number(t.ratePerBrass || 0).toLocaleString('en-IN')} / Brass
                       </td>
 
                       <td className="py-3 px-4 text-right font-mono font-black text-emerald-400">
@@ -1240,244 +1174,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                   onChange={(e) => setTripDate(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-[#162032] border border-[#1E293B] rounded-xl text-white outline-none focus:border-blue-500"
                 />
-              </div>
-
-              {/* Vehicle Number Input with Auto-suggest */}
-              <div className="relative" ref={vehicleDropdownRef}>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-slate-300 font-bold">Vehicle Number *</label>
-                  {isSelectedVehicleRented ? (
-                    <span className="text-[10px] text-purple-400 font-bold flex items-center gap-1">
-                      <KeyRound className="w-3 h-3" /> Hired / Rented Truck Tariff
-                    </span>
-                  ) : selectedVehicleObj ? (
-                    <span className="text-[10px] text-blue-400 font-bold flex items-center gap-1">
-                      <Truck className="w-3 h-3" /> Company Owned Vehicle
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="relative flex items-center">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Select or enter vehicle no"
-                    value={vehicleNumber}
-                    onFocus={() => setIsVehicleMenuOpen(true)}
-                    onChange={(e) => {
-                      const val = e.target.value.toUpperCase();
-                      setVehicleNumber(val);
-                      setIsVehicleMenuOpen(true);
-                      const vObj = fleetVehicles.find(
-                        (v) => v.vehicleNumber.trim().toUpperCase() === val.trim()
-                      );
-                      if (vObj?.ownershipType === 'rented') {
-                        setRatePerBrass(vObj.rentalAmount || 1500);
-                      }
-                    }}
-                    className="w-full pl-3.5 pr-10 py-2.5 bg-[#162032] border border-[#1E293B] focus:border-blue-500 rounded-xl text-white font-mono font-bold uppercase outline-none placeholder:text-slate-500 placeholder:font-normal placeholder:font-sans"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsVehicleMenuOpen(!isVehicleMenuOpen)}
-                    className="absolute right-3 text-slate-400 hover:text-white p-1 cursor-pointer"
-                  >
-                    <ChevronDown className={`w-4 h-4 transition-transform ${isVehicleMenuOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                </div>
-
-                {isVehicleMenuOpen && (
-                  <div className="absolute left-0 right-0 mt-1.5 bg-[#0F172A] border border-[#1E293B] rounded-2xl shadow-2xl p-2 z-50 max-h-64 overflow-y-auto space-y-2">
-                    <div className="flex items-center justify-between px-2 pb-1 border-b border-[#1E293B]">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Registered Fleet Vehicles</span>
-                      {canCreate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsAddingVehicle(true);
-                            setEditingVehicleId(null);
-                            setNewVNo('');
-                            setNewVOwnership('rented');
-                            setNewVRentalRate(1500);
-                          }}
-                          className="text-[10px] font-bold text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" /> Add Vehicle No
-                        </button>
-                      )}
-                    </div>
-
-                    {isAddingVehicle && (
-                      <div className="bg-[#162032] border border-blue-500/40 p-3 rounded-xl space-y-2.5">
-                        <div className="text-[11px] font-bold text-white flex justify-between items-center">
-                          <span>{editingVehicleId ? 'Edit Vehicle' : 'Add New Fleet Vehicle'}</span>
-                          <button type="button" onClick={() => setIsAddingVehicle(false)} className="text-slate-400 hover:text-white"><X className="w-3.5 h-3.5" /></button>
-                        </div>
-                        <div>
-                          <label className="block text-[10px] text-slate-400 mb-1">Vehicle Number *</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. KA-01-AB-1234"
-                            value={newVNo}
-                            onChange={(e) => setNewVNo(e.target.value.toUpperCase())}
-                            className="w-full px-2.5 py-1.5 bg-[#080d19] border border-[#1E293B] rounded-lg text-white font-mono uppercase text-xs"
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Ownership</label>
-                            <select
-                              value={newVOwnership}
-                              onChange={(e) => setNewVOwnership(e.target.value as any)}
-                              className="w-full px-2.5 py-1.5 bg-[#080d19] border border-[#1E293B] rounded-lg text-white text-xs"
-                            >
-                              <option value="rented">Hired / Rented</option>
-                              <option value="company">Company Owned</option>
-                            </select>
-                          </div>
-                          {newVOwnership === 'rented' && (
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1">Trip Rate (₹)</label>
-                              <input
-                                type="number"
-                                value={newVRentalRate}
-                                onChange={(e) => setNewVRentalRate(e.target.value === '' ? '' : Number(e.target.value))}
-                                className="w-full px-2.5 py-1.5 bg-[#080d19] border border-[#1E293B] rounded-lg text-amber-400 font-mono text-xs"
-                              />
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!newVNo.trim()) return;
-                              const formatted = newVNo.trim().toUpperCase();
-                              let savedVehicle: FleetVehicle;
-                              let updatedFleet: FleetVehicle[];
-                              if (editingVehicleId) {
-                                const existingV = fleetVehicles.find(v => v.id === editingVehicleId);
-                                savedVehicle = {
-                                  ...(existingV || { id: editingVehicleId, vehicleType: newVOwnership === 'rented' ? 'Tipper (Hired)' : 'Tipper / Dump Truck', category: 'Haulage', metricType: 'KM', rentalRateType: 'per_trip' }),
-                                  vehicleNumber: formatted,
-                                  ownershipType: newVOwnership,
-                                  rentalAmount: Number(newVRentalRate) || 1500
-                                };
-                                updatedFleet = fleetVehicles.map(v => v.id === editingVehicleId ? savedVehicle : v);
-                              } else {
-                                savedVehicle = {
-                                  id: `v-${Date.now()}`,
-                                  vehicleNumber: formatted,
-                                  vehicleType: newVOwnership === 'rented' ? 'Tipper (Hired)' : 'Tipper / Dump Truck',
-                                  category: 'Haulage',
-                                  metricType: 'KM',
-                                  ownershipType: newVOwnership,
-                                  rentalRateType: 'per_trip',
-                                  rentalAmount: Number(newVRentalRate) || 1500
-                                };
-                                updatedFleet = [savedVehicle, ...fleetVehicles];
-                                setVehicleNumber(formatted);
-                              }
-                              setFleetVehicles(updatedFleet);
-                              cloudStorage.runWithoutCloudQueue(() => {
-                                localStorage.setItem(STORAGE_FLEET_KEY, JSON.stringify(updatedFleet));
-                              });
-                              if (supabase) {
-                                try {
-                                  await (supabase as any).from('haulage_vehicles').upsert({
-                                    id: savedVehicle.id,
-                                    vehicle_number: savedVehicle.vehicleNumber,
-                                    vehicle_type: savedVehicle.vehicleType,
-                                    category: savedVehicle.category,
-                                    metric_type: savedVehicle.metricType,
-                                    ownership_type: savedVehicle.ownershipType || 'company',
-                                    rental_rate_type: savedVehicle.rentalRateType || 'per_trip',
-                                    rental_amount: Number(savedVehicle.rentalAmount || 0),
-                                    updated_at: new Date().toISOString()
-                                  }, { onConflict: 'id' });
-                                  void cloudStorage.pullFromCloud();
-                                } catch {}
-                              }
-                              setIsAddingVehicle(false);
-                              setEditingVehicleId(null);
-                            }}
-                            className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg text-[11px] cursor-pointer"
-                          >
-                            {editingVehicleId ? 'Update' : 'Save'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-1">
-                      {fleetVehicles.map((v) => (
-                        <div
-                          key={v.id}
-                          className="w-full px-2.5 py-2 text-xs flex items-center justify-between hover:bg-[#162032] rounded-xl transition-colors group"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVehicleNumber(v.vehicleNumber);
-                              if (v.ownershipType === 'rented') {
-                                setRatePerBrass(v.rentalAmount || 1500);
-                              }
-                              setIsVehicleMenuOpen(false);
-                            }}
-                            className="flex items-center gap-2 text-left flex-1 cursor-pointer truncate"
-                          >
-                            <Truck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                            <span className="font-mono font-bold text-white">{v.vehicleNumber}</span>
-                            <span className="text-slate-400 text-[11px] truncate">— {v.vehicleType}</span>
-                          </button>
-
-                          {canEditOrDelete && (
-                            <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 shrink-0 pl-2">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingVehicleId(v.id);
-                                  setNewVNo(v.vehicleNumber);
-                                  setNewVOwnership(v.ownershipType || 'rented');
-                                  setNewVRentalRate(v.rentalAmount || 1500);
-                                  setIsAddingVehicle(true);
-                                }}
-                                className="p-1 text-slate-400 hover:text-blue-400 cursor-pointer"
-                                title="Edit Vehicle"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async (e) => {
-                                  e.stopPropagation();
-                                  if (window.confirm(`Delete vehicle ${v.vehicleNumber}?`)) {
-                                    const updatedFleet = fleetVehicles.filter(item => item.id !== v.id);
-                                    setFleetVehicles(updatedFleet);
-                                    cloudStorage.runWithoutCloudQueue(() => {
-                                      localStorage.setItem(STORAGE_FLEET_KEY, JSON.stringify(updatedFleet));
-                                    });
-                                    if (supabase) {
-                                      try {
-                                        await (supabase as any).from('haulage_vehicles').delete().eq('id', v.id);
-                                        void cloudStorage.pullFromCloud();
-                                      } catch {}
-                                    }
-                                  }
-                                }}
-                                className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
-                                title="Delete Vehicle"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Raw Material Selection */}
