@@ -81,7 +81,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const [totalBilledRevenue, setTotalBilledRevenue] = useState<number>(0);
   const [totalTripsCount, setTotalTripsCount] = useState<number>(0);
   const [tmTripsCount, setTmTripsCount] = useState<number>(0);
-  const [haulageTripsCount, setHaulageTripsCount] = useState<number>(0);
   const [totalVolumeM3, setTotalVolumeM3] = useState<number>(0);
   const [activeMixersCount, setActiveMixersCount] = useState<number>(0);
 
@@ -112,7 +111,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         } catch {}
       }
 
-      // 2. Compute Billed Revenue & Volume ONLY from customer invoices for active site
+      // 2. Compute Billed Revenue, Volume & TM Trips ONLY from customer invoices for active site
       const siteInvoiceRaw = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
       let invoiceRev = 0;
       let invoiceVol = 0;
@@ -131,20 +130,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         } catch {}
       }
 
-      // 3. Compute Haulage Trips count only (DO NOT add financial amounts to revenue)
-      const siteHaulageRaw = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
-      let haulageTrips = 0;
-
-      if (siteHaulageRaw) {
-        try {
-          const arr = JSON.parse(siteHaulageRaw);
-          if (Array.isArray(arr)) {
-            haulageTrips = arr.length;
-          }
-        } catch {}
-      }
-
-      // 4. Retrieve Active Transit Mixers
+      // 3. Retrieve Active Transit Mixers
       const possibleMixerKeys = [
         `concrete360_transit_mixers_${siteKey}`,
         'concrete360_transit_mixers',
@@ -165,7 +151,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         }
       }
 
-      // 5. Calculate Plant-Wide Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Remaining Stock
+      // 4. Calculate Plant-Wide Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Remaining Stock
       const inwardEntries = JSON.parse(localStorage.getItem('concrete360_silo_inward_entries') || '[]');
       let totalInwardS1 = 0;
       let totalInwardS2 = 0;
@@ -212,11 +198,9 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       setSilo1LeftKg(Math.round(totalInwardS1 - totalUsedS1));
       setSilo2LeftKg(Math.round(totalInwardS2 - totalUsedS2));
 
-      // Revenue strictly from invoices (haulage trip money excluded)
       setTotalBilledRevenue(invoiceRev);
       setTmTripsCount(invoiceTrips);
-      setHaulageTripsCount(haulageTrips);
-      setTotalTripsCount(invoiceTrips + haulageTrips);
+      setTotalTripsCount(invoiceTrips);
       setTotalVolumeM3(invoiceVol);
       setActiveMixersCount(activeTrucks || 1);
 
@@ -322,14 +306,14 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </div>
         )}
 
-        {/* Total Haulage & TM Trips */}
+        {/* Total TM Trips */}
         <div 
           onClick={() => onNavigate('trips')}
           className="bg-[#0b1322] border border-[#1b273d] hover:border-emerald-500/50 p-5 rounded-2xl shadow-xl cursor-pointer transition group"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 font-mono uppercase font-bold tracking-wider">
-              Total Haulage & TM Trips
+              Total TM Trips
             </span>
             <Truck className="w-4 h-4 text-emerald-400 group-hover:translate-x-0.5 transition" />
           </div>
@@ -337,7 +321,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
             {totalTripsCount} Trips
           </div>
           <span className="text-[10px] text-slate-500 font-mono mt-1 block">
-            {tmTripsCount} TM Loads + {haulageTripsCount} Haul Trips
+            {tmTripsCount} TM Loads
           </span>
         </div>
 
