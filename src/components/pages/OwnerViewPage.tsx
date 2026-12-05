@@ -52,8 +52,7 @@ const CATEGORY_LABELS: Record<ExpenseCategoryType, string> = {
   OTHER: 'Other Expense',
 };
 
-// Default rate per kg when not overridden in catalog or silo inward entries
-const DEFAULT_CEMENT_RATE_PER_KG = 6.8; // ~₹340 per 50kg bag
+const DEFAULT_CEMENT_RATE_PER_KG = 6.8;
 const DEFAULT_GGBS_RATE_PER_KG = 4.2;
 
 const extractCleanSiteName = (name: string): string => {
@@ -136,7 +135,6 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
       }
     }
 
-    // Check silo inward entries for explicit unit rate per kg if available
     const inwardRaw = localStorage.getItem('concrete360_silo_inward_entries');
     if (inwardRaw) {
       const inwardList = JSON.parse(inwardRaw);
@@ -189,7 +187,7 @@ export const OwnerViewPage: React.FC = () => {
   const [scopeMode, setScopeMode] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
   const [fromDate, setFromDate] = useState<string>(monthBounds.start);
   const [toDate, setToDate] = useState<string>(monthBounds.end);
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | ExpenseCategoryType>('ALL');
+  const [showAllSitesEvenZero, setShowAllSitesEvenZero] = useState<boolean>(false);
   const [refreshTick, setRefreshTick] = useState<number>(0);
 
   // Add / Edit Expense Modal
@@ -422,11 +420,9 @@ export const OwnerViewPage: React.FC = () => {
     const labourTotal = allManualExpenses
       .filter((e) => e.category === 'LABOUR_PAYMENT')
       .reduce((sum, e) => sum + e.amount, 0);
-
     const dieselTotal = allManualExpenses
       .filter((e) => e.category === 'DIESEL')
       .reduce((sum, e) => sum + e.amount, 0);
-
     const otherManualTotal = allManualExpenses
       .filter(
         (e) =>
@@ -445,12 +441,22 @@ export const OwnerViewPage: React.FC = () => {
     const clearedRounded = Math.round(totalClearedAmount);
     const pendingRounded = Math.round(totalPendingAmount);
     const netProfit = saleRounded - totalExpenses;
-    const netCashAfterExpenses = clearedRounded - totalExpenses;
     const profitMarginPct = saleRounded > 0 ? Number(((netProfit / saleRounded) * 100).toFixed(1)) : 0;
 
-    const visibleExpenses = allManualExpenses
-      .filter((e) => categoryFilter === 'ALL' || e.category === categoryFilter)
-      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const visibleSiteRows = showAllSitesEvenZero
+      ? siteBreakdownRows
+      : siteBreakdownRows.filter(
+          (r) =>
+            r.siteKey === currentSiteKey ||
+            r.sale > 0 ||
+            r.cleared > 0 ||
+            r.pending > 0 ||
+            r.expenses > 0
+        );
+
+    const visibleExpenses = [...allManualExpenses].sort((a, b) =>
+      String(b.date || '').localeCompare(String(a.date || ''))
+    );
 
     return {
       totalSaleAmount: saleRounded,
@@ -466,12 +472,11 @@ export const OwnerViewPage: React.FC = () => {
       cementAmount,
       ggbsAmount,
       netProfit,
-      netCashAfterExpenses,
       profitMarginPct,
+      visibleSiteRows,
       visibleExpenses,
-      siteBreakdownRows,
     };
-  }, [currentSiteKey, scopeMode, fromDate, toDate, categoryFilter, refreshTick]);
+  }, [currentSiteKey, scopeMode, fromDate, toDate, showAllSitesEvenZero, refreshTick]);
 
   const openAddModal = (presetCategory: ExpenseCategoryType = 'LABOUR_PAYMENT') => {
     setEditingExpenseId(null);
@@ -536,17 +541,19 @@ export const OwnerViewPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
-    const rowsHtml = summaryData.visibleExpenses
+    const rowsHtml = summaryData.visibleSiteRows
       .map(
-        (exp, idx) => `
+        (r, idx) => `
           <tr>
             <td>${idx + 1}</td>
-            <td>${formatDateDMY(exp.date)}</td>
-            <td>${exp.siteKey}</td>
-            <td>${CATEGORY_LABELS[exp.category]}</td>
-            <td><strong>${exp.title}</strong>${exp.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${exp.notes}</span>` : ''}</td>
-            <td>${exp.paymentMode || 'UPI'}</td>
-            <td class="right"><strong>₹${exp.amount.toLocaleString('en-IN')}</strong></td>
+            <td><strong>${r.siteKey}</strong></td>
+            <td class="right">₹${r.sale.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.cleared.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.pending.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.cementAmount.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.ggbsAmount.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.expenses.toLocaleString('en-IN')}</td>
+            <td class="right"><strong>₹${r.profit.toLocaleString('en-IN')}</strong></td>
           </tr>
         `
       )
@@ -555,77 +562,36 @@ export const OwnerViewPage: React.FC = () => {
     win.document.write(`
       <html>
         <head>
-          <title>Owner Dashboard Statement - BILGI BUILDCON RMC</title>
+          <title>Owner Dashboard - BILGI BUILDCON RMC</title>
           <style>
             @page { size: A4; margin: 12mm; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; line-height: 1.4; }
-            .header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; }
-            .header h1 { margin: 0; font-size: 17px; font-weight: 900; }
-            .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
-            .kpi-box { border: 1px solid #cbd5e1; padding: 8px; border-radius: 6px; background: #f8fafc; }
-            .kpi-label { font-size: 8px; text-transform: uppercase; color: #475569; font-weight: bold; }
-            .kpi-val { font-size: 13px; font-weight: 900; margin-top: 3px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
+            h1 { margin: 0; font-size: 17px; font-weight: 900; }
+            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
             th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
             .right { text-align: right; }
-            .summary-foot { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 14px; font-weight: 800; font-size: 10px; flex-wrap: wrap; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC — OWNER DASHBOARD</h1>
-              <div style="color:#475569;">Scope: ${scopeMode === 'ALL_SITES' ? 'All Sites' : currentSiteKey}</div>
-            </div>
-            <div style="text-align:right;">
-              Date: <strong>${formatDateDMY(new Date().toISOString().split('T')[0])}</strong>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-box">
-              <div class="kpi-label">Total Sale Amount</div>
-              <div class="kpi-val">₹${summaryData.totalSaleAmount.toLocaleString('en-IN')}</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Cleared Amount</div>
-              <div class="kpi-val">₹${summaryData.totalClearedAmount.toLocaleString('en-IN')}</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Amount Pending</div>
-              <div class="kpi-val">₹${summaryData.totalPendingAmount.toLocaleString('en-IN')}</div>
-            </div>
-            <div class="kpi-box">
-              <div class="kpi-label">Total Expenses</div>
-              <div class="kpi-val">₹${summaryData.totalExpenses.toLocaleString('en-IN')}</div>
-            </div>
-          </div>
-
+          <h1>BILGI BUILDCON RMC — OWNER DASHBOARD</h1>
+          <div>Sale: ₹${summaryData.totalSaleAmount.toLocaleString('en-IN')} | Cleared: ₹${summaryData.totalClearedAmount.toLocaleString('en-IN')} | Pending: ₹${summaryData.totalPendingAmount.toLocaleString('en-IN')} | Expenses: ₹${summaryData.totalExpenses.toLocaleString('en-IN')} | Profit: ₹${summaryData.netProfit.toLocaleString('en-IN')}</div>
           <table>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Date</th>
                 <th>Site</th>
-                <th>Category</th>
-                <th>Description</th>
-                <th>Mode</th>
-                <th class="right">Amount (₹)</th>
+                <th class="right">Sale</th>
+                <th class="right">Cleared</th>
+                <th class="right">Pending</th>
+                <th class="right">Cement</th>
+                <th class="right">GGBS</th>
+                <th class="right">Expenses</th>
+                <th class="right">Profit</th>
               </tr>
             </thead>
-            <tbody>
-              ${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:14px;">No recorded expenses in selected filter.</td></tr>'}
-            </tbody>
+            <tbody>${rowsHtml}</tbody>
           </table>
-
-          <div class="summary-foot">
-            <span>Cement: ₹${summaryData.cementAmount.toLocaleString('en-IN')} (${(summaryData.cementKg / 1000).toFixed(2)} MT)</span>
-            <span>GGBS: ₹${summaryData.ggbsAmount.toLocaleString('en-IN')} (${(summaryData.ggbsKg / 1000).toFixed(2)} MT)</span>
-            <span>Labour: ₹${summaryData.labourTotal.toLocaleString('en-IN')}</span>
-            <span>Diesel: ₹${summaryData.dieselTotal.toLocaleString('en-IN')}</span>
-            <span>Net Profit: ₹${summaryData.netProfit.toLocaleString('en-IN')}</span>
-          </div>
           <script>window.print();</script>
         </body>
       </html>
@@ -635,16 +601,21 @@ export const OwnerViewPage: React.FC = () => {
 
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-      {/* Header Banner */}
+      {/* Top Banner Card (Dashboard Style) */}
       <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-            <Crown className="w-3 h-3" />
-            <span>OWNER DASHBOARD ({scopeMode === 'ALL_SITES' ? 'ALL SITES OVERALL' : currentSiteKey})</span>
-          </span>
-          <h2 className="text-2xl font-black text-white mt-1.5">Owner Overview — All Sites, Cement, GGBS & Profit</h2>
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1">
+              <Crown className="w-3 h-3" />
+              <span>{scopeMode === 'ALL_SITES' ? 'All Sites Overall' : currentSiteKey}</span>
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
+              Profit: {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
+            </span>
+          </div>
+          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Owner Dashboard</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Consolidated sales, collections, cement & GGBS cost, labour/diesel expenses, and net profit.
+            Total sales, cleared and pending payments, cement & GGBS cost, labour/diesel expenses, and net profit.
           </p>
         </div>
 
@@ -652,25 +623,25 @@ export const OwnerViewPage: React.FC = () => {
           <button
             type="button"
             onClick={() => openAddModal('LABOUR_PAYMENT')}
-            className="px-3.5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-blue-600/25 flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-blue-600/30 transition cursor-pointer"
           >
             <Users className="w-4 h-4" />
-            <span>+ Add Labour</span>
+            <span>+ Labour</span>
           </button>
 
           <button
             type="button"
             onClick={() => openAddModal('DIESEL')}
-            className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-amber-600/25 flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            className="px-4 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Fuel className="w-4 h-4" />
-            <span>+ Add Diesel / Expense</span>
+            <Fuel className="w-4 h-4 text-amber-400" />
+            <span>+ Diesel / Expense</span>
           </button>
 
           <button
             type="button"
             onClick={handlePrintOwnerReport}
-            className="px-3.5 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1E293B] text-slate-200 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer transition"
+            className="px-3.5 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-slate-200 font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
           >
             <Printer className="w-4 h-4 text-cyan-400" />
             <span>Print</span>
@@ -678,141 +649,168 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Dashboard KPI Grid: Sale, Cleared, Pending, Expenses, Cement & GGBS, Profit */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
+      {/* Main 4 KPI Cards (Dashboard Style) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
               Total Sale Amount
             </span>
             <IndianRupee className="w-4 h-4 text-blue-400" />
           </div>
-          <div className="text-xl font-black text-white mt-2">
+          <div className="text-2xl font-black text-blue-400 mt-2">
             ₹{summaryData.totalSaleAmount.toLocaleString('en-IN')}
           </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1">
-            {scopeMode === 'ALL_SITES' ? `${summaryData.siteBreakdownRows.length} sites total` : `Site: ${currentSiteKey}`}
-          </p>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            {scopeMode === 'ALL_SITES' ? 'All Sites Billed Total' : `Site: ${currentSiteKey}`}
+          </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
               Cleared Amount
             </span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-xl font-black text-emerald-400 mt-2">
+          <div className="text-2xl font-black text-emerald-400 mt-2">
             ₹{summaryData.totalClearedAmount.toLocaleString('en-IN')}
           </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1">
-            Received / cleared
-          </p>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Received / Cleared Payments
+          </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
               Amount Pending
             </span>
             <Clock className="w-4 h-4 text-amber-400" />
           </div>
-          <div className="text-xl font-black text-amber-400 mt-2">
+          <div className="text-2xl font-black text-amber-400 mt-2">
             ₹{summaryData.totalPendingAmount.toLocaleString('en-IN')}
           </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1">
-            Balance due
-          </p>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Balance Due
+          </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
               Total Expenses
             </span>
             <Receipt className="w-4 h-4 text-rose-400" />
           </div>
-          <div className="text-xl font-black text-rose-400 mt-2">
+          <div className="text-2xl font-black text-rose-400 mt-2">
             ₹{summaryData.totalExpenses.toLocaleString('en-IN')}
           </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1">
-            Cement, GGBS, labour & trips
-          </p>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">
-              Cement & GGBS Amt
-            </span>
-            <Layers className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="text-xl font-black text-cyan-300 mt-2">
-            ₹{(summaryData.cementAmount + summaryData.ggbsAmount).toLocaleString('en-IN')}
-          </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1 truncate">
-            Cem: ₹{summaryData.cementAmount.toLocaleString('en-IN')} • GGBS: ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
-          </p>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-5 shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-              Net Profit
-            </span>
-            <TrendingUp className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className={`text-xl font-black mt-2 ${summaryData.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
-          </div>
-          <p className="text-[10px] text-slate-400 font-sans mt-1">
-            {summaryData.profitMarginPct}% margin on sale
-          </p>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Cement, GGBS, Labour & Trips
+          </span>
         </div>
       </div>
 
-      {/* Detailed Material & Expense Breakdown Strip */}
-      <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 font-mono text-xs flex flex-wrap items-center justify-between gap-4 shadow-xl">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="text-slate-400">
-            Cement: <strong className="text-cyan-300">₹{summaryData.cementAmount.toLocaleString('en-IN')}</strong> ({(summaryData.cementKg / 1000).toFixed(2)} MT)
-          </span>
-          <span className="text-slate-400">
-            GGBS: <strong className="text-purple-300">₹{summaryData.ggbsAmount.toLocaleString('en-IN')}</strong> ({(summaryData.ggbsKg / 1000).toFixed(2)} MT)
-          </span>
-          <span className="text-slate-400">
-            Labour: <strong className="text-blue-300">₹{summaryData.labourTotal.toLocaleString('en-IN')}</strong>
-          </span>
-          <span className="text-slate-400">
-            Diesel: <strong className="text-amber-300">₹{summaryData.dieselTotal.toLocaleString('en-IN')}</strong>
-          </span>
-          <span className="text-slate-400">
-            Haulage: <strong className="text-rose-300">₹{summaryData.combinedHaulageExpense.toLocaleString('en-IN')}</strong>
-          </span>
-          <span className="text-slate-400">
-            Other: <strong className="text-slate-200">₹{summaryData.otherManualTotal.toLocaleString('en-IN')}</strong>
-          </span>
+      {/* Bottom Two Dashboard Panels: Cement, GGBS & Profit + Expenses */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1b273d] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                <TrendingUp className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Cement, GGBS & Net Profit
+                </h3>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  Material cost & profit summary
+                </p>
+              </div>
+            </div>
+            <span className={`text-sm font-black ${summaryData.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
+              <span className="text-[10px] text-cyan-400 uppercase block font-bold">Cement Amount</span>
+              <strong className="text-base text-white block mt-0.5">
+                ₹{summaryData.cementAmount.toLocaleString('en-IN')}
+              </strong>
+              <span className="text-[10px] text-slate-500">{(summaryData.cementKg / 1000).toFixed(2)} MT</span>
+            </div>
+            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
+              <span className="text-[10px] text-purple-400 uppercase block font-bold">GGBS Amount</span>
+              <strong className="text-base text-cyan-300 block mt-0.5">
+                ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
+              </strong>
+              <span className="text-[10px] text-slate-500">{(summaryData.ggbsKg / 1000).toFixed(2)} MT</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between bg-[#070d1a] border border-[#1b273d] px-4 py-3 rounded-2xl text-xs">
+            <span className="text-slate-400">Net Profit ({summaryData.profitMarginPct}% Margin):</span>
+            <strong className={summaryData.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+              {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
+            </strong>
+          </div>
         </div>
 
-        <div className="text-slate-300">
-          Cash Surplus (Cleared - Exp):{' '}
-          <strong className={summaryData.netCashAfterExpenses >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-            {summaryData.netCashAfterExpenses < 0 ? '-' : ''}₹{Math.abs(summaryData.netCashAfterExpenses).toLocaleString('en-IN')}
-          </strong>
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1b273d] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
+                <Layers className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Labour, Diesel & Haulage
+                </h3>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  Operating expense breakdown
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openAddModal('OTHER')}
+              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold rounded-xl cursor-pointer transition"
+            >
+              + Add Expense
+            </button>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+              <span className="text-slate-300 font-bold">Labour Payment</span>
+              <strong className="text-cyan-300">₹{summaryData.labourTotal.toLocaleString('en-IN')}</strong>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+              <span className="text-slate-300 font-bold">Diesel</span>
+              <strong className="text-amber-300">₹{summaryData.dieselTotal.toLocaleString('en-IN')}</strong>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+              <span className="text-slate-300 font-bold">Haulage / Other</span>
+              <strong className="text-rose-400">
+                ₹{(summaryData.combinedHaulageExpense + summaryData.otherManualTotal).toLocaleString('en-IN')}
+              </strong>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Filters Bar */}
-      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col lg:flex-row lg:items-center justify-between gap-3 font-mono text-xs shadow-xl">
+      {/* Filter Strip */}
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
             <button
               type="button"
               onClick={() => setScopeMode('ALL_SITES')}
               className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ALL_SITES'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-white'
+                scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
               All Sites
@@ -821,27 +819,12 @@ export const OwnerViewPage: React.FC = () => {
               type="button"
               onClick={() => setScopeMode('ACTIVE_SITE')}
               className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ACTIVE_SITE'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-white'
+                scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
               {currentSiteKey}
             </button>
           </div>
-
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | ExpenseCategoryType)}
-            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none cursor-pointer text-xs"
-          >
-            <option value="ALL">All Expense Categories</option>
-            <option value="LABOUR_PAYMENT">Labour Payment</option>
-            <option value="DIESEL">Diesel</option>
-            <option value="HAULAGE_MATERIAL">Haulage / Material</option>
-            <option value="MAINTENANCE">Maintenance</option>
-            <option value="OTHER">Other Expense</option>
-          </select>
 
           <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
             <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
@@ -865,11 +848,19 @@ export const OwnerViewPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setShowAllSitesEvenZero((v) => !v)}
+            className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer"
+          >
+            {showAllSitesEvenZero ? 'Active Sites Only' : 'Show All Sites'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               const b = getCurrentMonthBounds();
               setFromDate(b.start);
               setToDate(b.end);
-              setCategoryFilter('ALL');
+              setShowAllSitesEvenZero(false);
             }}
             className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
           >
@@ -878,25 +869,17 @@ export const OwnerViewPage: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openAddModal('OTHER')}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Expense</span>
-        </button>
+        <div className="text-slate-400">
+          Showing <strong className="text-white">{summaryData.visibleSiteRows.length}</strong> site(s)
+        </div>
       </div>
 
-      {/* All Sites Profit & Material Breakdown Table */}
+      {/* Site-Wise Profit & Material Table */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
         <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
             <Building2 className="w-4 h-4 text-cyan-400" />
-            <span>Site-Wise Sales, Cement & GGBS Cost, Expenses & Profit</span>
-          </span>
-          <span className="text-[11px] text-slate-400">
-            {summaryData.siteBreakdownRows.length} Site(s)
+            <span>Site-Wise Sales, Cement, GGBS & Profit</span>
           </span>
         </div>
 
@@ -910,19 +893,19 @@ export const OwnerViewPage: React.FC = () => {
                 <th className="py-3.5 px-5 text-right">Pending</th>
                 <th className="py-3.5 px-5 text-right">Cement Amt</th>
                 <th className="py-3.5 px-5 text-right">GGBS Amt</th>
-                <th className="py-3.5 px-5 text-right">Total Expenses</th>
+                <th className="py-3.5 px-5 text-right">Expenses</th>
                 <th className="py-3.5 px-5 text-right">Net Profit</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {summaryData.siteBreakdownRows.length === 0 ? (
+              {summaryData.visibleSiteRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-slate-500 font-sans">
-                    No site records found.
+                    No active site records in this period.
                   </td>
                 </tr>
               ) : (
-                summaryData.siteBreakdownRows.map((row) => (
+                summaryData.visibleSiteRows.map((row) => (
                   <tr key={row.siteKey} className="hover:bg-[#0e1728] transition-colors">
                     <td className="py-3.5 px-5 font-sans font-bold text-cyan-300">{row.siteKey}</td>
                     <td className="py-3.5 px-5 text-right font-bold text-white">
@@ -954,61 +937,36 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Recorded Expenses Table (Labour, Diesel & Other Expenses) */}
-      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-        <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-rose-400" />
-            <span>Labour Payments, Diesel & Other Expenses</span>
-          </span>
-          <span className="text-[11px] text-slate-400">
-            {summaryData.visibleExpenses.length} Entry(ies)
-          </span>
-        </div>
+      {/* Added Labour / Diesel / Other Expenses Table */}
+      {summaryData.visibleExpenses.length > 0 && (
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
+          <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-rose-400" />
+              <span>Added Labour, Diesel & Other Expenses</span>
+            </span>
+            <span className="text-[11px] text-slate-400">{summaryData.visibleExpenses.length} Entry(ies)</span>
+          </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                <th className="py-3.5 px-5">Date</th>
-                <th className="py-3.5 px-5">Site</th>
-                <th className="py-3.5 px-5">Category</th>
-                <th className="py-3.5 px-5">Description / Notes</th>
-                <th className="py-3.5 px-5">Mode</th>
-                <th className="py-3.5 px-5 text-right">Amount (₹)</th>
-                <th className="py-3.5 px-5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {summaryData.visibleExpenses.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
-                    No labour payment, diesel, or other expense entries in this filter. Click “+ Add Labour” or “+ Add Diesel / Expense” to add one.
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                  <th className="py-3.5 px-5">Date</th>
+                  <th className="py-3.5 px-5">Site</th>
+                  <th className="py-3.5 px-5">Category</th>
+                  <th className="py-3.5 px-5">Description</th>
+                  <th className="py-3.5 px-5 text-right">Amount (₹)</th>
+                  <th className="py-3.5 px-5 text-right">Actions</th>
                 </tr>
-              ) : (
-                summaryData.visibleExpenses.map((exp) => (
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {summaryData.visibleExpenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-[#0e1728] transition-colors">
                     <td className="py-3.5 px-5 text-slate-300 font-bold">{formatDateDMY(exp.date)}</td>
                     <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
-                    <td className="py-3.5 px-5">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                          exp.category === 'LABOUR_PAYMENT'
-                            ? 'bg-blue-500/10 text-blue-300 border-blue-500/30'
-                            : exp.category === 'DIESEL'
-                              ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                              : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
-                        }`}
-                      >
-                        {CATEGORY_LABELS[exp.category]}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-5 font-sans">
-                      <div className="font-bold text-white">{exp.title}</div>
-                      {exp.notes && <div className="text-[11px] text-slate-400">{exp.notes}</div>}
-                    </td>
-                    <td className="py-3.5 px-5 text-slate-400">{exp.paymentMode || 'UPI'}</td>
+                    <td className="py-3.5 px-5 text-amber-300">{CATEGORY_LABELS[exp.category]}</td>
+                    <td className="py-3.5 px-5 font-sans font-bold text-white">{exp.title}</td>
                     <td className="py-3.5 px-5 text-right font-extrabold text-rose-400">
                       ₹{exp.amount.toLocaleString('en-IN')}
                     </td>
@@ -1018,7 +976,6 @@ export const OwnerViewPage: React.FC = () => {
                           type="button"
                           onClick={() => openEditModal(exp)}
                           className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
-                          title="Edit Expense"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
@@ -1026,19 +983,18 @@ export const OwnerViewPage: React.FC = () => {
                           type="button"
                           onClick={() => handleDeleteExpense(exp)}
                           className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
-                          title="Delete Expense"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Add / Edit Expense Modal */}
       {isModalOpen && (
@@ -1056,7 +1012,7 @@ export const OwnerViewPage: React.FC = () => {
                   {editingExpenseId ? 'Edit Expense' : `Add Expense (${currentSiteKey})`}
                 </h3>
                 <p className="text-[11px] text-slate-400 font-mono">
-                  Labour payment, diesel, or other site expense
+                  Labour payment, diesel, or other expense
                 </p>
               </div>
               <button
@@ -1097,16 +1053,16 @@ export const OwnerViewPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-400 font-bold mb-1">Title / Worker / Expense Name *</label>
+                <label className="block text-slate-400 font-bold mb-1">Title / Description *</label>
                 <input
                   type="text"
                   required
                   placeholder={
                     expCategory === 'LABOUR_PAYMENT'
-                      ? 'e.g. Weekly labour wages / operator advance'
+                      ? 'e.g. Labour wages / operator payment'
                       : expCategory === 'DIESEL'
-                        ? 'e.g. TM / pump diesel filling'
-                        : 'e.g. Spare parts / site expense'
+                        ? 'e.g. Diesel filling'
+                        : 'e.g. Site / equipment expense'
                   }
                   value={expTitle}
                   onChange={(e) => setExpTitle(e.target.value)}
@@ -1140,17 +1096,6 @@ export const OwnerViewPage: React.FC = () => {
                     <option value="BANK">Bank Transfer</option>
                   </select>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-bold mb-1">Notes (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="Any remarks..."
-                  value={expNotes}
-                  onChange={(e) => setExpNotes(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
-                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1e293b]">
