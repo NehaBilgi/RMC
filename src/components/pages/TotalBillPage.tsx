@@ -91,6 +91,38 @@ const isOwnerBrassOnlyTrip = (trip: any): boolean => {
   );
 };
 
+const readInvoicesForSite = (siteKey: string): any[] => {
+  const target = extractCleanSiteName(siteKey);
+  if (!target) return [];
+
+  try {
+    const directRaw = localStorage.getItem(`concrete360_site_invoices_${target}`);
+    if (directRaw) {
+      const parsed = JSON.parse(directRaw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+
+    const merged = new Map<string, any>();
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith('concrete360_site_invoices_')) continue;
+      const suffixSite = extractCleanSiteName(k.replace('concrete360_site_invoices_', ''));
+      if (suffixSite === target) {
+        const arr = JSON.parse(localStorage.getItem(k) || '[]');
+        if (Array.isArray(arr)) {
+          arr.forEach((inv: any, idx: number) => {
+            const keyId = String(inv?.id || inv?.invoiceNo || `${suffixSite}-${idx}`);
+            merged.set(keyId, inv);
+          });
+        }
+      }
+    }
+    return Array.from(merged.values());
+  } catch {
+    return [];
+  }
+};
+
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
   const clean = String(dateStr).trim();
@@ -175,23 +207,6 @@ const resolvePaymentState = (
   };
 };
 
-const getCurrentMonthBounds = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
-
-  const format = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
-  return { start: format(firstDay), end: format(lastDay) };
-};
-
 export const TotalBillPage: React.FC = () => {
   const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
     try {
@@ -235,9 +250,8 @@ export const TotalBillPage: React.FC = () => {
   const [vehicleOptions, setVehicleOptions] = useState<VehicleItem[]>([]);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
-  const monthBounds = getCurrentMonthBounds();
-  const [fromDate, setFromDate] = useState<string>(monthBounds.start);
-  const [toDate, setToDate] = useState<string>(monthBounds.end);
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
@@ -267,11 +281,10 @@ export const TotalBillPage: React.FC = () => {
       } catch {}
 
       // 1. Invoices
-      const savedInvoices = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
-      const parsedInvoices = savedInvoices ? JSON.parse(savedInvoices) : [];
+      const parsedInvoices = readInvoicesForSite(siteKey);
       const invoiceLedger: LedgerItem[] = Array.isArray(parsedInvoices)
         ? parsedInvoices.map((inv: any) => {
-            const total = Number(inv.grandTotal) || 0;
+            const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
             const pay = resolvePaymentState(total, paymentMap[inv.id]);
             return {
               id: inv.id,
@@ -359,7 +372,7 @@ export const TotalBillPage: React.FC = () => {
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
-  }, [sortDirection]);
+  }, [sortDirection, fromDate, toDate]);
 
   const persistPaymentMap = (nextMap: Record<string, PaymentRecord>) => {
     try {
@@ -642,10 +655,14 @@ export const TotalBillPage: React.FC = () => {
 
   // Filtered & Date-Sorted Ledger Items
   const filteredItems = useMemo(() => {
+    const fromMs = fromDate ? parseComparableDate(fromDate) : 0;
+    const toMs = toDate ? parseComparableDate(toDate) : 0;
+
     const matching = ledgerItems.filter(item => {
-      if (!item.date) return true;
-      if (fromDate && item.date < fromDate) return false;
-      if (toDate && item.date > toDate) return false;
+      const itemMs = parseComparableDate(item.date);
+      if (!itemMs) return true;
+      if (fromMs && itemMs < fromMs) return false;
+      if (toMs && itemMs > toMs) return false;
       return true;
     });
     return sortByDateField(matching, sortDirection);
@@ -653,10 +670,14 @@ export const TotalBillPage: React.FC = () => {
 
   // Filtered & Date-Sorted Quality Tests
   const filteredTests = useMemo(() => {
+    const fromMs = fromDate ? parseComparableDate(fromDate) : 0;
+    const toMs = toDate ? parseComparableDate(toDate) : 0;
+
     const matching = siteTests.filter(t => {
-      if (!t.testDate) return true;
-      if (fromDate && t.testDate < fromDate) return false;
-      if (toDate && t.testDate > toDate) return false;
+      const tMs = parseComparableDate(t.testDate);
+      if (!tMs) return true;
+      if (fromMs && tMs < fromMs) return false;
+      if (toMs && tMs > toMs) return false;
       return true;
     });
     return sortByDateField(matching, sortDirection);
@@ -1107,15 +1128,14 @@ export const TotalBillPage: React.FC = () => {
           {(fromDate || toDate) && (
             <button
               onClick={() => {
-                const b = getCurrentMonthBounds();
-                setFromDate(b.start);
-                setToDate(b.end);
+                setFromDate('');
+                setToDate('');
               }}
               className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
-              title="Reset to Current Month"
+              title="Show All Dates"
             >
               <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Reset Month</span>
+              <span>All Dates</span>
             </button>
           )}
         </div>
