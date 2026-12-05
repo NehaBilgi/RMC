@@ -78,21 +78,45 @@ const formatDateDMY = (dateStr: string) => {
   return dateStr;
 };
 
-const getCurrentMonthBounds = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
+const parseComparableDate = (dateStr?: string): number => {
+  if (!dateStr) return 0;
+  const clean = String(dateStr).trim();
 
-  const fmt = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
+  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return new Date(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]) - 1,
+      Number(isoMatch[3])
+    ).getTime();
+  }
 
-  return { start: fmt(firstDay), end: fmt(lastDay) };
+  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return new Date(
+      Number(dmyMatch[3]),
+      Number(dmyMatch[2]) - 1,
+      Number(dmyMatch[1])
+    ).getTime();
+  }
+
+  const parsed = Date.parse(clean);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const isWithinDateFilter = (dateStr: string | undefined, fromStr: string, toStr: string): boolean => {
+  if (!fromStr && !toStr) return true;
+  const itemMs = parseComparableDate(dateStr);
+  if (!itemMs) return true;
+  if (fromStr) {
+    const fromMs = parseComparableDate(fromStr);
+    if (fromMs && itemMs < fromMs) return false;
+  }
+  if (toStr) {
+    const toMs = parseComparableDate(toStr);
+    if (toMs && itemMs > toMs) return false;
+  }
+  return true;
 };
 
 const resolveInvoicePayment = (
@@ -182,11 +206,10 @@ export const OwnerViewPage: React.FC = () => {
     return 'MBBILGI';
   };
 
-  const monthBounds = getCurrentMonthBounds();
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [scopeMode, setScopeMode] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
-  const [fromDate, setFromDate] = useState<string>(monthBounds.start);
-  const [toDate, setToDate] = useState<string>(monthBounds.end);
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
   const [showAllSitesEvenZero, setShowAllSitesEvenZero] = useState<boolean>(false);
   const [refreshTick, setRefreshTick] = useState<number>(0);
 
@@ -326,8 +349,7 @@ export const OwnerViewPage: React.FC = () => {
         const invList = invRaw ? JSON.parse(invRaw) : [];
         if (Array.isArray(invList)) {
           invList.forEach((inv: any) => {
-            if (fromDate && inv.date && inv.date < fromDate) return;
-            if (toDate && inv.date && inv.date > toDate) return;
+            if (!isWithinDateFilter(inv.date, fromDate, toDate)) return;
 
             const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
             const pay = resolveInvoicePayment(total, paymentMap[inv.id]);
@@ -355,18 +377,15 @@ export const OwnerViewPage: React.FC = () => {
         if (Array.isArray(hList)) {
           hList.forEach((trip: any) => {
             const tDate = trip.tripDate || trip.date || '';
-            if (fromDate && tDate && tDate < fromDate) return;
-            if (toDate && tDate && tDate > toDate) return;
+            if (!isWithinDateFilter(tDate, fromDate, toDate)) return;
             sHaulage += Number(trip.totalAmount ?? trip.rentAmount ?? trip.rent) || 0;
           });
         }
       } catch {}
 
-      const siteExpenses = readExpensesForSite(sKey).filter((exp) => {
-        if (fromDate && exp.date && exp.date < fromDate) return false;
-        if (toDate && exp.date && exp.date > toDate) return false;
-        return true;
-      });
+      const siteExpenses = readExpensesForSite(sKey).filter((exp) =>
+        isWithinDateFilter(exp.date, fromDate, toDate)
+      );
       allManualExpenses.push(...siteExpenses);
 
       const sLabour = siteExpenses
@@ -455,7 +474,7 @@ export const OwnerViewPage: React.FC = () => {
         );
 
     const visibleExpenses = [...allManualExpenses].sort((a, b) =>
-      String(b.date || '').localeCompare(String(a.date || ''))
+      parseComparableDate(b.date) - parseComparableDate(a.date)
     );
 
     return {
@@ -857,15 +876,14 @@ export const OwnerViewPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              const b = getCurrentMonthBounds();
-              setFromDate(b.start);
-              setToDate(b.end);
+              setFromDate('');
+              setToDate('');
               setShowAllSitesEvenZero(false);
             }}
             className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Reset</span>
+            <span>All Dates</span>
           </button>
         </div>
 
