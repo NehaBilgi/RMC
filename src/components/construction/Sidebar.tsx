@@ -25,7 +25,8 @@ import {
   ArrowLeftRight,
   Factory,
   Database,
-  ClipboardCheck
+  ClipboardCheck,
+  Crown
 } from 'lucide-react';
 import { cloudStorage, SyncStatus } from '../../services/cloudStorage';
 import { SiteMeasurementSession } from '../../types/rmc';
@@ -47,6 +48,7 @@ import { ConcretePumpsPage } from '../pages/ConcretePumpsPage';
 import { CompanyDetailsModule } from '../pages/CompanyDetailsModule';
 import { TotalBillPage } from '../pages/TotalBillPage';
 import { AtSiteTestsPage } from '../pages/AtSiteTestsPage';
+import { OwnerViewPage } from '../pages/OwnerViewPage';
 import { canViewPage, isAdminUser, SessionUser } from '../../utils/accessControl';
 
 interface Props {
@@ -179,6 +181,7 @@ export const Sidebar: React.FC<Props> = ({
 
   const sidebarNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, section: 'SITE OPERATIONS' },
+    { id: 'owner_view', label: 'Owner View', icon: Crown, section: 'SITE OPERATIONS', badge: 'Owner', adminOnly: true },
     { id: 'ongoing_site', label: 'Ongoing Site', icon: Building2, section: 'SITE OPERATIONS', badge: 'Sites' },
     { id: 'quotation', label: 'Estimate / Quotation', icon: FileSpreadsheet, section: 'SITE OPERATIONS', badge: 'Quote' },
     { id: 'billing', label: 'Billing', icon: DollarSign, section: 'SITE OPERATIONS' },
@@ -217,6 +220,11 @@ export const Sidebar: React.FC<Props> = ({
   const handleNavigate = (targetId: string) => {
     let normalizedTarget = targetId;
     switch (targetId) {
+      case 'owner-view':
+      case 'owner_view':
+      case 'owner':
+        normalizedTarget = 'owner_view';
+        break;
       case 'site-inventory-measurements':
       case 'site-measurements':
       case 'site_measurements':
@@ -282,7 +290,7 @@ export const Sidebar: React.FC<Props> = ({
         break;
     }
     if (!canViewPage(currentUser, normalizedTarget)) return;
-    if (normalizedTarget === 'user_management' && !isAdminUser(currentUser)) return;
+    if ((normalizedTarget === 'user_management' || normalizedTarget === 'owner_view') && !isAdminUser(currentUser)) return;
     
     setActiveTab(normalizedTarget);
     try {
@@ -487,6 +495,7 @@ export const Sidebar: React.FC<Props> = ({
             </div>
           )}
           {activePage === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
+          {activePage === 'owner_view' && <OwnerViewPage />}
           {activePage === 'ongoing_site' && <OngoingSiteTransfer />}
           {activePage === 'quotation' && <QuotationRMC />}
           {activePage === 'billing' && <BillingRMC />}
