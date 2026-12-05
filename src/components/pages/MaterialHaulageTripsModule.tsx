@@ -7,7 +7,6 @@ import {
   Edit2,
   Truck,
   Printer,
-  Fuel,
   RotateCcw,
   Eye
 } from 'lucide-react';
@@ -66,10 +65,6 @@ export interface RawMaterialBrassCatalogItem {
   unit: string;
 }
 
-const STORAGE_FLEET_KEY = 'CONSTRUCTION_PRO_FLEET_VEHICLES_V1';
-const STORAGE_DIESEL_KEY = 'CONSTRUCTION_PRO_DIESEL_LOGS_V1';
-const STORAGE_VENDOR_ADVANCES_KEY = 'CONSTRUCTION_PRO_VENDOR_ADVANCES_V1';
-
 // 1 Brass = 100 cu.ft = 2.83168 m³; ~1,600 kg/m³ bulk density => ~4,530.7 kg per Brass
 const M3_PER_BRASS = 2.83168;
 const KG_PER_BRASS = 1600 * M3_PER_BRASS;
@@ -91,16 +86,6 @@ const DEFAULT_GRADE_MASS_PER_M3: Record<string, { mSandKg: number; agg20Kg: numb
   M45: { mSandKg: 928, agg20Kg: 524, agg10Kg: 349 },
   M50: { mSandKg: 921, agg20Kg: 520, agg10Kg: 346 },
 };
-
-const DEFAULT_FLEET: FleetVehicle[] = [
-  { id: 'v-1', vehicleNumber: 'KA-28-EX-8901', vehicleType: 'Hydraulic Excavator', category: 'Earthmoving', metricType: 'HMR', ownershipType: 'company' },
-  { id: 'v-2', vehicleNumber: '3146', vehicleType: 'Tipper (Hired)', category: 'Haulage', metricType: 'KM', ownershipType: 'rented', rentalRateType: 'per_trip', rentalAmount: 1500 },
-  { id: 'v-3', vehicleNumber: '7243', vehicleType: 'Tipper (Hired)', category: 'Haulage', metricType: 'KM', ownershipType: 'rented', rentalRateType: 'per_trip', rentalAmount: 1500 },
-  { id: 'v-4', vehicleNumber: '9260', vehicleType: 'Tipper (Hired)', category: 'Haulage', metricType: 'KM', ownershipType: 'rented', rentalRateType: 'per_trip', rentalAmount: 1500 },
-  { id: 'v-5', vehicleNumber: '5321', vehicleType: 'Tipper (Hired)', category: 'Haulage', metricType: 'KM', ownershipType: 'rented', rentalRateType: 'per_trip', rentalAmount: 1500 },
-  { id: 'v-6', vehicleNumber: '8797', vehicleType: 'Tipper / Dump Truck', category: 'Haulage', metricType: 'KM', ownershipType: 'company' },
-  { id: 'v-7', vehicleNumber: '9579', vehicleType: 'Tipper / Dump Truck', category: 'Haulage', metricType: 'KM', ownershipType: 'company' }
-];
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'MBBILGI';
@@ -590,34 +575,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   };
 
   const [trips, setTrips] = useState<HaulageTripRecord[]>(() => loadSiteTrips(getActiveSiteKey()));
-
-  const [fleetVehicles, setFleetVehicles] = useState<FleetVehicle[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_FLEET_KEY);
-      return saved ? JSON.parse(saved) : DEFAULT_FLEET;
-    } catch {
-      return DEFAULT_FLEET;
-    }
-  });
-
-  const [dieselLogs, setDieselLogs] = useState<DieselFuelRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_DIESEL_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [advances, setAdvances] = useState<VendorAdvanceRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_VENDOR_ADVANCES_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
   const [searchQuery, setSearchQuery] = useState('');
   
   const monthBounds = getCurrentMonthBounds();
@@ -647,17 +604,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       });
       setTrips(loadSiteTrips(siteKey));
       setRefreshTick((t) => t + 1);
-      try {
-        const savedFleet = localStorage.getItem(STORAGE_FLEET_KEY);
-        if (savedFleet) {
-          const parsedF = JSON.parse(savedFleet);
-          if (Array.isArray(parsedF)) setFleetVehicles(parsedF);
-        }
-        const savedDiesel = localStorage.getItem(STORAGE_DIESEL_KEY);
-        if (savedDiesel) setDieselLogs(JSON.parse(savedDiesel));
-        const savedAdv = localStorage.getItem(STORAGE_VENDOR_ADVANCES_KEY);
-        if (savedAdv) setAdvances(JSON.parse(savedAdv));
-      } catch {}
     };
 
     runAutoSyncAndLoad();
@@ -716,68 +662,22 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     });
   }, [trips, fromDate, toDate, searchQuery, currentSiteKey]);
 
-  const rentedVehiclesMap = useMemo(() => {
-    const map = new Map<string, FleetVehicle>();
-    fleetVehicles.forEach((v) => {
-      map.set(v.vehicleNumber.trim().toUpperCase(), v);
-    });
-    return map;
-  }, [fleetVehicles]);
-
-  const getRowDiesel = (rowDate: string, rowVehicle: string) => {
-    const vObj = rentedVehiclesMap.get((rowVehicle || '').trim().toUpperCase());
-    const isRented = vObj?.ownershipType === 'rented';
-    if (!isRented) return { litres: 0, cost: 0 };
-
-    const matchingLogs = dieselLogs.filter(
-      (d) =>
-        d.date === rowDate &&
-        d.vehicleNumber.trim().toUpperCase() === (rowVehicle || '').trim().toUpperCase() &&
-        (!d.siteName || extractCleanSiteName(d.siteName) === currentSiteKey)
-    );
-
-    const litres = matchingLogs.reduce((sum, l) => sum + (Number(l.litres) || 0), 0);
-    const cost = matchingLogs.reduce((sum, l) => sum + (Number(l.totalCost) || 0), 0);
-    return { litres, cost };
-  };
-
   const overallTotals = useMemo(() => {
     return filtered.reduce(
       (acc, t) => {
         const tr = Number(t.dayTrips) || 0;
         const totalBrass = Number((tr * (Number(t.brassPerTrip) || 0)).toFixed(2));
-        const diesel = getRowDiesel(t.tripDate, t.vehicleNumber);
         const tripAmount = tr * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
 
         return {
           trips: acc.trips + tr,
           brass: Number((acc.brass + totalBrass).toFixed(2)),
           amount: Math.round(acc.amount + tripAmount),
-          dieselLitres: acc.dieselLitres + diesel.litres,
-          dieselCost: acc.dieselCost + diesel.cost
         };
       },
-      { trips: 0, brass: 0, amount: 0, dieselLitres: 0, dieselCost: 0 }
+      { trips: 0, brass: 0, amount: 0 }
     );
-  }, [filtered, rentedVehiclesMap, dieselLogs]);
-
-  const matchingAdvances = useMemo(() => {
-    return advances.filter((a) => {
-      const siteMatch = !a.siteName || extractCleanSiteName(a.siteName) === currentSiteKey;
-      const matchDate = (!fromDate || a.date >= fromDate) && (!toDate || a.date <= toDate);
-      return siteMatch && matchDate;
-    });
-  }, [advances, fromDate, toDate, currentSiteKey]);
-
-  const totalVendorAdvancePaid = useMemo(() => {
-    return matchingAdvances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
-  }, [matchingAdvances]);
-
-  const totalDeductions = totalVendorAdvancePaid + overallTotals.dieselCost;
-  const rawBalance = overallTotals.amount - totalDeductions;
-  
-  const isAdvanceExcess = rawBalance < 0;
-  const netPayableAmount = Math.abs(rawBalance);
+  }, [filtered]);
 
   const handlePrint = () => {
     if (!canPrint) {
@@ -935,7 +835,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 no-print font-mono">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 no-print font-mono">
         <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
           <div className="text-[10px] font-bold uppercase text-slate-400 font-sans">Gross Haulage Total</div>
           <div className="trip-summary-accent text-xl font-black text-white mt-1">₹{overallTotals.amount.toLocaleString('en-IN')}</div>
@@ -943,30 +843,9 @@ export const MaterialHaulageTripsModule: React.FC = () => {
         </div>
 
         <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
-          <div className="trip-summary-accent text-[10px] font-bold uppercase text-amber-400 flex items-center gap-1 font-sans">
-            <Fuel className="w-3 h-3 text-amber-400" />
-            <span>(-) Less: Rented Diesel</span>
-          </div>
-          <div className="trip-summary-accent text-xl font-black text-amber-400 mt-1">₹{overallTotals.dieselCost.toLocaleString('en-IN', { minimumFractionDigits: 1 })}</div>
-          <div className="text-[10px] text-slate-500">{overallTotals.dieselLitres.toFixed(1)} Litres Issued</div>
-        </div>
-
-        <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
-          <div className="trip-summary-accent text-[10px] font-bold uppercase text-rose-400 font-sans">(-) Less: Advance Paid</div>
-          <div className="trip-summary-accent text-xl font-black text-rose-400 mt-1">₹{totalVendorAdvancePaid.toLocaleString('en-IN')}</div>
-          <div className="text-[10px] text-slate-500">{matchingAdvances.length} Advance Payments Recorded</div>
-        </div>
-
-        <div className={`trip-summary-card p-4 rounded-2xl border ${isAdvanceExcess ? 'bg-rose-950/20 border-rose-500/30' : 'bg-amber-950/20 border-amber-500/30'}`}>
-          <div className={`trip-summary-accent text-[10px] font-bold uppercase font-sans ${isAdvanceExcess ? 'text-rose-400' : 'text-amber-400'}`}>
-            {isAdvanceExcess ? '(+) Advance Balance' : '(=) Net Payable'}
-          </div>
-          <div className={`trip-summary-accent text-xl font-black mt-1 ${isAdvanceExcess ? 'text-rose-400' : 'text-amber-400'}`}>
-            {isAdvanceExcess ? '+' : ''}₹{netPayableAmount.toLocaleString('en-IN', { minimumFractionDigits: 1 })}
-          </div>
-          <div className="text-[10px] text-slate-400 font-sans">
-            {isAdvanceExcess ? 'Excess advance holding' : `Pending balance for ${currentSiteKey}`}
-          </div>
+          <div className="text-[10px] font-bold uppercase text-cyan-400 font-sans">Total Brass Hauled</div>
+          <div className="trip-summary-accent text-xl font-black text-cyan-300 mt-1">{overallTotals.brass.toFixed(2)} Brass</div>
+          <div className="text-[10px] text-slate-500">Site: {currentSiteKey}</div>
         </div>
       </div>
 
