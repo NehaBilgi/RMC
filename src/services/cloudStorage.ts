@@ -589,17 +589,27 @@ class CloudStorageService {
           .order('date', { ascending: false });
 
         if (!siloErr && Array.isArray(siloData)) {
-          let formattedSilo = siloData.map((s: any) => ({
-            id: s.id,
-            date: s.date,
-            silo: s.silo,
-            supplierName: s.supplier_name || '',
-            vehicleOrChallanNo: s.vehicle_or_challan_no || '',
-            quantityKg: Number(s.quantity_kg || 0),
-            ratePerKg: Number(s.rate_per_kg || 0),
-            totalAmount: Number(s.total_amount || 0),
-            remarks: s.remarks || ''
-          }));
+          let formattedSilo = siloData.map((s: any) => {
+            const raw = s.raw_data && typeof s.raw_data === 'object' ? s.raw_data : {};
+            const qty = Number(raw.quantityKg ?? s.quantity_kg ?? 0);
+            const entryType =
+              raw.entryType ||
+              s.entry_type ||
+              (qty < 0 ? 'DEDUCT' : 'ADD');
+            return {
+              ...raw,
+              id: s.id,
+              date: raw.date || s.date,
+              silo: raw.silo || s.silo,
+              entryType,
+              supplierName: raw.supplierName ?? s.supplier_name ?? '',
+              vehicleOrChallanNo: raw.vehicleOrChallanNo ?? s.vehicle_or_challan_no ?? '',
+              quantityKg: qty,
+              ratePerKg: Number(raw.ratePerKg ?? s.rate_per_kg ?? 0),
+              totalAmount: Number(raw.totalAmount ?? s.total_amount ?? 0),
+              remarks: raw.remarks ?? s.remarks ?? ''
+            };
+          });
 
           // If silo_inward_entries is empty, check legacy app_data_store backup before clearing localStorage
           if (formattedSilo.length === 0) {
@@ -1290,18 +1300,26 @@ class CloudStorageService {
             id: String(entry.id || `silo-${Date.now()}`),
             date: entry.date || new Date().toISOString().split('T')[0],
             silo: entry.silo || 'SILO_1_CEMENT',
+            entry_type: entry.entryType || (Number(entry.quantityKg || 0) < 0 ? 'DEDUCT' : 'ADD'),
             supplier_name: entry.supplierName || '',
             vehicle_or_challan_no: entry.vehicleOrChallanNo || '',
             quantity_kg: Number(entry.quantityKg || 0),
             rate_per_kg: Number(entry.ratePerKg || 0),
             total_amount: Number(entry.totalAmount || 0),
             remarks: entry.remarks || '',
+            raw_data: entry,
             updated_at: new Date().toISOString()
           }));
           if (siloRows.length > 0) {
-            await (client as any)
+            const { error: siloUpsertErr } = await (client as any)
               .from('silo_inward_entries')
               .upsert(siloRows, { onConflict: 'id' });
+            if (siloUpsertErr) {
+              const fallbackRows = siloRows.map(({ entry_type: _et, raw_data: _rd, ...rest }) => rest);
+              await (client as any)
+                .from('silo_inward_entries')
+                .upsert(fallbackRows, { onConflict: 'id' });
+            }
           }
         }
       }
