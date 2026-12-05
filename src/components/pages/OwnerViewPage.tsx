@@ -16,7 +16,6 @@ import {
   Users,
   Wrench,
   Layers,
-  Building2,
   CalendarRange,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -924,42 +923,155 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Inline Profit & Loss Mode Bar (Per Site / Month-Wise / Week-Wise / Year-Wise) */}
-      <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl font-mono text-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] uppercase font-bold text-slate-400 mr-1">
-            P&L View:
-          </span>
-          {(Object.keys(BREAKDOWN_LABELS) as PnlBreakdownMode[]).map((mode) => (
+      {/* Profit & Loss Boxes Grid (Per Site / Month-Wise / Week-Wise / Year-Wise) */}
+      <div className="space-y-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] uppercase font-bold text-slate-400 mr-1 inline-flex items-center gap-1">
+              <CalendarRange className="w-3.5 h-3.5 text-cyan-400" />
+              <span>P&L Boxes:</span>
+            </span>
+            {(Object.keys(BREAKDOWN_LABELS) as PnlBreakdownMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setBreakdownMode(mode)}
+                className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition ${
+                  breakdownMode === mode
+                    ? 'bg-cyan-600 text-white shadow-sm'
+                    : 'bg-[#070d1a] text-slate-300 hover:text-white border border-[#1b273d]'
+                }`}
+              >
+                {BREAKDOWN_LABELS[mode]}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setScopeMode('ALL_SITES')}
+                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                  scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All Sites
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode('ACTIVE_SITE')}
+                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                  scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {currentSiteKey}
+              </button>
+            </div>
+
+            {breakdownMode === 'PER_SITE' && (
+              <button
+                type="button"
+                onClick={() => setShowAllSitesEvenZero((v) => !v)}
+                className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer"
+              >
+                {showAllSitesEvenZero ? 'Active Sites Only' : 'Show All Sites'}
+              </button>
+            )}
+
             <button
-              key={mode}
               type="button"
-              onClick={() => setBreakdownMode(mode)}
-              className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition ${
-                breakdownMode === mode
-                  ? 'bg-cyan-600 text-white shadow-sm'
-                  : 'bg-[#070d1a] text-slate-300 hover:text-white border border-[#1b273d]'
-              }`}
+              onClick={() => {
+                setFromDate('');
+                setToDate('');
+                setShowAllSitesEvenZero(false);
+              }}
+              className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1"
             >
-              {BREAKDOWN_LABELS[mode]}
+              <RotateCcw className="w-3 h-3 text-cyan-400" />
+              <span>All Dates</span>
             </button>
-          ))}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {summaryData.visibleRows.slice(0, 3).map((row) => (
-            <span
-              key={row.key}
-              className="px-2.5 py-1 rounded-xl bg-[#070d1a] border border-[#1b273d] text-[11px]"
-            >
-              <strong className="text-cyan-300">{row.label}:</strong>{' '}
-              <span className={row.pnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                {row.pnl >= 0 ? 'Profit ' : 'Loss '}
-                {row.pnl < 0 ? '-' : ''}₹{Math.abs(row.pnl).toLocaleString('en-IN')}
-              </span>
-            </span>
-          ))}
-        </div>
+        {summaryData.visibleRows.length === 0 ? (
+          <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-10 text-center text-slate-500 font-sans text-xs">
+            No Profit & Loss boxes match the current filter.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {summaryData.visibleRows.map((row) => {
+              const rowIsProfit = row.pnl >= 0;
+              return (
+                <div
+                  key={row.key}
+                  className={`rounded-2xl p-5 border shadow-xl flex flex-col justify-between space-y-3 bg-[#0b1322] transition ${
+                    rowIsProfit
+                      ? 'border-[#1b273d] hover:border-emerald-500/40'
+                      : 'border-rose-500/30 hover:border-rose-500/50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                        {BREAKDOWN_LABELS[breakdownMode]}
+                      </span>
+                      <h4 className="text-sm font-black text-cyan-300 font-sans truncate mt-0.5">
+                        {row.label}
+                      </h4>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                          rowIsProfit
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                        }`}
+                      >
+                        {rowIsProfit ? 'PROFIT' : 'LOSS'}
+                      </span>
+                      {breakdownMode === 'PER_SITE' && row.canClearStale && row.siteKeyForClear && (
+                        <button
+                          type="button"
+                          onClick={() => void handleClearSiteExpenses(row.siteKeyForClear!)}
+                          className="p-1 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
+                          title={`Clear stale expenses for ${row.siteKeyForClear}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div
+                      className={`text-xl font-black ${
+                        rowIsProfit ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {row.pnl < 0 ? '-' : ''}₹{Math.abs(row.pnl).toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
+                      <div>
+                        Sale: <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> • Exp:{' '}
+                        <strong className="text-rose-400">₹{row.expenses.toLocaleString('en-IN')}</strong>
+                      </div>
+                      <div>
+                        Cleared: <strong className="text-emerald-400">₹{row.cleared.toLocaleString('en-IN')}</strong> • Pend:{' '}
+                        <strong className="text-amber-400">₹{row.pending.toLocaleString('en-IN')}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#1b273d] flex items-center justify-between text-[10px] text-slate-400">
+                    <span>Cem: ₹{row.cementAmount.toLocaleString('en-IN')}</span>
+                    <span>GGBS: ₹{row.ggbsAmount.toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Bottom Two Dashboard Panels: Cement, GGBS & Profit/Loss + Expenses */}
@@ -1064,51 +1176,9 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Breakdown Mode & Filter Strip */}
+      {/* Date Filter Strip */}
       <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-            <span className="px-2 text-[10px] text-slate-400 uppercase font-bold hidden sm:inline-flex items-center gap-1">
-              <CalendarRange className="w-3.5 h-3.5 text-cyan-400" />
-              <span>View:</span>
-            </span>
-            {(Object.keys(BREAKDOWN_LABELS) as PnlBreakdownMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setBreakdownMode(mode)}
-                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                  breakdownMode === mode
-                    ? 'bg-cyan-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {BREAKDOWN_LABELS[mode]}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setScopeMode('ALL_SITES')}
-              className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              All Sites
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode('ACTIVE_SITE')}
-              className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {currentSiteKey}
-            </button>
-          </div>
-
           <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
             <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
             <input
@@ -1129,16 +1199,6 @@ export const OwnerViewPage: React.FC = () => {
             />
           </div>
 
-          {breakdownMode === 'PER_SITE' && (
-            <button
-              type="button"
-              onClick={() => setShowAllSitesEvenZero((v) => !v)}
-              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer"
-            >
-              {showAllSitesEvenZero ? 'Active Sites Only' : 'Show All Sites'}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {
@@ -1156,111 +1216,6 @@ export const OwnerViewPage: React.FC = () => {
         <div className="text-slate-400">
           Showing <strong className="text-white">{summaryData.visibleRows.length}</strong>{' '}
           {breakdownMode === 'PER_SITE' ? 'site(s)' : 'period(s)'}
-        </div>
-      </div>
-
-      {/* Profit & Loss Table (Per Site / Month-Wise / Week-Wise / Year-Wise) */}
-      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-        <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-cyan-400" />
-            <span>
-              {BREAKDOWN_LABELS[breakdownMode]} Profit & Loss Statement (
-              {scopeMode === 'ALL_SITES' ? 'All Sites' : currentSiteKey})
-            </span>
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                <th className="py-3.5 px-5">{BREAKDOWN_LABELS[breakdownMode]}</th>
-                <th className="py-3.5 px-5 text-right">Sale Amount</th>
-                <th className="py-3.5 px-5 text-right">Cleared</th>
-                <th className="py-3.5 px-5 text-right">Pending</th>
-                <th className="py-3.5 px-5 text-right">Cement Amt</th>
-                <th className="py-3.5 px-5 text-right">GGBS Amt</th>
-                <th className="py-3.5 px-5 text-right">Expenses</th>
-                <th className="py-3.5 px-5 text-center">P&L</th>
-                <th className="py-3.5 px-5 text-right">Net Profit / Loss</th>
-                {breakdownMode === 'PER_SITE' && <th className="py-3.5 px-4 text-right">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {summaryData.visibleRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={breakdownMode === 'PER_SITE' ? 10 : 9}
-                    className="py-10 text-center text-slate-500 font-sans"
-                  >
-                    No records found for this filter.
-                  </td>
-                </tr>
-              ) : (
-                summaryData.visibleRows.map((row) => {
-                  const rowIsProfit = row.pnl >= 0;
-                  return (
-                    <tr key={row.key} className="hover:bg-[#0e1728] transition-colors">
-                      <td className="py-3.5 px-5 font-sans font-bold text-cyan-300">{row.label}</td>
-                      <td className="py-3.5 px-5 text-right font-bold text-white">
-                        ₹{row.sale.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right font-bold text-emerald-400">
-                        ₹{row.cleared.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right font-bold text-amber-400">
-                        ₹{row.pending.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right text-cyan-300">
-                        ₹{row.cementAmount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right text-purple-300">
-                        ₹{row.ggbsAmount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right font-bold text-rose-400">
-                        ₹{row.expenses.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
-                            rowIsProfit
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                          }`}
-                        >
-                          {rowIsProfit ? 'PROFIT' : 'LOSS'}
-                        </span>
-                      </td>
-                      <td
-                        className={`py-3.5 px-5 text-right font-black ${
-                          rowIsProfit ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {row.pnl < 0 ? '-' : ''}₹{Math.abs(row.pnl).toLocaleString('en-IN')}
-                      </td>
-                      {breakdownMode === 'PER_SITE' && (
-                        <td className="py-3.5 px-4 text-right">
-                          {row.canClearStale && row.siteKeyForClear ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleClearSiteExpenses(row.siteKeyForClear!)}
-                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
-                              title={`Clear stale expenses for ${row.siteKeyForClear}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          ) : (
-                            <span className="text-slate-600">—</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
         </div>
       </div>
 
