@@ -31,6 +31,7 @@ const isDedicatedPrefixKey = (key: string): boolean =>
   key.startsWith('concrete360_advanced_measurements_') ||
   key.startsWith('concrete360_site_quotations_') ||
   key.startsWith('concrete360_manual_batch_reports_') ||
+  key.startsWith('concrete360_rmc_batch_mix_designs_') ||
   key.startsWith('concrete360_mix_designs_') ||
   key.startsWith('concrete360_mixes_') ||
   key.startsWith('concrete360_transit_mixers_') ||
@@ -698,6 +699,42 @@ class CloudStorageService {
         console.warn('[CloudStorage] batch_reports pull warning:', e);
       }
 
+      // 13b. PULL DEDICATED RMC PLANT BATCH MIX DESIGNS TABLE
+      try {
+        const { data: batchMixData, error: batchMixErr } = await (client as any)
+          .from('batch_mix_designs')
+          .select('*');
+
+        if (!batchMixErr && Array.isArray(batchMixData)) {
+          const mixBySite: Record<string, Record<string, any>> = {};
+          allKnownSiteNames.forEach(s => { mixBySite[s] = {}; });
+
+          batchMixData.forEach((m: any) => {
+            const sName = (m.site_name || '').trim().toUpperCase();
+            const grade = String(m.grade || '').trim().toUpperCase();
+            if (!sName || !grade) return;
+            if (!mixBySite[sName]) mixBySite[sName] = {};
+            mixBySite[sName][grade] = {
+              cementKg: Number(m.cement_kg ?? 0),
+              mineralAdmixtureKg: Number(m.mineral_admixture_kg ?? 0),
+              mSandKg: Number(m.m_sand_kg ?? 0),
+              agg20mmKg: Number(m.agg_20mm_kg ?? 0),
+              agg10mmKg: Number(m.agg_10mm_kg ?? 0),
+              waterLitres: Number(m.water_litres ?? 0),
+              admixtureGm: Number(m.admixture_gm ?? 0)
+            };
+          });
+
+          Object.entries(mixBySite).forEach(([sName, map]) => {
+            if (Object.keys(map).length > 0) {
+              window.localStorage.setItem(`concrete360_rmc_batch_mix_designs_${sName}`, JSON.stringify(map));
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] batch_mix_designs pull warning:', e);
+      }
+
       // 14. PULL APP DATA STORE (Auxiliary Keys ONLY, NEVER overwrite dedicated table keys)
       const { data: storeData } = await (client as any)
         .from('app_data_store')
@@ -726,6 +763,7 @@ class CloudStorageService {
       window.dispatchEvent(new CustomEvent('concrete360_mix_designs_updated'));
       window.dispatchEvent(new CustomEvent('concrete360_company_profile_updated'));
       window.dispatchEvent(new CustomEvent('concrete360_batch_reports_updated'));
+      window.dispatchEvent(new CustomEvent('concrete360_batch_mix_designs_updated'));
       window.dispatchEvent(new CustomEvent('concrete360_quotations_updated'));
       const activeSite =
         sessionStorage.getItem('concrete360_selected_site') ||
@@ -840,6 +878,7 @@ class CloudStorageService {
       key.includes('silo') ||
       key.includes('quote') ||
       key.includes('batch') ||
+      key.includes('plant_mixer_cap') ||
       key.includes('FLEET');
 
     if (isCritical) {
@@ -1321,6 +1360,34 @@ class CloudStorageService {
           }
         }
       }
+
+      // RMC PLANT BATCH MIX DESIGNS TABLE
+      else if (key.startsWith('concrete360_rmc_batch_mix_designs_')) {
+        const siteName = key.replace('concrete360_rmc_batch_mix_designs_', '').trim().toUpperCase();
+        if (data && typeof data === 'object') {
+          const rows = Object.entries(data).map(([gradeKey, m]: [string, any]) => {
+            const grade = gradeKey.trim().toUpperCase();
+            return {
+              id: `${siteName}_${grade}`,
+              site_name: siteName,
+              grade,
+              cement_kg: Number(m?.cementKg ?? 0),
+              mineral_admixture_kg: Number(m?.mineralAdmixtureKg ?? 0),
+              m_sand_kg: Number(m?.mSandKg ?? 0),
+              agg_20mm_kg: Number(m?.agg20mmKg ?? 0),
+              agg_10mm_kg: Number(m?.agg10mmKg ?? 0),
+              water_litres: Number(m?.waterLitres ?? 0),
+              admixture_gm: Number(m?.admixtureGm ?? 0),
+              updated_at: new Date().toISOString()
+            };
+          });
+          if (rows.length > 0) {
+            await (client as any)
+              .from('batch_mix_designs')
+              .upsert(rows, { onConflict: 'id' });
+          }
+        }
+      }
     } catch (e) {
       console.warn('[CloudStorage] Relational sync warning:', e);
     }
@@ -1393,6 +1460,7 @@ class CloudStorageService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'silo_inward_entries' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'quotations' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'batch_reports' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'batch_mix_designs' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'app_data_store' }, () => this.schedulePullFromCloud())
         .subscribe();
