@@ -187,7 +187,10 @@ class CloudStorageService {
           allKnownSiteNames.add(k.replace('concrete360_advanced_measurements_', '').trim().toUpperCase());
         } else if (k.startsWith('concrete360_site_quotations_')) {
           allKnownSiteNames.add(k.replace('concrete360_site_quotations_', '').trim().toUpperCase());
-        } else if (k.startsWith('concrete360_manual_batch_reports_')) {
+        } else if (
+          k.startsWith('concrete360_manual_batch_reports_') &&
+          !k.startsWith('concrete360_manual_batch_reports_backup_')
+        ) {
           allKnownSiteNames.add(k.replace('concrete360_manual_batch_reports_', '').trim().toUpperCase());
         }
       }
@@ -678,6 +681,7 @@ class CloudStorageService {
               vehicleNo: raw.vehicleNo || b.vehicle_no || '',
               mixGrade: raw.mixGrade || b.mix_grade || 'M25',
               volumeM3: Number(raw.volumeM3 ?? b.volume_m3 ?? 0),
+              totalOrderQtyM3: Number(raw.totalOrderQtyM3 ?? b.total_order_qty_m3 ?? raw.volumeM3 ?? b.volume_m3 ?? 0),
               slumpMm: Number(raw.slumpMm ?? b.slump_mm ?? 120),
               startTime: raw.startTime || b.start_time || '',
               endTime: raw.endTime || b.end_time || ''
@@ -685,7 +689,9 @@ class CloudStorageService {
           });
 
           Object.entries(batchesBySite).forEach(([sName, list]) => {
-            window.localStorage.setItem(`concrete360_manual_batch_reports_${sName}`, JSON.stringify(list));
+            const serialized = JSON.stringify(list);
+            window.localStorage.setItem(`concrete360_manual_batch_reports_${sName}`, serialized);
+            window.localStorage.setItem(`concrete360_manual_batch_reports_backup_${sName}`, serialized);
           });
         }
       } catch (e) {
@@ -1285,7 +1291,10 @@ class CloudStorageService {
       }
 
       // RMC BATCH REPORTS TABLE
-      else if (key.startsWith('concrete360_manual_batch_reports_')) {
+      else if (
+        key.startsWith('concrete360_manual_batch_reports_') &&
+        !key.startsWith('concrete360_manual_batch_reports_backup_')
+      ) {
         const siteName = key.replace('concrete360_manual_batch_reports_', '').trim().toUpperCase();
         if (Array.isArray(data)) {
           const batchRows = data.map((b: any) => ({
@@ -1298,6 +1307,7 @@ class CloudStorageService {
             vehicle_no: b.vehicleNo || '',
             mix_grade: b.mixGrade || 'M25',
             volume_m3: Number(b.volumeM3 || 0),
+            total_order_qty_m3: Number(b.totalOrderQtyM3 ?? b.volumeM3 ?? 0),
             slump_mm: Number(b.slumpMm || 120),
             start_time: b.startTime || '',
             end_time: b.endTime || '',
