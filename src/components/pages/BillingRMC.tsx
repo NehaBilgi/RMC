@@ -137,23 +137,6 @@ const sortInvoicesByDate = (
   });
 };
 
-const getCurrentMonthBounds = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
-
-  const format = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
-  return { start: format(firstDay), end: format(lastDay) };
-};
-
 const computeInvoiceTotalWithGst = (inv: RMCInvoice, gstEnabled: boolean): number => {
   const vol = Number(inv.volumeM3) || 0;
   const rate = Number(inv.unitRate) || 0;
@@ -242,9 +225,9 @@ export const BillingRMC: React.FC = () => {
   const [invoiceToDelete, setInvoiceToDelete] = useState<RMCInvoice | null>(null);
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
 
-  const monthBounds = getCurrentMonthBounds();
-  const [fromDate, setFromDate] = useState<string>(monthBounds.start);
-  const [toDate, setToDate] = useState<string>(monthBounds.end);
+  // Show all bills for the site by default so older bills are never hidden by month bounds
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
 
   const [siteDetails, setSiteDetails] = useState({
     clientName: '',
@@ -648,10 +631,13 @@ export const BillingRMC: React.FC = () => {
   }, [selectedWorkId, isModalOpen, sortDirection]);
 
   const filteredInvoices = useMemo(() => {
+    const fromMs = fromDate ? parseComparableDate(fromDate) : 0;
+    const toMs = toDate ? parseComparableDate(toDate) : 0;
+
     const matching = invoices.filter(inv => {
-      if (!inv.date) return true;
-      if (fromDate && inv.date < fromDate) return false;
-      if (toDate && inv.date > toDate) return false;
+      const invMs = parseComparableDate(inv.date);
+      if (fromMs && invMs && invMs < fromMs) return false;
+      if (toMs && invMs && invMs > toMs) return false;
       return true;
     });
     return sortInvoicesByDate(matching, sortDirection);
@@ -1061,7 +1047,7 @@ export const BillingRMC: React.FC = () => {
               size: A4;
               margin: 0mm;
             }
-            * { box-sizing: border-box; }
+- { box-sizing: border-box; }
             body { font-family: Helvetica, Arial, sans-serif; color: #111; font-size: 11px; line-height: 1.4; margin: 0; padding: 0; }
             .invoice-page { padding: 20mm; page-break-after: always; break-after: page; }
             .invoice-page.last-page { page-break-after: auto; break-after: auto; }
@@ -1421,15 +1407,14 @@ export const BillingRMC: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const b = getCurrentMonthBounds();
-                setFromDate(b.start);
-                setToDate(b.end);
+                setFromDate('');
+                setToDate('');
               }}
               className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
-              title="Reset to Current Month"
+              title="Show All Dates"
             >
               <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Reset Month</span>
+              <span>All Dates</span>
             </button>
           )}
         </div>
