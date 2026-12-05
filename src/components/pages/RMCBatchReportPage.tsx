@@ -222,6 +222,8 @@ interface RMCBatchReportPageProps {
 
 const MANUAL_REPORTS_PREFIX = 'concrete360_manual_batch_reports_';
 const MANUAL_REPORTS_BACKUP_PREFIX = 'concrete360_manual_batch_reports_backup_';
+const GLOBAL_BATCH_MIX_DESIGNS_KEY = 'concrete360_rmc_batch_mix_designs_GLOBAL';
+const GLOBAL_MIXER_CAP_KEY = 'concrete360_plant_mixer_cap_GLOBAL';
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'BASVARAJ';
@@ -440,14 +442,35 @@ const loadTransitMixersFromStorage = (): TransitMixerItem[] => {
   return list;
 };
 
-const loadOwnMixDesigns = (siteKey: string): Record<string, BatchMixRecipe> => {
+const loadGlobalMixerCap = (fallbackSiteKey?: string): number => {
+  try {
+    const globalRaw = localStorage.getItem(GLOBAL_MIXER_CAP_KEY);
+    if (globalRaw) {
+      const val = parseFloat(globalRaw);
+      if (!Number.isNaN(val) && val > 0) return val;
+    }
+    if (fallbackSiteKey) {
+      const siteRaw = localStorage.getItem(`concrete360_plant_mixer_cap_${extractCleanSiteName(fallbackSiteKey)}`);
+      if (siteRaw) {
+        const val = parseFloat(siteRaw);
+        if (!Number.isNaN(val) && val > 0) {
+          localStorage.setItem(GLOBAL_MIXER_CAP_KEY, String(val));
+          return val;
+        }
+      }
+    }
+  } catch {}
+  return 0.75;
+};
+
+const loadOwnMixDesigns = (siteKey?: string): Record<string, BatchMixRecipe> => {
   const merged: Record<string, BatchMixRecipe> = Object.fromEntries(
     Object.entries(DEFAULT_BATCH_MIX_DESIGNS).map(([grade, rec]) => [grade, { ...rec }])
   );
 
-  try {
-    const raw = localStorage.getItem(`concrete360_rmc_batch_mix_designs_${siteKey}`);
-    if (raw) {
+  const applyMap = (raw: string | null) => {
+    if (!raw) return false;
+    try {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
         Object.keys(parsed).forEach((g) => {
@@ -466,6 +489,20 @@ const loadOwnMixDesigns = (siteKey: string): Record<string, BatchMixRecipe> => {
             };
           }
         });
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+
+  try {
+    const hasGlobal = applyMap(localStorage.getItem(GLOBAL_BATCH_MIX_DESIGNS_KEY));
+    if (!hasGlobal && siteKey) {
+      const hasSite = applyMap(
+        localStorage.getItem(`concrete360_rmc_batch_mix_designs_${extractCleanSiteName(siteKey)}`)
+      );
+      if (hasSite) {
+        localStorage.setItem(GLOBAL_BATCH_MIX_DESIGNS_KEY, JSON.stringify(merged));
       }
     }
   } catch {}
@@ -611,16 +648,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     ...loadOwnMixDesigns(getActiveSite())['M25']
   }));
 
-  const [plantMixerCapacity, setPlantMixerCapacity] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem(`concrete360_plant_mixer_cap_${getActiveSite()}`);
-      if (saved) {
-        const val = parseFloat(saved);
-        if (!isNaN(val) && val > 0) return val;
-      }
-    } catch {}
-    return 0.75;
-  });
+  const [plantMixerCapacity, setPlantMixerCapacity] = useState<number>(() =>
+    loadGlobalMixerCap(getActiveSite())
+  );
 
   const [isMixerCapModalOpen, setIsMixerCapModalOpen] = useState(false);
   const [tempMixerCap, setTempMixerCap] = useState<string>(String(plantMixerCapacity));
@@ -702,6 +732,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
     cloudStorage.runWithoutCloudQueue(() => {
       try {
+        localStorage.setItem(GLOBAL_BATCH_MIX_DESIGNS_KEY, JSON.stringify(updatedMap));
         localStorage.setItem(`concrete360_rmc_batch_mix_designs_${cleanSite}`, JSON.stringify(updatedMap));
       } catch {}
     });
@@ -714,8 +745,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       try {
         await (supabase as any).from('batch_mix_designs').upsert(
           {
-            id: `${cleanSite}_${cleanGrade}`,
-            site_name: cleanSite,
+            id: `GLOBAL_${cleanGrade}`,
+            site_name: 'GLOBAL',
             grade: cleanGrade,
             cement_kg: savedRecipe.cementKg,
             mineral_admixture_kg: savedRecipe.mineralAdmixtureKg,
@@ -748,20 +779,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     setOwnMixDesigns(mixMap);
     setMovedBatchIds(getMovedBatchIdsForSite(siteKey));
 
-    let activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
-    if (overrideCap === undefined) {
-      try {
-        const savedCap = localStorage.getItem(`concrete360_plant_mixer_cap_${siteKey}`);
-        if (savedCap) {
-          const parsedCap = parseFloat(savedCap);
-          if (!isNaN(parsedCap) && parsedCap > 0) {
-            activeCap = parsedCap;
-            if (parsedCap !== plantMixerCapacity) {
-              setPlantMixerCapacity(parsedCap);
-            }
-          }
-        }
-      } catch {}
+    const activeCap = overrideCap !== undefined ? overrideCap : loadGlobalMixerCap(siteKey);
+    if (activeCap !== plantMixerCapacity) {
+      setPlantMixerCapacity(activeCap);
     }
 
     try {
@@ -1371,7 +1391,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const parsed = parseFloat(tempMixerCap);
     if (!isNaN(parsed) && parsed > 0) {
       setPlantMixerCapacity(parsed);
-      localStorage.setItem(`concrete360_plant_mixer_cap_${currentSite}`, String(parsed));
+      cloudStorage.runWithoutCloudQueue(() => {
+        try {
+          localStorage.setItem(GLOBAL_MIXER_CAP_KEY, String(parsed));
+          localStorage.setItem(`concrete360_plant_mixer_cap_${currentSite}`, String(parsed));
+        } catch {}
+      });
       setIsMixerCapModalOpen(false);
       loadBatchReports(parsed);
     }
@@ -1399,7 +1424,6 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     return Number(sum.toFixed(2));
   }, [unbilledBatches]);
 
-  // Site-wide totals (Total Created m3 vs Total Order Qty m3)
   const totalCreatedM3 = useMemo(() => {
     const sum = batches.reduce((acc, b) => acc + (Number(b.batchQtyM3) || 0), 0);
     return Number(sum.toFixed(2));
@@ -1416,7 +1440,6 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     return Math.max(0, Number((siteTotalOrderQtyM3 - totalCreatedM3).toFixed(2)));
   }, [siteTotalOrderQtyM3, totalCreatedM3]);
 
-  // Live modal totals for Create / Edit Modal
   const modalAlreadyCreatedM3 = useMemo(() => {
     const targetSiteKey = extractCleanSiteName(newSiteName || currentSite);
     return getCreatedVolumeForSite(targetSiteKey, editingBatch?.sourceId || null);
@@ -1585,7 +1608,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         <td class="num">${r.wAct}</td>
         <td class="num">${r.adj}</td>
         <td class="num">0</td>
-        <td className="num">0</td>
+        <td class="num">0</td>
         <td class="num">${r.add1Set}</td>
         <td class="num">${r.add1Act}</td>
         <td class="num">0</td>
@@ -2003,7 +2026,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
             type="button"
             onClick={() => openMixDesignModal('M25')}
             className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-amber-300 hover:text-white bg-amber-500/10 hover:bg-amber-600/30 border border-amber-500/30 transition flex items-center gap-1.5 cursor-pointer"
-            title="Configure Batch Report Mix Designs"
+            title="Configure Batch Report Mix Designs (Shared Across All Sites)"
           >
             <Sliders className="w-3.5 h-3.5" />
             <span>Batch Mix Design</span>
@@ -2016,7 +2039,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
               setIsMixerCapModalOpen(true);
             }}
             className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold text-cyan-400 hover:text-white bg-cyan-500/10 hover:bg-cyan-600/30 border border-cyan-500/30 transition flex items-center gap-2 cursor-pointer shadow-lg shadow-cyan-500/10"
-            title="Configure Plant Batching Capacity"
+            title="Configure Plant Batching Capacity (Shared Across All Sites)"
           >
             <Settings className="w-3.5 h-3.5" />
             <span>Mixer Size: <strong>{plantMixerCapacity} m³ / batch</strong></span>
@@ -2495,7 +2518,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
               <div className="flex items-center gap-2">
                 <Sliders className="w-5 h-5 text-amber-400" />
                 <h4 className="text-sm font-bold text-white uppercase font-sans">
-                  Batch Mix Design ({currentSite})
+                  Batch Mix Design (All Sites)
                 </h4>
               </div>
               <button
@@ -2641,7 +2664,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
               <div className="flex items-center gap-2">
                 <Settings className="w-5 h-5 text-cyan-400" />
                 <h4 className="text-sm font-bold text-white uppercase font-sans">
-                  Mixer Capacity
+                  Mixer Capacity (All Sites)
                 </h4>
               </div>
               <button
@@ -2670,11 +2693,10 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   placeholder="e.g. 0.75"
                 />
                 <p className="text-[10px] text-slate-400 mt-1 font-sans">
-                  Sub-batches into the transit mixer will automatically scale based on this mixer capacity.
+                  Applies across all sites and stays saved until you change it again.
                 </p>
               </div>
 
-              {/* Quick Select Buttons */}
               <div className="flex gap-2">
                 {[0.5, 0.75, 1.0, 1.25].map(cap => (
                   <button
