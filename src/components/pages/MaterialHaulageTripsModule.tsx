@@ -233,6 +233,138 @@ const lookupCatalogRateForMaterial = (
   return genericAgg && genericAgg.rate > 0 ? genericAgg.rate : 1800;
 };
 
+export const syncHaulageTripsFromBill = async (
+  siteKey: string,
+  bill: {
+    id: string;
+    invoiceNo?: string;
+    date: string;
+    vehicleNo?: string;
+    mixGrade?: string;
+    volumeM3: number;
+  }
+) => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const vol = Number(bill.volumeM3) || 0;
+  if (!cleanSite || !bill.id) return;
+
+  const catalog = loadRawMaterialsCatalog(cleanSite);
+  const gradeKey = String(bill.mixGrade || 'M25').substring(0, 3).toUpperCase();
+  const base = DEFAULT_GRADE_MASS_PER_M3[gradeKey] || DEFAULT_GRADE_MASS_PER_M3['M25'];
+
+  let customMixMap: Record<string, any> = {};
+  try {
+    const mRaw = localStorage.getItem(`concrete360_mixes_${cleanSite}_GGBS`);
+    if (mRaw) customMixMap = JSON.parse(mRaw) || {};
+  } catch {}
+  const custom = customMixMap[gradeKey] || {};
+
+  const sandRateKg = Number(custom.mSandKg ?? custom.fineAggregateKg ?? base.mSandKg) || base.mSandKg;
+  const a20RateKg = Number(custom.agg20mmKg ?? custom.coarse20Kg ?? base.agg20Kg) || base.agg20Kg;
+  const a10RateKg = Number(custom.agg10mmKg ?? custom.coarse10Kg ?? base.agg10Kg) || base.agg10Kg;
+
+  const sandCatalogItem = catalog.find(
+    (m) => m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
+  );
+  const agg20CatalogItem = catalog.find(
+    (m) =>
+      m.name.toUpperCase().includes('20MM') ||
+      m.name.toUpperCase().includes('20 MM') ||
+      m.id.toUpperCase().includes('20MM')
+  );
+  const agg10CatalogItem = catalog.find(
+    (m) =>
+      m.name.toUpperCase().includes('10MM') ||
+      m.name.toUpperCase().includes('10 MM') ||
+      m.id.toUpperCase().includes('10MM')
+  );
+
+  const specs = [
+    {
+      suffix: 'SAND',
+      materialName: sandCatalogItem?.name || 'M-SAND',
+      brass: Number(((vol * sandRateKg) / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, sandCatalogItem?.name || 'M-SAND', 'SAND'),
+    },
+    {
+      suffix: '20MM',
+      materialName: agg20CatalogItem?.name || '20MM',
+      brass: Number(((vol * a20RateKg) / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg20CatalogItem?.name || '20MM', 'AGG20'),
+    },
+    {
+      suffix: '10MM',
+      materialName: agg10CatalogItem?.name || '10MM',
+      brass: Number(((vol * a10RateKg) / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg10CatalogItem?.name || '10MM', 'AGG10'),
+    },
+  ];
+
+  const storageKey = `concrete360_site_haulage_trips_${cleanSite}`;
+  let existingTrips: HaulageTripRecord[] = [];
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) existingTrips = parsed;
+  } catch {}
+
+  const withoutBillRecords = existingTrips.filter(
+    (t) => !(t.id && String(t.id).startsWith(`BILL-${bill.id}-`))
+  );
+
+  const generatedRecords: HaulageTripRecord[] =
+    vol > 0
+      ? specs.map((s) => ({
+          id: `BILL-${bill.id}-${s.suffix}`,
+          tripDate: bill.date,
+          siteName: cleanSite,
+          vehicleNumber: String(bill.vehicleNo || 'N/A').trim().toUpperCase(),
+          materialName: s.materialName,
+          purchasedFrom: `BILL ${bill.invoiceNo || bill.id}`,
+          dayTrips: 1,
+          brassPerTrip: s.brass,
+          ratePerBrass: s.ratePerBrass,
+          totalAmount: Math.round(s.brass * s.ratePerBrass),
+        }))
+      : [];
+
+  const mergedTrips = [...generatedRecords, ...withoutBillRecords];
+
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(mergedTrips));
+    } catch {}
+  });
+  window.dispatchEvent(new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } }));
+
+  if (supabase) {
+    try {
+      for (const s of specs) {
+        await (supabase as any).from('haulage_trips').delete().eq('id', `BILL-${bill.id}-${s.suffix}`);
+      }
+      if (generatedRecords.length > 0) {
+        await (supabase as any).from('haulage_trips').upsert(
+          generatedRecords.map((rec) => ({
+            id: rec.id,
+            site_name: cleanSite,
+            trip_date: rec.tripDate,
+            vehicle_number: rec.vehicleNumber,
+            material_name: rec.materialName,
+            purchased_from: rec.purchasedFrom,
+            day_trips: rec.dayTrips,
+            brass_per_trip: rec.brassPerTrip,
+            rate_per_brass: rec.ratePerBrass,
+            total_amount: rec.totalAmount,
+            raw_data: rec,
+            updated_at: new Date().toISOString(),
+          })),
+          { onConflict: 'id' }
+        );
+      }
+    } catch {}
+  }
+};
+
 const extractReportMaterialsAsBrass = (
   siteKey: string,
   catalog: RawMaterialBrassCatalogItem[]
@@ -464,7 +596,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   const [brassPerTrip, setBrassPerTrip] = useState<number | ''>(6);
   const [ratePerBrass, setRatePerBrass] = useState<number | ''>(defaultMat.rate);
 
-  // Sync state cleanly whenever site is switched or cloud tables update
   useEffect(() => {
     void cloudStorage.pullFromCloud();
 
@@ -820,7 +951,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>From Site Reports ({currentSiteKey}) — M-Sand & Aggregates (Per Brass)</span>
           </span>
-          <span className="text-[10px] text-slate-400">Rates from Raw Materials Catalog • 1 Brass = 2.83 m³ (~4,531 kg)</span>
+          <span className="text-[10px] text-slate-400">Auto-logged on Bill • 1 Brass = 2.83 m³ (~4,531 kg)</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1067,7 +1198,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} className="space-y-3.5 text-xs">
-              {/* Quick Import From Site Reports (M-Sand & Aggregates per Brass) */}
               <div className="p-3 rounded-xl bg-[#080d19] border border-[#1E293B] space-y-2">
                 <div className="flex items-center justify-between text-[10px] font-mono uppercase text-cyan-400 font-bold">
                   <span className="flex items-center gap-1">
