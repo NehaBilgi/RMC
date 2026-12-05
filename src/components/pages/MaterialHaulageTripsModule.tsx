@@ -9,9 +9,7 @@ import {
   Printer,
   Fuel,
   RotateCcw,
-  Eye,
-  FileSpreadsheet,
-  Layers
+  Eye
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -66,15 +64,6 @@ export interface RawMaterialBrassCatalogItem {
   name: string;
   rate: number;
   unit: string;
-}
-
-export interface ReportMaterialBrassSummary {
-  materialName: string;
-  shortLabel: 'M-Sand' | '20mm Aggregate' | '10mm Aggregate';
-  totalKg: number;
-  totalM3: number;
-  totalBrass: number;
-  defaultRatePerBrass: number;
 }
 
 const STORAGE_FLEET_KEY = 'CONSTRUCTION_PRO_FLEET_VEHICLES_V1';
@@ -363,38 +352,43 @@ export const syncHaulageTripsFromBill = async (
   }
 };
 
-const extractReportMaterialsAsBrass = (
-  siteKey: string,
-  catalog: RawMaterialBrassCatalogItem[]
-): ReportMaterialBrassSummary[] => {
+export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<HaulageTripRecord[]> => {
   const cleanSite = extractCleanSiteName(siteKey);
+  const storageKey = `concrete360_site_haulage_trips_${cleanSite}`;
+
+  let existingTrips: HaulageTripRecord[] = [];
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      existingTrips = parsed.filter((t) => extractCleanSiteName(t.siteName || cleanSite) === cleanSite);
+    }
+  } catch {}
+
+  const catalog = loadRawMaterialsCatalog(cleanSite);
+  let customMixMap: Record<string, any> = {};
+  try {
+    const mRaw = localStorage.getItem(`concrete360_mixes_${cleanSite}_GGBS`);
+    if (mRaw) customMixMap = JSON.parse(mRaw) || {};
+  } catch {}
+
+  const getGradeMassRates = (gradeRaw?: string) => {
+    const gKey = String(gradeRaw || 'M25').substring(0, 3).toUpperCase();
+    const base = DEFAULT_GRADE_MASS_PER_M3[gKey] || DEFAULT_GRADE_MASS_PER_M3['M25'];
+    const custom = customMixMap[gKey] || {};
+    return {
+      sandRateKg: Number(custom.mSandKg ?? custom.fineAggregateKg ?? base.mSandKg) || base.mSandKg,
+      a20RateKg: Number(custom.agg20mmKg ?? custom.coarse20Kg ?? base.agg20Kg) || base.agg20Kg,
+      a10RateKg: Number(custom.agg10mmKg ?? custom.coarse10Kg ?? base.agg10Kg) || base.agg10Kg,
+    };
+  };
+
   let mSandKg = 0;
   let agg20Kg = 0;
   let agg10Kg = 0;
+  let latestDate = new Date().toISOString().split('T')[0];
 
   try {
-    let customMixMap: Record<string, any> = {};
-    try {
-      const mRaw = localStorage.getItem(`concrete360_mixes_${cleanSite}_GGBS`);
-      if (mRaw) customMixMap = JSON.parse(mRaw) || {};
-    } catch {}
-
-    const addVolumeKg = (volM3: number, gradeRaw?: string) => {
-      const vol = Number(volM3) || 0;
-      if (vol <= 0) return;
-      const gKey = String(gradeRaw || 'M25').substring(0, 3).toUpperCase();
-      const base = DEFAULT_GRADE_MASS_PER_M3[gKey] || DEFAULT_GRADE_MASS_PER_M3['M25'];
-      const custom = customMixMap[gKey] || {};
-
-      const sandRateKg = Number(custom.mSandKg ?? custom.fineAggregateKg ?? base.mSandKg) || base.mSandKg;
-      const a20RateKg = Number(custom.agg20mmKg ?? custom.coarse20Kg ?? base.agg20Kg) || base.agg20Kg;
-      const a10RateKg = Number(custom.agg10mmKg ?? custom.coarse10Kg ?? base.agg10Kg) || base.agg10Kg;
-
-      mSandKg += vol * sandRateKg;
-      agg20Kg += vol * a20RateKg;
-      agg10Kg += vol * a10RateKg;
-    };
-
     const measurementKeys = [
       `concrete360_advanced_measurements_${cleanSite}`,
       `concrete360_site_inventory_${cleanSite}`,
@@ -410,8 +404,14 @@ const extractReportMaterialsAsBrass = (
       if (Array.isArray(arr) && arr.length > 0) {
         foundMeasurementList = true;
         arr.forEach((item: any) => {
-          const gross = Number(item.grossVolumeM3 ?? item.totalVolumeM3 ?? item.volumeM3) || 0;
-          addVolumeKg(gross, item.mixGrade || item.grade);
+          const vol = Number(item.grossVolumeM3 ?? item.totalVolumeM3 ?? item.volumeM3) || 0;
+          if (vol > 0) {
+            const rates = getGradeMassRates(item.mixGrade || item.grade);
+            mSandKg += vol * rates.sandRateKg;
+            agg20Kg += vol * rates.a20RateKg;
+            agg10Kg += vol * rates.a10RateKg;
+          }
+          if (item.date) latestDate = String(item.date);
         });
         break;
       }
@@ -422,7 +422,16 @@ const extractReportMaterialsAsBrass = (
       if (batchRaw) {
         const bArr = JSON.parse(batchRaw);
         if (Array.isArray(bArr) && bArr.length > 0) {
-          bArr.forEach((b: any) => addVolumeKg(b.volumeM3, b.mixGrade || b.grade));
+          bArr.forEach((b: any) => {
+            const vol = Number(b.volumeM3) || 0;
+            if (vol > 0) {
+              const rates = getGradeMassRates(b.mixGrade || b.grade);
+              mSandKg += vol * rates.sandRateKg;
+              agg20Kg += vol * rates.a20RateKg;
+              agg10Kg += vol * rates.a10RateKg;
+            }
+            if (b.date) latestDate = String(b.date);
+          });
         }
       }
     }
@@ -442,36 +451,84 @@ const extractReportMaterialsAsBrass = (
     m.id.toUpperCase().includes('10MM')
   );
 
-  const mSandName = sandCatalogItem?.name || 'M-SAND';
-  const agg20Name = agg20CatalogItem?.name || '20MM';
-  const agg10Name = agg10CatalogItem?.name || '10MM';
-
-  return [
+  const autoSpecs = [
     {
-      materialName: mSandName,
-      shortLabel: 'M-Sand',
-      totalKg: Math.round(mSandKg),
-      totalM3: Number((mSandKg / 1600).toFixed(2)),
-      totalBrass: Number((mSandKg / KG_PER_BRASS).toFixed(2)),
-      defaultRatePerBrass: lookupCatalogRateForMaterial(catalog, mSandName, 'SAND'),
+      id: `AUTO-REPORT-${cleanSite}-SAND`,
+      materialName: sandCatalogItem?.name || 'M-SAND',
+      brass: Number((mSandKg / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, sandCatalogItem?.name || 'M-SAND', 'SAND'),
     },
     {
-      materialName: agg20Name,
-      shortLabel: '20mm Aggregate',
-      totalKg: Math.round(agg20Kg),
-      totalM3: Number((agg20Kg / 1600).toFixed(2)),
-      totalBrass: Number((agg20Kg / KG_PER_BRASS).toFixed(2)),
-      defaultRatePerBrass: lookupCatalogRateForMaterial(catalog, agg20Name, 'AGG20'),
+      id: `AUTO-REPORT-${cleanSite}-20MM`,
+      materialName: agg20CatalogItem?.name || '20MM',
+      brass: Number((agg20Kg / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg20CatalogItem?.name || '20MM', 'AGG20'),
     },
     {
-      materialName: agg10Name,
-      shortLabel: '10mm Aggregate',
-      totalKg: Math.round(agg10Kg),
-      totalM3: Number((agg10Kg / 1600).toFixed(2)),
-      totalBrass: Number((agg10Kg / KG_PER_BRASS).toFixed(2)),
-      defaultRatePerBrass: lookupCatalogRateForMaterial(catalog, agg10Name, 'AGG10'),
+      id: `AUTO-REPORT-${cleanSite}-10MM`,
+      materialName: agg10CatalogItem?.name || '10MM',
+      brass: Number((agg10Kg / KG_PER_BRASS).toFixed(2)),
+      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg10CatalogItem?.name || '10MM', 'AGG10'),
     },
   ];
+
+  const autoIds = new Set(autoSpecs.map((s) => s.id));
+  const nonAutoTrips = existingTrips.filter((t) => !autoIds.has(String(t.id)));
+
+  const generatedAutoTrips: HaulageTripRecord[] = autoSpecs
+    .filter((s) => s.brass > 0)
+    .map((s) => ({
+      id: s.id,
+      tripDate: latestDate,
+      siteName: cleanSite,
+      vehicleNumber: 'BRASS-HAULAGE',
+      materialName: s.materialName,
+      purchasedFrom: 'AUTO SITE REPORT',
+      dayTrips: 1,
+      brassPerTrip: s.brass,
+      ratePerBrass: s.ratePerBrass,
+      totalAmount: Math.round(s.brass * s.ratePerBrass),
+    }));
+
+  const finalTrips = [...generatedAutoTrips, ...nonAutoTrips];
+
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(finalTrips));
+    } catch {}
+  });
+
+  if (supabase) {
+    try {
+      for (const id of autoIds) {
+        const stillPresent = generatedAutoTrips.some((g) => g.id === id);
+        if (!stillPresent) {
+          await (supabase as any).from('haulage_trips').delete().eq('id', id);
+        }
+      }
+      if (generatedAutoTrips.length > 0) {
+        await (supabase as any).from('haulage_trips').upsert(
+          generatedAutoTrips.map((rec) => ({
+            id: rec.id,
+            site_name: cleanSite,
+            trip_date: rec.tripDate,
+            vehicle_number: rec.vehicleNumber,
+            material_name: rec.materialName,
+            purchased_from: rec.purchasedFrom,
+            day_trips: rec.dayTrips,
+            brass_per_trip: rec.brassPerTrip,
+            rate_per_brass: rec.ratePerBrass,
+            total_amount: rec.totalAmount,
+            raw_data: rec,
+            updated_at: new Date().toISOString(),
+          })),
+          { onConflict: 'id' }
+        );
+      }
+    } catch {}
+  }
+
+  return finalTrips;
 };
 
 export const MaterialHaulageTripsModule: React.FC = () => {
@@ -519,12 +576,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     [currentSiteKey, refreshTick]
   );
 
-  const reportBrassMaterials = useMemo(
-    () => extractReportMaterialsAsBrass(currentSiteKey, availableRawMaterials),
-    [currentSiteKey, availableRawMaterials, refreshTick]
-  );
-
-  // Strictly load haulage trips belonging ONLY to the active site
   const loadSiteTrips = (siteKey: string): HaulageTripRecord[] => {
     try {
       const siteTripsRaw = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
@@ -588,9 +639,12 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   useEffect(() => {
     void cloudStorage.pullFromCloud();
 
-    const handleSync = () => {
+    const runAutoSyncAndLoad = () => {
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
+      void autoSyncSiteReportBrassTrips(siteKey).then((synced) => {
+        setTrips(synced.length > 0 ? synced : loadSiteTrips(siteKey));
+      });
       setTrips(loadSiteTrips(siteKey));
       setRefreshTick((t) => t + 1);
       try {
@@ -606,26 +660,28 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       } catch {}
     };
 
-    window.addEventListener('concrete360_site_switched', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
-    window.addEventListener('concrete360_trips_updated', handleSync);
-    window.addEventListener('concrete360_measurement_updated', handleSync);
-    window.addEventListener('concrete360_mix_designs_updated', handleSync);
-    window.addEventListener('concrete360_raw_materials_updated', handleSync);
-    window.addEventListener('concrete360_material_categories_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
+    runAutoSyncAndLoad();
+
+    window.addEventListener('concrete360_site_switched', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_cloud_synced', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_trips_updated', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_measurement_updated', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_mix_designs_updated', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_raw_materials_updated', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_material_categories_updated', runAutoSyncAndLoad);
+    window.addEventListener('storage', runAutoSyncAndLoad);
+    window.addEventListener('focus', runAutoSyncAndLoad);
 
     return () => {
-      window.removeEventListener('concrete360_site_switched', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
-      window.removeEventListener('concrete360_trips_updated', handleSync);
-      window.removeEventListener('concrete360_measurement_updated', handleSync);
-      window.removeEventListener('concrete360_mix_designs_updated', handleSync);
-      window.removeEventListener('concrete360_raw_materials_updated', handleSync);
-      window.removeEventListener('concrete360_material_categories_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
+      window.removeEventListener('concrete360_site_switched', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_cloud_synced', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_trips_updated', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_measurement_updated', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_mix_designs_updated', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_raw_materials_updated', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_material_categories_updated', runAutoSyncAndLoad);
+      window.removeEventListener('storage', runAutoSyncAndLoad);
+      window.removeEventListener('focus', runAutoSyncAndLoad);
     };
   }, []);
 
@@ -635,13 +691,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     if (catalogRate > 0) {
       setRatePerBrass(catalogRate);
     }
-  };
-
-  const handleApplyReportMaterialBrass = (item: ReportMaterialBrassSummary) => {
-    setMaterialName(item.materialName);
-    setDayTrips(1);
-    setBrassPerTrip(item.totalBrass > 0 ? item.totalBrass : 0);
-    setRatePerBrass(item.defaultRatePerBrass);
   };
 
   const computedTotalAmount = useMemo(() => {
@@ -746,20 +795,10 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     setEditingId(null);
     setTripDate(new Date().toISOString().split('T')[0]);
     setVehicleNumber('BRASS-HAULAGE');
-
-    const firstReportMat = reportBrassMaterials[0];
-    if (firstReportMat && firstReportMat.totalBrass > 0) {
-      setMaterialName(firstReportMat.materialName);
-      setDayTrips(1);
-      setBrassPerTrip(firstReportMat.totalBrass);
-      setRatePerBrass(firstReportMat.defaultRatePerBrass);
-    } else {
-      setMaterialName(defaultMat.name);
-      setDayTrips(1);
-      setBrassPerTrip(6);
-      setRatePerBrass(defaultMat.rate);
-    }
-
+    setMaterialName(defaultMat.name);
+    setDayTrips(1);
+    setBrassPerTrip(6);
+    setRatePerBrass(defaultMat.rate);
     setIsModalOpen(true);
   };
 
@@ -892,53 +931,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
               <span>+ Log Haulage Trips</span>
             </button>
           )}
-        </div>
-      </div>
-
-      {/* Site Report Brass Summary (M-Sand & 20mm / 10mm Aggregates with Catalog Brass Rates) */}
-      <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl shadow-xl no-print font-mono">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>From Site Reports ({currentSiteKey}) — M-Sand & Aggregates (Per Brass)</span>
-          </span>
-          <span className="text-[10px] text-slate-400">Auto-logged on Bill • 1 Brass = 2.83 m³ (~4,531 kg)</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {reportBrassMaterials.map((item) => (
-            <div
-              key={item.shortLabel}
-              className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 flex items-center justify-between gap-3"
-            >
-              <div>
-                <div className="text-xs font-bold text-cyan-300 font-sans">
-                  {item.shortLabel} <span className="text-[10px] font-mono text-slate-400">({item.materialName})</span>
-                </div>
-                <div className="text-lg font-black text-white mt-0.5">
-                  {item.totalBrass.toFixed(2)} <span className="text-xs font-bold text-amber-400">Brass</span>
-                </div>
-                <div className="text-[10px] text-slate-400">
-                  {item.totalKg.toLocaleString('en-IN')} kg • Rate: <strong className="text-emerald-400">₹{item.defaultRatePerBrass.toLocaleString('en-IN')}</strong>/Brass
-                </div>
-              </div>
-
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setTripDate(new Date().toISOString().split('T')[0]);
-                    handleApplyReportMaterialBrass(item);
-                    setIsModalOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 text-[10px] font-bold cursor-pointer transition shrink-0"
-                >
-                  Use Brass
-                </button>
-              )}
-            </div>
-          ))}
         </div>
       </div>
 
@@ -1132,39 +1124,6 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} className="space-y-3.5 text-xs">
-              <div className="p-3 rounded-xl bg-[#080d19] border border-[#1E293B] space-y-2">
-                <div className="flex items-center justify-between text-[10px] font-mono uppercase text-cyan-400 font-bold">
-                  <span className="flex items-center gap-1">
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>Report Brass ({currentSiteKey})</span>
-                  </span>
-                  <span className="text-slate-400">Click to fill Brass</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 font-mono">
-                  {reportBrassMaterials.map((item) => {
-                    const isSelected = materialName === item.materialName;
-                    return (
-                      <button
-                        key={item.shortLabel}
-                        type="button"
-                        onClick={() => handleApplyReportMaterialBrass(item)}
-                        className={`p-2 rounded-lg border text-left cursor-pointer transition ${
-                          isSelected
-                            ? 'bg-blue-600/20 border-blue-500 text-white'
-                            : 'bg-[#121927] border-[#1E293B] text-slate-300 hover:border-cyan-500/50'
-                        }`}
-                      >
-                        <div className="text-[10px] font-bold text-cyan-300 truncate">{item.shortLabel}</div>
-                        <div className="text-xs font-black text-amber-400 mt-0.5">
-                          {item.totalBrass.toFixed(2)} Br
-                        </div>
-                        <div className="text-[9px] text-emerald-400">₹{item.defaultRatePerBrass}/Br</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
               <div>
                 <label className="block text-slate-300 font-bold mb-1">Trip Date *</label>
                 <input
