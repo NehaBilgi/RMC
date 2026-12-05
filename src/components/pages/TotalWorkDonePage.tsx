@@ -687,11 +687,10 @@ export const TotalWorkDonePage: React.FC = () => {
                                   Ledger Statement — {acc.clientName} ({acc.bills.length} Bill{acc.bills.length === 1 ? '' : 's'})
                                 </span>
                                 <span className="text-slate-400">
-                                  Billed: <strong className="text-white">₹{Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong> • Paid:{' '}
-                                  <strong className="text-emerald-400">₹{Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong> • Balance:{' '}
-                                  <strong className="text-amber-400">₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong>
+                                  Total Qty: <strong className="text-white">{acc.totalVolumeM3.toFixed(2)} m³</strong>
                                 </span>
                               </div>
+
                               <div className="overflow-x-auto">
                                 <table className="w-full text-left text-[11px] border-collapse">
                                   <thead>
@@ -752,6 +751,41 @@ export const TotalWorkDonePage: React.FC = () => {
                                     })}
                                   </tbody>
                                 </table>
+                              </div>
+
+                              <div className="px-4 py-3.5 bg-[#0e1728] border-t-2 border-cyan-500/40 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                                <span className="text-[11px] font-black uppercase tracking-wider text-slate-200">
+                                  Statement Summary ({acc.bills.length} Bills • {acc.totalVolumeM3.toFixed(2)} m³)
+                                </span>
+
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <div className="px-3 py-1.5 rounded-xl bg-blue-500/15 border border-blue-400/40 text-blue-200">
+                                    <span className="text-[10px] uppercase text-blue-300 mr-1.5">Billed:</span>
+                                    <strong className="text-sm font-black text-white">
+                                      ₹{Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}
+                                    </strong>
+                                  </div>
+
+                                  <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
+                                    <span className="text-[10px] uppercase text-emerald-300 mr-1.5">Paid:</span>
+                                    <strong className="text-sm font-black text-emerald-300">
+                                      ₹{Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}
+                                    </strong>
+                                  </div>
+
+                                  <div
+                                    className={`px-3 py-1.5 rounded-xl border ${
+                                      Math.round(acc.totalBalanceAmount) > 0
+                                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                        : 'bg-slate-800/80 border-slate-600/50 text-slate-200'
+                                    }`}
+                                  >
+                                    <span className="text-[10px] uppercase text-amber-300 mr-1.5">Balance:</span>
+                                    <strong className="text-sm font-black text-amber-300">
+                                      ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
+                                    </strong>
+                                  </div>
+                                </div>
                               </div>
                             </div>
                           </td>
