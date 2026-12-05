@@ -589,7 +589,7 @@ class CloudStorageService {
           .order('date', { ascending: false });
 
         if (!siloErr && Array.isArray(siloData)) {
-          const formattedSilo = siloData.map((s: any) => ({
+          let formattedSilo = siloData.map((s: any) => ({
             id: s.id,
             date: s.date,
             silo: s.silo,
@@ -600,6 +600,21 @@ class CloudStorageService {
             totalAmount: Number(s.total_amount || 0),
             remarks: s.remarks || ''
           }));
+
+          // If silo_inward_entries is empty, check legacy app_data_store backup before clearing localStorage
+          if (formattedSilo.length === 0) {
+            const { data: legacySiloRow } = await (client as any)
+              .from('app_data_store')
+              .select('data')
+              .eq('storage_key', 'concrete360_silo_inward_entries')
+              .maybeSingle();
+
+            if (legacySiloRow?.data && Array.isArray(legacySiloRow.data) && legacySiloRow.data.length > 0) {
+              formattedSilo = legacySiloRow.data;
+              await this.syncToRelationalTable('concrete360_silo_inward_entries', formattedSilo);
+            }
+          }
+
           window.localStorage.setItem('concrete360_silo_inward_entries', JSON.stringify(formattedSilo));
         }
       } catch (e) {
