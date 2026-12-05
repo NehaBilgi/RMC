@@ -949,6 +949,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     if (supabase && b.sourceId) {
       try {
         await (supabase as any).from('batch_reports').delete().eq('id', b.sourceId);
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
   };
@@ -1058,6 +1059,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           },
           { onConflict: 'id' }
         );
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
 
@@ -1122,6 +1124,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           };
         });
         await (supabase as any).from('invoices').upsert(rows, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
 
@@ -1263,6 +1266,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           raw_data: entry,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
+        await cloudStorage.pullFromCloud();
       } catch {}
     }
   };
@@ -1290,6 +1294,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud();
     loadBatchReports();
 
     const handleSiteSwitch = () => {
@@ -1299,11 +1304,13 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const handleSync = () => loadBatchReports();
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_batch_reports_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_batch_reports_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
