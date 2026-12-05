@@ -200,9 +200,107 @@ export const OngoingSiteTransfer: React.FC = () => {
 
     localStorage.setItem('concrete360_active_site', JSON.stringify(sitePayload));
     localStorage.setItem('concrete360_selected_site', cleanSiteKey);
+    sessionStorage.setItem('concrete360_selected_site', cleanSiteKey);
     setCurrentActiveKey(cleanSiteKey);
 
     window.dispatchEvent(new CustomEvent('concrete360_site_switched', { detail: cleanSiteKey }));
+  };
+
+  const migrateLocalSiteData = (oldKey: string, newKey: string) => {
+    if (!oldKey || !newKey || oldKey === newKey) return;
+
+    const arrayPrefixes = [
+      'concrete360_site_invoices_',
+      'concrete360_site_quotations_',
+      'concrete360_site_haulage_trips_',
+      'concrete360_haul_trips_',
+      'concrete360_site_tests_',
+      'concrete360_advanced_measurements_',
+      'concrete360_transit_mixers_',
+      'concrete360_transit_mixer_fleet_',
+      'concrete360_mix_designs_',
+      'concrete360_manual_batch_reports_',
+      'concrete360_manual_batch_reports_backup_',
+      'concrete360_moved_batch_bills_'
+    ];
+
+    const scalarOrObjectPrefixes = [
+      'concrete360_dimensions_backup_',
+      'concrete360_wastage_percent_',
+      'concrete360_site_wastage_',
+      'concrete360_wastage_',
+      'concrete360_active_mix_grade_',
+      'concrete360_admixture_mode_',
+      'concrete360_rmc_batch_mix_designs_',
+      'concrete360_batch_timings_',
+      'concrete360_plant_mixer_cap_',
+      'concrete360_batch_order_qty_'
+    ];
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        arrayPrefixes.forEach((prefix) => {
+          const oldStorageKey = `${prefix}${oldKey}`;
+          const newStorageKey = `${prefix}${newKey}`;
+          const oldRaw = localStorage.getItem(oldStorageKey);
+          if (oldRaw === null) return;
+
+          try {
+            const oldArr = JSON.parse(oldRaw);
+            const newRaw = localStorage.getItem(newStorageKey);
+            const newArr = newRaw ? JSON.parse(newRaw) : [];
+
+            if (Array.isArray(oldArr)) {
+              const mergedMap = new Map<string, any>();
+              const combined = [...oldArr, ...(Array.isArray(newArr) ? newArr : [])];
+              const primitives: any[] = [];
+
+              combined.forEach((item: any, idx: number) => {
+                if (item && typeof item === 'object') {
+                  const patched = {
+                    ...item,
+                    ...(item.siteName !== undefined ? { siteName: newKey } : {}),
+                    ...(item.projectSite !== undefined ? { projectSite: newKey } : {}),
+                    ...(item.siteKey !== undefined ? { siteKey: newKey } : {})
+                  };
+                  const itemKey = String(patched.id || `${idx}`);
+                  if (!mergedMap.has(itemKey)) mergedMap.set(itemKey, patched);
+                } else if (item !== undefined && !primitives.includes(item)) {
+                  primitives.push(item);
+                }
+              });
+
+              const finalArr = mergedMap.size > 0 ? Array.from(mergedMap.values()) : primitives;
+              localStorage.setItem(newStorageKey, JSON.stringify(finalArr));
+            }
+          } catch {}
+
+          localStorage.removeItem(oldStorageKey);
+        });
+
+        scalarOrObjectPrefixes.forEach((prefix) => {
+          const oldStorageKey = `${prefix}${oldKey}`;
+          const newStorageKey = `${prefix}${newKey}`;
+          const oldRaw = localStorage.getItem(oldStorageKey);
+          if (oldRaw !== null) {
+            if (localStorage.getItem(newStorageKey) === null) {
+              localStorage.setItem(newStorageKey, oldRaw);
+            }
+            localStorage.removeItem(oldStorageKey);
+          }
+        });
+
+        const oldMixKey = `concrete360_mixes_${oldKey}_GGBS`;
+        const newMixKey = `concrete360_mixes_${newKey}_GGBS`;
+        const oldMixRaw = localStorage.getItem(oldMixKey);
+        if (oldMixRaw !== null) {
+          if (localStorage.getItem(newMixKey) === null) {
+            localStorage.setItem(newMixKey, oldMixRaw);
+          }
+          localStorage.removeItem(oldMixKey);
+        }
+      } catch {}
+    });
   };
 
   const handleOpenAddModal = () => {
@@ -249,10 +347,29 @@ export const OngoingSiteTransfer: React.FC = () => {
     if (!supabase) return;
     try {
       if (previousKey && previousKey !== siteObj.id) {
-        await (supabase as any)
-          .from('sites')
-          .delete()
-          .or(`id.eq.${previousKey},name.eq.${previousKey}`);
+        let rpcSucceeded = false;
+        try {
+          const { error: rpcErr } = await (supabase as any).rpc('rename_site_data', {
+            old_key: previousKey,
+            new_key: siteObj.id
+          });
+          if (!rpcErr) rpcSucceeded = true;
+        } catch {}
+
+        if (!rpcSucceeded) {
+          await Promise.allSettled([
+            (supabase as any).from('invoices').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('quotations').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('haulage_trips').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('site_tests').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('site_measurements').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('batch_reports').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('transit_mixers').update({ site_key: siteObj.id, updated_at: new Date().toISOString() }).eq('site_key', previousKey)
+          ]);
+        }
+
+        await (supabase as any).from('sites').delete().eq('id', previousKey);
+        await (supabase as any).from('sites').delete().eq('name', previousKey);
       }
 
       await (supabase as any)
@@ -368,9 +485,15 @@ export const OngoingSiteTransfer: React.FC = () => {
       }
     }
 
+    if (originalKey && originalKey !== cleanKey) {
+      migrateLocalSiteData(originalKey, cleanKey);
+    }
+
     setSites(updatedList);
-    localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(updatedList));
-    localStorage.setItem('concrete360_sites', JSON.stringify(updatedList));
+    cloudStorage.runWithoutCloudQueue(() => {
+      localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(updatedList));
+      localStorage.setItem('concrete360_sites', JSON.stringify(updatedList));
+    });
 
     if (!originalKey || currentActiveKey === originalKey || currentActiveKey === cleanKey) {
       handleSelectActiveSite(savedSiteObj);
@@ -398,7 +521,8 @@ export const OngoingSiteTransfer: React.FC = () => {
 
     if (supabase) {
       try {
-        await (supabase as any).from('sites').delete().or(`id.eq.${targetName},name.eq.${targetName}`);
+        await (supabase as any).from('sites').delete().eq('id', targetName);
+        await (supabase as any).from('sites').delete().eq('name', targetName);
         await cloudStorage.pullFromCloud();
       } catch {}
     }
