@@ -924,6 +924,44 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Inline Profit & Loss Mode Bar (Per Site / Month-Wise / Week-Wise / Year-Wise) */}
+      <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl font-mono text-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] uppercase font-bold text-slate-400 mr-1">
+            P&L View:
+          </span>
+          {(Object.keys(BREAKDOWN_LABELS) as PnlBreakdownMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setBreakdownMode(mode)}
+              className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition ${
+                breakdownMode === mode
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'bg-[#070d1a] text-slate-300 hover:text-white border border-[#1b273d]'
+              }`}
+            >
+              {BREAKDOWN_LABELS[mode]}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {summaryData.visibleRows.slice(0, 3).map((row) => (
+            <span
+              key={row.key}
+              className="px-2.5 py-1 rounded-xl bg-[#070d1a] border border-[#1b273d] text-[11px]"
+            >
+              <strong className="text-cyan-300">{row.label}:</strong>{' '}
+              <span className={row.pnl >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                {row.pnl >= 0 ? 'Profit ' : 'Loss '}
+                {row.pnl < 0 ? '-' : ''}₹{Math.abs(row.pnl).toLocaleString('en-IN')}
+              </span>
+            </span>
+          ))}
+        </div>
+      </div>
+
       {/* Bottom Two Dashboard Panels: Cement, GGBS & Profit/Loss + Expenses */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-3">
@@ -1029,7 +1067,6 @@ export const OwnerViewPage: React.FC = () => {
       {/* Breakdown Mode & Filter Strip */}
       <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
         <div className="flex flex-wrap items-center gap-3">
-          {/* Breakdown Period Tabs: Per Site, Month-Wise, Week-Wise, Year-Wise */}
           <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
             <span className="px-2 text-[10px] text-slate-400 uppercase font-bold hidden sm:inline-flex items-center gap-1">
               <CalendarRange className="w-3.5 h-3.5 text-cyan-400" />
