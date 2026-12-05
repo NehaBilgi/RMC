@@ -664,6 +664,24 @@ export const TotalBillPage: React.FC = () => {
     const isNonGstReport = invoiceRows.some(inv => inv.applyGst === false);
     const isGstBill = !isNonGstReport;
 
+    const totalTaxableAmount = filteredItems.reduce((sum, item) => {
+      const amt = Number(item.grandTotal) || 0;
+      const itemHasGst = item.type === 'INVOICE' ? item.applyGst !== false : false;
+      return sum + (itemHasGst ? amt / 1.18 : amt);
+    }, 0);
+
+    const totalCgstAmount = filteredItems.reduce((sum, item) => {
+      const amt = Number(item.grandTotal) || 0;
+      const itemHasGst = item.type === 'INVOICE' ? item.applyGst !== false : false;
+      return sum + (itemHasGst ? (amt - amt / 1.18) / 2 : 0);
+    }, 0);
+
+    const totalSgstAmount = filteredItems.reduce((sum, item) => {
+      const amt = Number(item.grandTotal) || 0;
+      const itemHasGst = item.type === 'INVOICE' ? item.applyGst !== false : false;
+      return sum + (itemHasGst ? (amt - amt / 1.18) / 2 : 0);
+    }, 0);
+
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
       gstin: '29ABWFM2721J1ZA',
@@ -838,36 +856,26 @@ export const TotalBillPage: React.FC = () => {
             <thead>
               <tr>
                 <th style="width: 5%;">#</th>
-                <th style="width: 14%;">Date</th>
-                <th style="width: 18%;">Vehicle No</th>
-                <th style="width: 25%;">Client / Equipment</th>
-                <th style="width: 12%;">Volume</th>
-                <th style="width: 13%;">Status</th>
-                <th style="width: 13%;" class="text-right">Amount (₹)</th>
+                <th style="width: 15%;">Date</th>
+                <th style="width: 20%;">Vehicle No</th>
+                <th style="width: 30%;">Client / Equipment</th>
+                <th style="width: 15%;">Volume</th>
+                <th style="width: 15%;" class="text-right">Amount (₹)</th>
               </tr>
             </thead>
             <tbody>
               ${filteredItems.length === 0 ? `
-                <tr><td colspan="7" style="text-align: center; padding: 15px;">No records found for this range.</td></tr>
-              ` : filteredItems.map((item, idx) => {
-                const statusLabel =
-                  item.paymentStatus === 'CLEARED'
-                    ? 'Cleared'
-                    : item.paymentStatus === 'HALF_PAID'
-                      ? `Half Paid (Bal ₹${item.pendingAmount.toLocaleString('en-IN')})`
-                      : 'Pending';
-                return `
-                  <tr>
-                    <td>${idx + 1}</td>
-                    <td>${formatDateDDMMYYYY(item.date)}</td>
-                    <td><strong>${item.vehicleNo}</strong></td>
-                    <td>${item.clientName}</td>
-                    <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
-                    <td>${statusLabel}</td>
-                    <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
-                  </tr>
-                `;
-              }).join('')}
+                <tr><td colspan="6" style="text-align: center; padding: 15px;">No records found for this range.</td></tr>
+              ` : filteredItems.map((item, idx) => `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td>${formatDateDDMMYYYY(item.date)}</td>
+                  <td><strong>${item.vehicleNo}</strong></td>
+                  <td>${item.clientName}</td>
+                  <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
+                  <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
+                </tr>
+              `).join('')}
             </tbody>
           </table>
 
@@ -884,6 +892,11 @@ export const TotalBillPage: React.FC = () => {
 
             <div class="totals-box">
               <div class="totals-row"><span>Total Concrete Volume:</span><span>${totalVolDelivered.toFixed(2)} m³</span></div>
+              ${isGstBill ? `
+                <div class="totals-row"><span>Taxable Amount:</span><span>₹${Math.round(totalTaxableAmount).toLocaleString('en-IN')}</span></div>
+                <div class="totals-row"><span>CGST (9%):</span><span>₹${Math.round(totalCgstAmount).toLocaleString('en-IN')}</span></div>
+                <div class="totals-row"><span>SGST (9%):</span><span>₹${Math.round(totalSgstAmount).toLocaleString('en-IN')}</span></div>
+              ` : ''}
               <div class="totals-row"><span>Cleared Amount:</span><span>₹${totalPaidSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>Pending Amount:</span><span>₹${totalPendingSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
