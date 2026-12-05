@@ -19,7 +19,6 @@ import {
   CalendarRange,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
-import { supabase } from '../../lib/supabase';
 import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
 
 export type ExpenseCategoryType =
@@ -29,7 +28,7 @@ export type ExpenseCategoryType =
   | 'MAINTENANCE'
   | 'OTHER';
 
-export type PnlBreakdownMode = 'PER_SITE' | 'MONTH_WISE' | 'WEEK_WISE' | 'YEAR_WISE';
+export type PnlBreakdownMode = 'MONTH_WISE' | 'YEAR_WISE';
 
 export interface OwnerExpenseItem {
   id: string;
@@ -50,7 +49,6 @@ interface PaymentRecord {
 interface PnlBreakdownRow {
   key: string;
   label: string;
-  subLabel?: string;
   sale: number;
   cleared: number;
   pending: number;
@@ -58,8 +56,6 @@ interface PnlBreakdownRow {
   ggbsAmount: number;
   expenses: number;
   pnl: number;
-  canClearStale?: boolean;
-  siteKeyForClear?: string;
 }
 
 const CATEGORY_LABELS: Record<ExpenseCategoryType, string> = {
@@ -71,9 +67,7 @@ const CATEGORY_LABELS: Record<ExpenseCategoryType, string> = {
 };
 
 const BREAKDOWN_LABELS: Record<PnlBreakdownMode, string> = {
-  PER_SITE: 'Per Site',
   MONTH_WISE: 'Month-Wise',
-  WEEK_WISE: 'Week-Wise',
   YEAR_WISE: 'Year-Wise',
 };
 
@@ -140,24 +134,6 @@ const parseComparableDate = (dateStr?: string): number => {
   return parseDateParts(dateStr)?.ms || 0;
 };
 
-const getWeekBucket = (dateStr?: string): { key: string; label: string; sortKey: number } => {
-  const parts = parseDateParts(dateStr);
-  if (!parts) {
-    return { key: 'UNSCHEDULED', label: 'Unscheduled', sortKey: 0 };
-  }
-  const weekNum = Math.min(5, Math.max(1, Math.ceil(parts.day / 7)));
-  const monthShort = new Date(parts.year, parts.month - 1, 1).toLocaleString('en-IN', {
-    month: 'short',
-  });
-  const startDay = (weekNum - 1) * 7 + 1;
-  const endDay = Math.min(new Date(parts.year, parts.month, 0).getDate(), weekNum * 7);
-  return {
-    key: `${parts.year}-${String(parts.month).padStart(2, '0')}-W${weekNum}`,
-    label: `Week ${weekNum} (${monthShort} ${startDay}–${endDay}, ${parts.year})`,
-    sortKey: parts.year * 10000 + parts.month * 100 + weekNum,
-  };
-};
-
 const getMonthBucket = (dateStr?: string): { key: string; label: string; sortKey: number } => {
   const parts = parseDateParts(dateStr);
   if (!parts) {
@@ -180,7 +156,7 @@ const getYearBucket = (dateStr?: string): { key: string; label: string; sortKey:
   }
   return {
     key: String(parts.year),
-    label: `FY / Year ${parts.year}`,
+    label: `Year ${parts.year}`,
     sortKey: parts.year,
   };
 };
@@ -289,10 +265,9 @@ export const OwnerViewPage: React.FC = () => {
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [scopeMode, setScopeMode] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
-  const [breakdownMode, setBreakdownMode] = useState<PnlBreakdownMode>('PER_SITE');
+  const [breakdownMode, setBreakdownMode] = useState<PnlBreakdownMode>('MONTH_WISE');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
-  const [showAllSitesEvenZero, setShowAllSitesEvenZero] = useState<boolean>(false);
   const [refreshTick, setRefreshTick] = useState<number>(0);
 
   // Add / Edit Expense Modal
@@ -359,27 +334,6 @@ export const OwnerViewPage: React.FC = () => {
     setRefreshTick((t) => t + 1);
   };
 
-  const handleClearSiteExpenses = async (siteKey: string) => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    if (!window.confirm(`Clear all haulage & manual expenses for "${cleanSite}"?`)) return;
-
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.removeItem(`concrete360_owner_expenses_${cleanSite}`);
-        localStorage.removeItem(`concrete360_site_haulage_trips_${cleanSite}`);
-      } catch {}
-    });
-
-    if (supabase) {
-      try {
-        await (supabase as any).from('haulage_trips').delete().eq('site_name', cleanSite);
-      } catch {}
-    }
-
-    window.dispatchEvent(new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } }));
-    setRefreshTick((t) => t + 1);
-  };
-
   const summaryData = useMemo(() => {
     const allSiteKeys = new Set<string>([currentSiteKey]);
     const invoicePrefix = 'concrete360_site_invoices_';
@@ -415,11 +369,7 @@ export const OwnerViewPage: React.FC = () => {
     let ggbsAmount = 0;
     const allManualExpenses: OwnerExpenseItem[] = [];
 
-    const siteBreakdownRows: PnlBreakdownRow[] = [];
-    const timeBuckets = new Map<
-      string,
-      PnlBreakdownRow & { sortKey: number }
-    >();
+    const timeBuckets = new Map<string, PnlBreakdownRow & { sortKey: number }>();
 
     const addToTimeBucket = (
       dateStr: string | undefined,
@@ -432,13 +382,10 @@ export const OwnerViewPage: React.FC = () => {
         expenses?: number;
       }
     ) => {
-      if (breakdownMode === 'PER_SITE') return;
       const bucket =
         breakdownMode === 'MONTH_WISE'
           ? getMonthBucket(dateStr)
-          : breakdownMode === 'WEEK_WISE'
-            ? getWeekBucket(dateStr)
-            : getYearBucket(dateStr);
+          : getYearBucket(dateStr);
 
       const existing = timeBuckets.get(bucket.key) || {
         key: bucket.key,
@@ -554,55 +501,21 @@ export const OwnerViewPage: React.FC = () => {
         });
       });
 
-      const sLabour = siteExpenses
-        .filter((e) => e.category === 'LABOUR_PAYMENT')
-        .reduce((sum, e) => sum + e.amount, 0);
-      const sDiesel = siteExpenses
-        .filter((e) => e.category === 'DIESEL')
-        .reduce((sum, e) => sum + e.amount, 0);
       const sManualHaulage = siteExpenses
         .filter((e) => e.category === 'HAULAGE_MATERIAL')
-        .reduce((sum, e) => sum + e.amount, 0);
-      const sOther = siteExpenses
-        .filter(
-          (e) =>
-            e.category !== 'LABOUR_PAYMENT' &&
-            e.category !== 'DIESEL' &&
-            e.category !== 'HAULAGE_MATERIAL'
-        )
         .reduce((sum, e) => sum + e.amount, 0);
 
       const sCementAmt = Math.round(sCementKg * cementRate);
       const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
-      const sTotalExpenses = Math.round(
-        sHaulage + sManualHaulage + sLabour + sDiesel + sOther + sCementAmt + sGgbsAmt
-      );
-      const sSaleRounded = Math.round(sSale);
-      const sClearedRounded = Math.round(sCleared);
-      const sPendingRounded = Math.round(sPending);
 
-      totalSaleAmount += sSaleRounded;
-      totalClearedAmount += sClearedRounded;
-      totalPendingAmount += sPendingRounded;
+      totalSaleAmount += Math.round(sSale);
+      totalClearedAmount += Math.round(sCleared);
+      totalPendingAmount += Math.round(sPending);
       haulageExpenseTotal += sHaulage + sManualHaulage;
       totalCementKg += sCementKg;
       totalGgbsKg += sGgbsKg;
       cementAmount += sCementAmt;
       ggbsAmount += sGgbsAmt;
-
-      siteBreakdownRows.push({
-        key: sKey,
-        label: sKey,
-        sale: sSaleRounded,
-        cleared: sClearedRounded,
-        pending: sPendingRounded,
-        cementAmount: sCementAmt,
-        ggbsAmount: sGgbsAmt,
-        expenses: sTotalExpenses,
-        pnl: sSaleRounded - sTotalExpenses,
-        canClearStale: sTotalExpenses > 0 && sSaleRounded === 0 && sCementAmt === 0 && sGgbsAmt === 0,
-        siteKeyForClear: sKey,
-      });
     });
 
     const labourTotal = allManualExpenses
@@ -631,21 +544,9 @@ export const OwnerViewPage: React.FC = () => {
     const netProfit = saleRounded - totalExpenses;
     const profitMarginPct = saleRounded > 0 ? Number(((netProfit / saleRounded) * 100).toFixed(1)) : 0;
 
-    const visibleRows: PnlBreakdownRow[] =
-      breakdownMode === 'PER_SITE'
-        ? showAllSitesEvenZero
-          ? siteBreakdownRows
-          : siteBreakdownRows.filter(
-              (r) =>
-                r.key === currentSiteKey ||
-                r.sale > 0 ||
-                r.cleared > 0 ||
-                r.pending > 0 ||
-                r.expenses > 0
-            )
-        : Array.from(timeBuckets.values())
-            .sort((a, b) => b.sortKey - a.sortKey)
-            .map(({ sortKey: _sk, ...rest }) => rest);
+    const visibleRows: PnlBreakdownRow[] = Array.from(timeBuckets.values())
+      .sort((a, b) => b.sortKey - a.sortKey)
+      .map(({ sortKey: _sk, ...rest }) => rest);
 
     const visibleExpenses = [...allManualExpenses].sort((a, b) =>
       parseComparableDate(b.date) - parseComparableDate(a.date)
@@ -669,7 +570,7 @@ export const OwnerViewPage: React.FC = () => {
       visibleRows,
       visibleExpenses,
     };
-  }, [currentSiteKey, scopeMode, breakdownMode, fromDate, toDate, showAllSitesEvenZero, refreshTick]);
+  }, [currentSiteKey, scopeMode, breakdownMode, fromDate, toDate, refreshTick]);
 
   const openAddModal = (presetCategory: ExpenseCategoryType = 'LABOUR_PAYMENT') => {
     setEditingExpenseId(null);
@@ -798,7 +699,7 @@ export const OwnerViewPage: React.FC = () => {
 
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-      {/* Top Banner Card (Dashboard Style) */}
+      {/* Top Banner Card */}
       <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -826,7 +727,7 @@ export const OwnerViewPage: React.FC = () => {
           </div>
           <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Owner Profit & Loss Dashboard</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Total sales, cleared and pending payments, cement & GGBS cost, expenses, and site/week/month/year P&L.
+            Total sales, cleared and pending payments, cement & GGBS cost, expenses, and monthly / yearly P&L.
           </p>
         </div>
 
@@ -860,7 +761,7 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main 4 KPI Cards (Dashboard Style) */}
+      {/* Main 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
@@ -923,7 +824,7 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Profit & Loss Boxes Grid (Per Site / Month-Wise / Week-Wise / Year-Wise) */}
+      {/* Month-Wise & Year-Wise Profit / Loss Boxes */}
       <div className="space-y-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl text-xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -969,34 +870,25 @@ export const OwnerViewPage: React.FC = () => {
               </button>
             </div>
 
-            {breakdownMode === 'PER_SITE' && (
+            {(fromDate || toDate) && (
               <button
                 type="button"
-                onClick={() => setShowAllSitesEvenZero((v) => !v)}
-                className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                }}
+                className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1"
               >
-                {showAllSitesEvenZero ? 'Active Sites Only' : 'Show All Sites'}
+                <RotateCcw className="w-3 h-3 text-cyan-400" />
+                <span>All Dates</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setFromDate('');
-                setToDate('');
-                setShowAllSitesEvenZero(false);
-              }}
-              className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1"
-            >
-              <RotateCcw className="w-3 h-3 text-cyan-400" />
-              <span>All Dates</span>
-            </button>
           </div>
         </div>
 
         {summaryData.visibleRows.length === 0 ? (
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-10 text-center text-slate-500 font-sans text-xs">
-            No Profit & Loss boxes match the current filter.
+            No {BREAKDOWN_LABELS[breakdownMode].toLowerCase()} Profit & Loss records found.
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -1020,27 +912,15 @@ export const OwnerViewPage: React.FC = () => {
                         {row.label}
                       </h4>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
-                          rowIsProfit
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                            : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                        }`}
-                      >
-                        {rowIsProfit ? 'PROFIT' : 'LOSS'}
-                      </span>
-                      {breakdownMode === 'PER_SITE' && row.canClearStale && row.siteKeyForClear && (
-                        <button
-                          type="button"
-                          onClick={() => void handleClearSiteExpenses(row.siteKeyForClear!)}
-                          className="p-1 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
-                          title={`Clear stale expenses for ${row.siteKeyForClear}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${
+                        rowIsProfit
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {rowIsProfit ? 'PROFIT' : 'LOSS'}
+                    </span>
                   </div>
 
                   <div>
@@ -1204,7 +1084,6 @@ export const OwnerViewPage: React.FC = () => {
             onClick={() => {
               setFromDate('');
               setToDate('');
-              setShowAllSitesEvenZero(false);
             }}
             className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
           >
@@ -1214,8 +1093,7 @@ export const OwnerViewPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400">
-          Showing <strong className="text-white">{summaryData.visibleRows.length}</strong>{' '}
-          {breakdownMode === 'PER_SITE' ? 'site(s)' : 'period(s)'}
+          Showing <strong className="text-white">{summaryData.visibleRows.length}</strong> period(s)
         </div>
       </div>
 
