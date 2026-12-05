@@ -21,6 +21,7 @@ export interface SiloInwardEntry {
   id: string;
   date: string;
   silo: 'SILO_1_CEMENT' | 'SILO_2_GGBS';
+  entryType?: 'ADD' | 'DEDUCT';
   supplierName: string;
   vehicleOrChallanNo: string;
   quantityKg: number;
@@ -56,6 +57,7 @@ export const SiloInventoryPage: React.FC = () => {
   const [refreshTick, setRefreshTick] = useState(0);
 
   // Modal form state
+  const [entryType, setEntryType] = useState<'ADD' | 'DEDUCT'>('ADD');
   const [date, setDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [silo, setSilo] = useState<'SILO_1_CEMENT' | 'SILO_2_GGBS'>('SILO_1_CEMENT');
   const [supplierName, setSupplierName] = useState<string>('');
@@ -116,6 +118,7 @@ export const SiloInventoryPage: React.FC = () => {
 
   const handleOpenAddModal = () => {
     setEditingEntryId(null);
+    setEntryType('ADD');
     setDate(new Date().toISOString().split('T')[0]);
     setSilo('SILO_1_CEMENT');
     setSupplierName('');
@@ -127,17 +130,20 @@ export const SiloInventoryPage: React.FC = () => {
   };
 
   const handleOpenEditModal = (entry: SiloInwardEntry) => {
+    const isDeduct = entry.entryType === 'DEDUCT' || Number(entry.quantityKg) < 0;
+    const absQtyKg = Math.abs(Number(entry.quantityKg) || 0);
     setEditingEntryId(entry.id);
+    setEntryType(isDeduct ? 'DEDUCT' : 'ADD');
     setDate(entry.date || new Date().toISOString().split('T')[0]);
     setSilo(entry.silo);
     setSupplierName(entry.supplierName || '');
     setVehicleOrChallanNo(entry.vehicleOrChallanNo === 'N/A' ? '' : (entry.vehicleOrChallanNo || ''));
-    setQuantityMT(Number(((Number(entry.quantityKg) || 0) / 1000).toFixed(2)));
+    setQuantityMT(Number((absQtyKg / 1000).toFixed(2)));
     const derivedRatePerTon =
       Number(entry.ratePerKg) > 0
         ? Math.round(Number(entry.ratePerKg) * 1000)
-        : Number(entry.quantityKg) > 0
-          ? Math.round(((Number(entry.totalAmount) || 0) / Number(entry.quantityKg)) * 1000)
+        : absQtyKg > 0
+          ? Math.round(((Number(entry.totalAmount) || 0) / absQtyKg) * 1000)
           : entry.silo === 'SILO_1_CEMENT'
             ? 6800
             : 3800;
@@ -149,22 +155,34 @@ export const SiloInventoryPage: React.FC = () => {
   // Calculate total inward stock & purchase expense from logged bulker/bag entries
   const inwardSummary = useMemo(() => {
     let silo1InwardKg = 0;
+    let silo1AddedKg = 0;
     let silo1PurchaseExpense = 0;
     let silo2InwardKg = 0;
+    let silo2AddedKg = 0;
     let silo2PurchaseExpense = 0;
 
     inwardEntries.forEach((entry) => {
+      const isDeduct = entry.entryType === 'DEDUCT' || Number(entry.quantityKg) < 0;
+      const absQty = Math.abs(Number(entry.quantityKg) || 0);
+      const signedQty = isDeduct ? -absQty : absQty;
+
       if (entry.silo === 'SILO_1_CEMENT') {
-        silo1InwardKg += Number(entry.quantityKg) || 0;
-        silo1PurchaseExpense += Number(entry.totalAmount) || 0;
+        silo1InwardKg += signedQty;
+        if (!isDeduct) {
+          silo1AddedKg += absQty;
+          silo1PurchaseExpense += Number(entry.totalAmount) || 0;
+        }
       } else {
-        silo2InwardKg += Number(entry.quantityKg) || 0;
-        silo2PurchaseExpense += Number(entry.totalAmount) || 0;
+        silo2InwardKg += signedQty;
+        if (!isDeduct) {
+          silo2AddedKg += absQty;
+          silo2PurchaseExpense += Number(entry.totalAmount) || 0;
+        }
       }
     });
 
-    const avgSilo1RatePerKg = silo1InwardKg > 0 ? silo1PurchaseExpense / silo1InwardKg : 6.8;
-    const avgSilo2RatePerKg = silo2InwardKg > 0 ? silo2PurchaseExpense / silo2InwardKg : 3.8;
+    const avgSilo1RatePerKg = silo1AddedKg > 0 ? silo1PurchaseExpense / silo1AddedKg : 6.8;
+    const avgSilo2RatePerKg = silo2AddedKg > 0 ? silo2PurchaseExpense / silo2AddedKg : 3.8;
 
     return {
       silo1InwardKg,
@@ -242,23 +260,29 @@ export const SiloInventoryPage: React.FC = () => {
 
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    const qtyKg = Math.round((Number(quantityMT) || 0) * 1000);
+    const absQtyKg = Math.round(Math.abs(Number(quantityMT) || 0) * 1000);
     const rateTon = Number(ratePerTon) || 0;
     const rateKg = rateTon / 1000;
-    const totalAmt = Math.round((Number(quantityMT) || 0) * rateTon);
+    const totalAmt = entryType === 'DEDUCT' ? 0 : Math.round(Math.abs(Number(quantityMT) || 0) * rateTon);
+    const signedQtyKg = entryType === 'DEDUCT' ? -absQtyKg : absQtyKg;
 
-    if (qtyKg <= 0) return;
+    if (absQtyKg <= 0) return;
 
     const recordId = editingEntryId || `SILO-${Date.now()}`;
     const entryPayload: SiloInwardEntry = {
       id: recordId,
       date,
       silo,
+      entryType,
       supplierName:
         supplierName.trim() ||
-        (silo === 'SILO_1_CEMENT' ? 'OPC 53 Bulker Supply' : 'JSW / Local GGBS Supply'),
+        (entryType === 'DEDUCT'
+          ? 'Manual Usage / Deduction'
+          : silo === 'SILO_1_CEMENT'
+            ? 'OPC 53 Bulker Supply'
+            : 'JSW / Local GGBS Supply'),
       vehicleOrChallanNo: vehicleOrChallanNo.trim().toUpperCase() || 'N/A',
-      quantityKg: qtyKg,
+      quantityKg: signedQtyKg,
       ratePerKg: Number(rateKg.toFixed(2)),
       totalAmount: totalAmt,
       remarks: remarks.trim(),
@@ -286,23 +310,37 @@ export const SiloInventoryPage: React.FC = () => {
     window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
 
     if (supabase) {
-      const { error: upsertErr } = await (supabase as any)
+      const coreRow = {
+        id: entryPayload.id,
+        date: entryPayload.date,
+        silo: entryPayload.silo,
+        supplier_name: entryPayload.supplierName,
+        vehicle_or_challan_no: entryPayload.vehicleOrChallanNo,
+        quantity_kg: entryPayload.quantityKg,
+        rate_per_kg: entryPayload.ratePerKg,
+        total_amount: entryPayload.totalAmount,
+        remarks: entryPayload.remarks || '',
+        updated_at: new Date().toISOString(),
+      };
+
+      let { error: upsertErr } = await (supabase as any)
         .from('silo_inward_entries')
         .upsert(
           {
-            id: entryPayload.id,
-            date: entryPayload.date,
-            silo: entryPayload.silo,
-            supplier_name: entryPayload.supplierName,
-            vehicle_or_challan_no: entryPayload.vehicleOrChallanNo,
-            quantity_kg: entryPayload.quantityKg,
-            rate_per_kg: entryPayload.ratePerKg,
-            total_amount: entryPayload.totalAmount,
-            remarks: entryPayload.remarks || '',
-            updated_at: new Date().toISOString(),
+            ...coreRow,
+            entry_type: entryPayload.entryType,
+            raw_data: entryPayload,
           },
           { onConflict: 'id' }
         );
+
+      // Fallback if entry_type/raw_data columns are not yet in DB
+      if (upsertErr) {
+        const retry = await (supabase as any)
+          .from('silo_inward_entries')
+          .upsert(coreRow, { onConflict: 'id' });
+        upsertErr = retry.error;
+      }
 
       if (upsertErr) {
         console.warn('[SiloInventoryPage] silo_inward_entries upsert failed, saving to app_data_store:', upsertErr);
@@ -313,9 +351,8 @@ export const SiloInventoryPage: React.FC = () => {
             { onConflict: 'storage_key' }
           );
       } else {
-        // Also ensure any pre-existing local entries are synced to silo_inward_entries before pulling
         if (updated.length > 1) {
-          const allRows = updated.map((item) => ({
+          const allCoreRows = updated.map((item) => ({
             id: item.id,
             date: item.date,
             silo: item.silo,
@@ -329,7 +366,7 @@ export const SiloInventoryPage: React.FC = () => {
           }));
           await (supabase as any)
             .from('silo_inward_entries')
-            .upsert(allRows, { onConflict: 'id' });
+            .upsert(allCoreRows, { onConflict: 'id' });
         }
         await cloudStorage.pullFromCloud();
       }
@@ -341,9 +378,9 @@ export const SiloInventoryPage: React.FC = () => {
     setVehicleOrChallanNo('');
     setRemarks('');
     showToast(
-      `${editingEntryId ? 'Updated' : 'Added'} ${(qtyKg / 1000).toFixed(2)} MT in ${
-        silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'
-      }`
+      `${editingEntryId ? 'Updated' : entryType === 'DEDUCT' ? 'Deducted' : 'Added'} ${(absQtyKg / 1000).toFixed(2)} MT ${
+        entryType === 'DEDUCT' ? 'from' : 'in'
+      } ${silo === 'SILO_1_CEMENT' ? 'Silo 1 (OPC 53 Cement)' : 'Silo 2 (GGBS)'}`
     );
   };
 
@@ -781,9 +818,12 @@ export const SiloInventoryPage: React.FC = () => {
                         {entry.remarks ? ` • ${entry.remarks}` : ''}
                       </div>
                     </td>
-                    <td className="py-4 px-5 font-bold text-cyan-300">
-                      {(entry.quantityKg / 1000).toFixed(2)} MT{' '}
-                      <span className="text-[10px] text-slate-400">({entry.quantityKg.toLocaleString('en-IN')} kg)</span>
+                    <td className={`py-4 px-5 font-bold ${entry.entryType === 'DEDUCT' || entry.quantityKg < 0 ? 'text-rose-400' : 'text-cyan-300'}`}>
+                      {entry.entryType === 'DEDUCT' || entry.quantityKg < 0 ? '- ' : '+ '}
+                      {(Math.abs(entry.quantityKg) / 1000).toFixed(2)} MT{' '}
+                      <span className="text-[10px] text-slate-400">
+                        ({Math.abs(entry.quantityKg).toLocaleString('en-IN')} kg{entry.entryType === 'DEDUCT' || entry.quantityKg < 0 ? ' deducted' : ''})
+                      </span>
                     </td>
                     <td className="py-4 px-5">₹{(entry.ratePerKg * 1000).toLocaleString('en-IN')}</td>
                     <td className="py-4 px-5 font-extrabold text-emerald-400">
@@ -845,6 +885,31 @@ export const SiloInventoryPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveEntry} className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEntryType('ADD')}
+                  className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                    entryType === 'ADD'
+                      ? 'bg-blue-600/20 border-blue-500 text-blue-300'
+                      : 'bg-[#070d1a] border-[#1b273d] text-slate-400'
+                  }`}
+                >
+                  + Add Stock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryType('DEDUCT')}
+                  className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                    entryType === 'DEDUCT'
+                      ? 'bg-rose-600/20 border-rose-500 text-rose-300'
+                      : 'bg-[#070d1a] border-[#1b273d] text-slate-400'
+                  }`}
+                >
+                  - Reduce / Deduct Usage
+                </button>
+              </div>
+
               <div>
                 <label className="text-slate-300 font-bold uppercase text-[10px] block mb-1.5">Select Target Silo</label>
                 <div className="grid grid-cols-2 gap-2">
@@ -931,8 +996,8 @@ export const SiloInventoryPage: React.FC = () => {
                   <input
                     type="number"
                     step="any"
-                    min="1"
-                    required
+                    min={entryType === 'DEDUCT' ? '0' : '1'}
+                    required={entryType === 'ADD'}
                     value={ratePerTon}
                     onChange={(e) => setRatePerTon(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full px-3 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none"
@@ -944,9 +1009,13 @@ export const SiloInventoryPage: React.FC = () => {
               </div>
 
               <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl flex items-center justify-between">
-                <span className="text-slate-400 font-bold">Total Purchase Expense:</span>
-                <span className="text-base font-black text-emerald-400">
-                  ₹{Math.round((Number(quantityMT) || 0) * (Number(ratePerTon) || 0)).toLocaleString('en-IN')}
+                <span className="text-slate-400 font-bold">
+                  {entryType === 'DEDUCT' ? 'Stock Deduction:' : 'Total Purchase Expense:'}
+                </span>
+                <span className={`text-base font-black ${entryType === 'DEDUCT' ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {entryType === 'DEDUCT'
+                    ? `- ${(Number(quantityMT) || 0).toFixed(2)} MT`
+                    : `₹${Math.round((Number(quantityMT) || 0) * (Number(ratePerTon) || 0)).toLocaleString('en-IN')}`}
                 </span>
               </div>
 
