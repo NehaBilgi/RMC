@@ -74,6 +74,23 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const isOwnerBrassOnlyTrip = (trip: any): boolean => {
+  const idStr = String(trip?.id || '');
+  const vehStr = String(trip?.vehicle || trip?.vehicle_number || trip?.vehicleNumber || '')
+    .trim()
+    .toUpperCase();
+  const srcStr = String(trip?.purchasedFrom || trip?.purchased_from || '')
+    .trim()
+    .toUpperCase();
+  return (
+    idStr.startsWith('BILL-') ||
+    idStr.startsWith('AUTO-REPORT-') ||
+    vehStr === 'BRASS-HAULAGE' ||
+    srcStr.startsWith('BILL ') ||
+    srcStr === 'AUTO SITE REPORT'
+  );
+};
+
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
   const clean = String(dateStr).trim();
@@ -274,29 +291,31 @@ export const TotalBillPage: React.FC = () => {
           })
         : [];
 
-      // 2. Haulage / Rental Trips
+      // 2. Haulage / Rental Trips (exclude owner-only brass haulage entries)
       const savedTrips = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
       const parsedTrips = savedTrips ? JSON.parse(savedTrips) : [];
       const haulageLedger: LedgerItem[] = Array.isArray(parsedTrips)
-        ? parsedTrips.map((trip: any) => {
-            const total = Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0;
-            const pay = resolvePaymentState(total, paymentMap[trip.id]);
-            return {
-              id: trip.id,
-              type: 'HAULAGE',
-              vehicleNo: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP',
-              invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
-              date: trip.date || trip.tripDate,
-              clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
-              mixGrade: 'Vehicle Rental & Haulage',
-              volumeM3: 0,
-              grandTotal: total,
-              paidAmount: pay.paidAmount,
-              pendingAmount: pay.pendingAmount,
-              paymentStatus: pay.paymentStatus,
-              originalData: trip
-            };
-          })
+        ? parsedTrips
+            .filter((trip: any) => !isOwnerBrassOnlyTrip(trip))
+            .map((trip: any) => {
+              const total = Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0;
+              const pay = resolvePaymentState(total, paymentMap[trip.id]);
+              return {
+                id: trip.id,
+                type: 'HAULAGE',
+                vehicleNo: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP',
+                invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
+                date: trip.date || trip.tripDate,
+                clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
+                mixGrade: 'Vehicle Rental & Haulage',
+                volumeM3: 0,
+                grandTotal: total,
+                paidAmount: pay.paidAmount,
+                pendingAmount: pay.pendingAmount,
+                paymentStatus: pay.paymentStatus,
+                originalData: trip
+              };
+            })
         : [];
 
       setLedgerItems(sortByDateField([...invoiceLedger, ...haulageLedger], sortDirection));
