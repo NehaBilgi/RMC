@@ -682,28 +682,55 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     });
   };
 
-  const handleSaveOwnMixDesign = (e: React.FormEvent) => {
+  const handleSaveOwnMixDesign = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanSite = extractCleanSiteName(currentSite);
+    const cleanGrade = editingMixGrade.trim().toUpperCase();
+    const savedRecipe: BatchMixRecipe = {
+      cementKg: Math.max(0, Number(mixDraft.cementKg) || 0),
+      mineralAdmixtureKg: Math.max(0, Number(mixDraft.mineralAdmixtureKg) || 0),
+      mSandKg: Math.max(0, Number(mixDraft.mSandKg) || 0),
+      agg20mmKg: Math.max(0, Number(mixDraft.agg20mmKg) || 0),
+      agg10mmKg: Math.max(0, Number(mixDraft.agg10mmKg) || 0),
+      waterLitres: Math.max(0, Number(mixDraft.waterLitres) || 0),
+      admixtureGm: Math.max(0, Number(mixDraft.admixtureGm) || 0)
+    };
     const updatedMap: Record<string, BatchMixRecipe> = {
       ...ownMixDesigns,
-      [editingMixGrade]: {
-        cementKg: Math.max(0, Number(mixDraft.cementKg) || 0),
-        mineralAdmixtureKg: Math.max(0, Number(mixDraft.mineralAdmixtureKg) || 0),
-        mSandKg: Math.max(0, Number(mixDraft.mSandKg) || 0),
-        agg20mmKg: Math.max(0, Number(mixDraft.agg20mmKg) || 0),
-        agg10mmKg: Math.max(0, Number(mixDraft.agg10mmKg) || 0),
-        waterLitres: Math.max(0, Number(mixDraft.waterLitres) || 0),
-        admixtureGm: Math.max(0, Number(mixDraft.admixtureGm) || 0)
-      }
+      [cleanGrade]: savedRecipe
     };
 
-    try {
-      localStorage.setItem(`concrete360_rmc_batch_mix_designs_${currentSite}`, JSON.stringify(updatedMap));
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_rmc_batch_mix_designs_${cleanSite}`, JSON.stringify(updatedMap));
+      } catch {}
+    });
 
     setOwnMixDesigns(updatedMap);
     setIsMixModalOpen(false);
-    loadBatchReports(plantMixerCapacity, updatedMap);
+    loadBatchReports(plantMixerCapacity, updatedMap, cleanSite);
+
+    if (supabase) {
+      try {
+        await (supabase as any).from('batch_mix_designs').upsert(
+          {
+            id: `${cleanSite}_${cleanGrade}`,
+            site_name: cleanSite,
+            grade: cleanGrade,
+            cement_kg: savedRecipe.cementKg,
+            mineral_admixture_kg: savedRecipe.mineralAdmixtureKg,
+            m_sand_kg: savedRecipe.mSandKg,
+            agg_20mm_kg: savedRecipe.agg20mmKg,
+            agg_10mm_kg: savedRecipe.agg10mmKg,
+            water_litres: savedRecipe.waterLitres,
+            admixture_gm: savedRecipe.admixtureGm,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'id' }
+        );
+        await cloudStorage.pullFromCloud();
+      } catch {}
+    }
   };
 
   const loadBatchReports = (
@@ -721,7 +748,21 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     setOwnMixDesigns(mixMap);
     setMovedBatchIds(getMovedBatchIdsForSite(siteKey));
 
-    const activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
+    let activeCap = overrideCap !== undefined ? overrideCap : plantMixerCapacity;
+    if (overrideCap === undefined) {
+      try {
+        const savedCap = localStorage.getItem(`concrete360_plant_mixer_cap_${siteKey}`);
+        if (savedCap) {
+          const parsedCap = parseFloat(savedCap);
+          if (!isNaN(parsedCap) && parsedCap > 0) {
+            activeCap = parsedCap;
+            if (parsedCap !== plantMixerCapacity) {
+              setPlantMixerCapacity(parsedCap);
+            }
+          }
+        }
+      } catch {}
+    }
 
     try {
       const manualReports = readManualBatchReports(siteKey);
@@ -1306,12 +1347,14 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_batch_reports_updated', handleSync);
+    window.addEventListener('concrete360_batch_mix_designs_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_batch_reports_updated', handleSync);
+      window.removeEventListener('concrete360_batch_mix_designs_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
