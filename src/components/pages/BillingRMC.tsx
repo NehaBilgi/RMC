@@ -64,6 +64,7 @@ interface MaterialCategoryItem {
   description?: string;
   rate?: number;
   unitRate?: number;
+  ratePerM3?: number;
   price?: number;
 }
 
@@ -77,7 +78,12 @@ const DEFAULT_RECIPES: Record<string, any> = {
   'M35': { rate: 5200, cementKgPerM3: 320, ggbsKgPerM3: 80, waterLitresPerM3: 160, mSandKgPerM3: 946, agg20mmKgPerM3: 535, agg10mmKgPerM3: 356 },
   'M40': { rate: 5600, cementKgPerM3: 336, ggbsKgPerM3: 84, waterLitresPerM3: 160, mSandKgPerM3: 936, agg20mmKgPerM3: 529, agg10mmKgPerM3: 352 },
   'M45': { rate: 6000, cementKgPerM3: 352, ggbsKgPerM3: 88, waterLitresPerM3: 158, mSandKgPerM3: 928, agg20mmKgPerM3: 524, agg10mmKgPerM3: 349 },
-  'M50': { rate: 6500, cementKgPerM3: 368, ggbsKgPerM3: 92, waterLitresPerM3: 156, mSandKgPerM3: 921, agg20mmKgPerM3: 520, agg10mmKgPerM3: 346 }
+  'M50': { rate: 6500, cementKgPerM3: 368, ggbsKgPerM3: 92, waterLitresPerM3: 156, mSandKgPerM3: 921, agg20mmKgPerM3: 520, agg10mmKgPerM3: 346 },
+  'M55': { rate: 6500 },
+  'M60': { rate: 7000 },
+  'M65': { rate: 7500 },
+  'M70': { rate: 8100 },
+  'M75': { rate: 8800 }
 };
 
 const extractCleanSiteName = (name: string): string => {
@@ -87,6 +93,23 @@ const extractCleanSiteName = (name: string): string => {
     clean = clean.split('(')[0].trim();
   }
   return clean.toUpperCase();
+};
+
+const extractGradeCode = (raw: any): string => {
+  const txt = String(
+    raw?.grade || raw?.code || raw?.mixGrade || raw?.name || ''
+  )
+    .trim()
+    .toUpperCase();
+  const match = txt.match(/\bM\d{2}\b/);
+  return match ? match[0] : txt.split(/\s+/)[0];
+};
+
+const extractItemRate = (item: any): number => {
+  const val = Number(
+    item?.ratePerM3 ?? item?.rate ?? item?.unitRate ?? item?.price ?? 0
+  );
+  return Number.isFinite(val) && val > 0 ? val : 0;
 };
 
 const formatDateDDMMYYYY = (dateStr: string) => {
@@ -225,7 +248,6 @@ export const BillingRMC: React.FC = () => {
   const [invoiceToDelete, setInvoiceToDelete] = useState<RMCInvoice | null>(null);
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
 
-  // Show all bills for the site by default so older bills are never hidden by month bounds
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
@@ -256,7 +278,7 @@ export const BillingRMC: React.FC = () => {
   const [volumeM3, setVolumeM3] = useState<string | number>(8);
   const [unitRate, setUnitRate] = useState<string | number>(4500);
 
-  // New states for Discount & Pumping
+  // Discount & Pumping states
   const [discountType, setDiscountType] = useState<'flat' | 'percentage'>('flat');
   const [discountValue, setDiscountValue] = useState<string | number>('');
   const [pumpType, setPumpType] = useState<'none' | 'static' | 'boom'>('none');
@@ -265,59 +287,92 @@ export const BillingRMC: React.FC = () => {
   const [applyGst, setApplyGst] = useState(true);
   const [invoiceDate, setInvoiceDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-  const loadMaterialCategories = () => {
-    try {
-      const keys = ['concrete360_material_categories', 'pave_material_categories', 'concrete360_mix_designs', 'concrete360_mixes'];
-      for (const k of keys) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setMaterialGrades(parsed);
-            return;
-          }
-        }
-      }
-    } catch {}
+  const readCatalogGradeList = (siteKey?: string): MaterialCategoryItem[] => {
+    const cleanSite = extractCleanSiteName(siteKey || '');
+    const keys = [
+      cleanSite ? `concrete360_material_categories_${cleanSite}` : '',
+      'concrete360_material_categories',
+      cleanSite ? `concrete360_concrete_grades_${cleanSite}` : '',
+      'concrete360_concrete_grades',
+      'pave_material_categories',
+      'concrete360_mix_designs',
+      'concrete360_mixes'
+    ].filter(Boolean);
 
-    setMaterialGrades([
-      { grade: 'M10', rate: 3600 },
-      { grade: 'M15', rate: 3900 },
-      { grade: 'M20', rate: 4200 },
-      { grade: 'M25', rate: 4500 },
-      { grade: 'M30', rate: 4800 },
-      { grade: 'M35', rate: 5200 },
-      { grade: 'M40', rate: 5600 },
-      { grade: 'M45', rate: 6000 },
-      { grade: 'M50', rate: 6500 }
-    ]);
+    const gradeMap = new Map<string, MaterialCategoryItem>();
+
+    // Seed standard defaults first
+    Object.entries(DEFAULT_RECIPES).forEach(([code, rec]) => {
+      gradeMap.set(code, { grade: code, name: code, rate: rec.rate });
+    });
+
+    // Override with any catalog items saved in Category of Material
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+
+        parsed.forEach((item: any) => {
+          const catStr = String(item?.category || item?.type || '').toUpperCase();
+          if (catStr.includes('RAW') || catStr.includes('BRASS')) return;
+
+          const code = extractGradeCode(item);
+          if (!code) return;
+          const rateVal = extractItemRate(item);
+          const prev = gradeMap.get(code) || { grade: code, name: code };
+          gradeMap.set(code, {
+            ...prev,
+            ...item,
+            grade: code,
+            name: item?.name || prev.name || code,
+            rate: rateVal > 0 ? rateVal : (prev.rate ?? DEFAULT_RECIPES[code]?.rate ?? 4500)
+          });
+        });
+      } catch {}
+    }
+
+    return Array.from(gradeMap.values());
   };
 
-  const fetchRateForGrade = (gradeStr: string) => {
-    const code = (gradeStr || 'M25').substring(0, 3).toUpperCase();
-    const found = materialGrades.find(m => String(m.grade || m.name || m.code || '').toUpperCase().includes(code));
-    if (found && (found.rate || found.unitRate || found.price)) {
-      return Number(found.rate || found.unitRate || found.price);
+  const loadMaterialCategories = (siteKey?: string): MaterialCategoryItem[] => {
+    const list = readCatalogGradeList(siteKey);
+    setMaterialGrades(list);
+    return list;
+  };
+
+  const fetchRateForGrade = (gradeStr: string, catalogList?: MaterialCategoryItem[]) => {
+    const code = extractGradeCode({ grade: gradeStr }) || 'M25';
+    const sourceList = catalogList && catalogList.length > 0 ? catalogList : materialGrades;
+    const found = sourceList.find(m => extractGradeCode(m) === code);
+    if (found) {
+      const r = extractItemRate(found);
+      if (r > 0) return r;
     }
     return DEFAULT_RECIPES[code]?.rate || 4500;
   };
 
   const handleMixGradeChange = (newGrade: string) => {
-    setMixGrade(newGrade);
-    const resolvedRate = fetchRateForGrade(newGrade);
+    const code = extractGradeCode({ grade: newGrade }) || newGrade;
+    setMixGrade(code);
+    const latestCatalog = loadMaterialCategories(currentSiteKey);
+    const resolvedRate = fetchRateForGrade(code, latestCatalog);
     setUnitRate(resolvedRate);
   };
 
   const resolveGradeFromReports = (siteKey: string, parsedM: any[]): string => {
     try {
       const explicitGrade = localStorage.getItem(`concrete360_active_mix_grade_${siteKey}`);
-      if (explicitGrade && explicitGrade.trim()) return explicitGrade.trim();
+      if (explicitGrade && explicitGrade.trim()) {
+        return extractGradeCode({ grade: explicitGrade.trim() }) || explicitGrade.trim().toUpperCase();
+      }
     } catch {}
 
     if (Array.isArray(parsedM) && parsedM.length > 0) {
       const firstWithGrade = parsedM.find(it => it.mixGrade && String(it.mixGrade).trim().length > 0);
       if (firstWithGrade && firstWithGrade.mixGrade) {
-        return firstWithGrade.mixGrade.trim();
+        return extractGradeCode({ grade: firstWithGrade.mixGrade }) || String(firstWithGrade.mixGrade).trim().toUpperCase();
       }
     }
 
@@ -470,7 +525,7 @@ export const BillingRMC: React.FC = () => {
   const loadSiteData = (preserveModalInputs = false) => {
   const siteKey = getActiveSiteKey();
   setCurrentSiteKey(siteKey);
-  loadMaterialCategories();
+  const loadedCatalog = loadMaterialCategories(siteKey);
 
   try {
     let foundSite: any = null;
@@ -578,7 +633,7 @@ export const BillingRMC: React.FC = () => {
     if (!preserveModalInputs && !isModalOpen) {
       const reportGrade = resolveGradeFromReports(siteKey, parsedM);
       setMixGrade(reportGrade);
-      setUnitRate(fetchRateForGrade(reportGrade));
+      setUnitRate(fetchRateForGrade(reportGrade, loadedCatalog));
       setApplyGst(bulkGst);
 
       let activeVNo = selectedVehicleNo;
@@ -595,6 +650,8 @@ export const BillingRMC: React.FC = () => {
       setDiscountValue('');
       setPumpType('none');
       setPumpRate(10000);
+    } else if (isModalOpen) {
+      setUnitRate(fetchRateForGrade(mixGrade, loadedCatalog));
     }
   } catch {}
   };
@@ -614,6 +671,7 @@ export const BillingRMC: React.FC = () => {
     window.addEventListener('concrete360_fleet_updated', handleSync);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
     window.addEventListener('concrete360_measurement_updated', handleSync);
+    window.addEventListener('concrete360_material_categories_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     
@@ -625,6 +683,7 @@ export const BillingRMC: React.FC = () => {
       window.removeEventListener('concrete360_fleet_updated', handleSync);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
       window.removeEventListener('concrete360_measurement_updated', handleSync);
+      window.removeEventListener('concrete360_material_categories_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -651,11 +710,12 @@ export const BillingRMC: React.FC = () => {
     const wId = e.target.value;
     setSelectedWorkId(wId);
     const wastage = getPersistedWastage(currentSiteKey);
+    const latestCatalog = loadMaterialCategories(currentSiteKey);
 
     if (wId === 'ALL') {
       const reportGrade = resolveGradeFromReports(currentSiteKey, measurementItems);
       setMixGrade(reportGrade);
-      setUnitRate(fetchRateForGrade(reportGrade));
+      setUnitRate(fetchRateForGrade(reportGrade, latestCatalog));
       loadSiteData(true);
     } else {
       const item = measurementItems.find(it => it.id === wId);
@@ -668,9 +728,9 @@ export const BillingRMC: React.FC = () => {
         setRemainingVolume(rem);
 
         if (item.mixGrade) {
-          const gradeCode = item.mixGrade;
+          const gradeCode = extractGradeCode({ grade: item.mixGrade }) || item.mixGrade;
           setMixGrade(gradeCode);
-          setUnitRate(fetchRateForGrade(gradeCode));
+          setUnitRate(fetchRateForGrade(gradeCode, latestCatalog));
         }
       }
     }
@@ -709,11 +769,12 @@ export const BillingRMC: React.FC = () => {
       return;
     }
     loadSiteData(false);
+    const latestCatalog = loadMaterialCategories(currentSiteKey);
     setEditingInvoiceId(null);
 
     const resolvedReportGrade = resolveGradeFromReports(currentSiteKey, measurementItems);
     setMixGrade(resolvedReportGrade);
-    setUnitRate(fetchRateForGrade(resolvedReportGrade));
+    setUnitRate(fetchRateForGrade(resolvedReportGrade, latestCatalog));
 
     if (transitTrucks.length > 0) {
       const firstTruck = transitTrucks[0];
@@ -737,7 +798,8 @@ export const BillingRMC: React.FC = () => {
       return;
     }
     setEditingInvoiceId(inv.id);
-    setMixGrade(inv.mixGrade);
+    const code = extractGradeCode({ grade: inv.mixGrade }) || inv.mixGrade;
+    setMixGrade(code);
     
     const existingVNo = inv.vehicleNo || (transitTrucks[0]?.vehicleNo ?? 'KA28AC3087');
     if (existingVNo && !transitTrucks.some(t => t.vehicleNo === existingVNo)) {
@@ -1047,7 +1109,7 @@ export const BillingRMC: React.FC = () => {
               size: A4;
               margin: 0mm;
             }
-- { box-sizing: border-box; }
+            * { box-sizing: border-box; }
             body { font-family: Helvetica, Arial, sans-serif; color: #111; font-size: 11px; line-height: 1.4; margin: 0; padding: 0; }
             .invoice-page { padding: 20mm; page-break-after: always; break-after: page; }
             .invoice-page.last-page { page-break-after: auto; break-after: auto; }
@@ -1612,7 +1674,7 @@ export const BillingRMC: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-slate-300 font-bold uppercase tracking-wider">Concrete Mix Grade (From Report)</label>
-                  <span className="text-[10px] text-cyan-400 font-bold">Auto-synced</span>
+                  <span className="text-[10px] text-cyan-400 font-bold">From Material Catalog</span>
                 </div>
                 <select
                   value={mixGrade}
@@ -1620,10 +1682,11 @@ export const BillingRMC: React.FC = () => {
                   className="w-full px-3 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-400 font-bold outline-none cursor-pointer text-xs"
                 >
                   {materialGrades.map((mat, idx) => {
-                    const gradeLabel = `${mat.grade || mat.name || 'M25'}`;
+                    const gradeLabel = extractGradeCode(mat) || mat.grade || mat.name || 'M25';
+                    const gradeRate = extractItemRate(mat) || DEFAULT_RECIPES[gradeLabel]?.rate || 4500;
                     return (
-                      <option key={idx} value={gradeLabel}>
-                        {gradeLabel}
+                      <option key={mat.id || idx} value={gradeLabel}>
+                        {gradeLabel} — ₹{gradeRate.toLocaleString('en-IN')}/m³
                       </option>
                     );
                   })}
