@@ -293,7 +293,6 @@ export const OwnerViewPage: React.FC = () => {
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
-    window.addEventListener('concrete360_trips_updated', handleSync);
     window.addEventListener('concrete360_silo_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
@@ -301,7 +300,6 @@ export const OwnerViewPage: React.FC = () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
-      window.removeEventListener('concrete360_trips_updated', handleSync);
       window.removeEventListener('concrete360_silo_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -330,6 +328,41 @@ export const OwnerViewPage: React.FC = () => {
     return [];
   };
 
+  const readVoucherExpensesForSite = (siteKey: string): OwnerExpenseItem[] => {
+    const cleanSite = extractCleanSiteName(siteKey);
+    try {
+      const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+
+      return parsed
+        .filter((v: any) => v?.direction === 'GIVEN' && v?.category !== 'RENTED_VEHICLE')
+        .map((v: any, idx: number) => {
+          const vCat = String(v?.category || 'OTHER_EXPENSE');
+          const mappedCat: ExpenseCategoryType =
+            vCat === 'STAFF_LABOUR'
+              ? 'LABOUR_PAYMENT'
+              : vCat === 'DIESEL'
+                ? 'DIESEL'
+                : vCat === 'HAULAGE_MATERIAL'
+                  ? 'HAULAGE_MATERIAL'
+                  : 'OTHER';
+
+          return {
+            id: String(v?.id || `VCH-EXP-${cleanSite}-${idx}`),
+            date: String(v?.date || ''),
+            siteKey: extractCleanSiteName(v?.siteKey || cleanSite),
+            category: mappedCat,
+            title: String(v?.partyName || CATEGORY_LABELS[mappedCat]),
+            amount: Math.max(0, Number(v?.amount) || 0),
+            paymentMode: 'UPI' as const,
+            notes: v?.notes ? String(v.notes) : '',
+          };
+        });
+    } catch {}
+    return [];
+  };
+
   const writeExpensesForSite = (siteKey: string, list: OwnerExpenseItem[]) => {
     const cleanSite = extractCleanSiteName(siteKey);
     cloudStorage.runWithoutCloudQueue(() => {
@@ -343,8 +376,8 @@ export const OwnerViewPage: React.FC = () => {
   const summaryData = useMemo(() => {
     const allSiteKeys = new Set<string>([currentSiteKey]);
     const invoicePrefix = 'concrete360_site_invoices_';
-    const haulagePrefix = 'concrete360_site_haulage_trips_';
     const expensePrefix = 'concrete360_owner_expenses_';
+    const voucherPrefix = 'concrete360_site_vouchers_';
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -352,10 +385,10 @@ export const OwnerViewPage: React.FC = () => {
         if (!key) continue;
         if (key.startsWith(invoicePrefix)) {
           allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-        } else if (key.startsWith(haulagePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
         } else if (key.startsWith(expensePrefix)) {
           allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
+        } else if (key.startsWith(voucherPrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
         }
       }
     } catch {}
@@ -433,7 +466,6 @@ export const OwnerViewPage: React.FC = () => {
       let sPending = 0;
       let sCementKg = 0;
       let sGgbsKg = 0;
-      let sVehicleRent = 0;
 
       try {
         const invRaw = localStorage.getItem(`${invoicePrefix}${sKey}`);
@@ -480,26 +512,16 @@ export const OwnerViewPage: React.FC = () => {
         }
       } catch {}
 
-      try {
-        const hRaw = localStorage.getItem(`${haulagePrefix}${sKey}`);
-        const hList = hRaw ? JSON.parse(hRaw) : [];
-        if (Array.isArray(hList)) {
-          hList.forEach((trip: any) => {
-            const tDate = trip.tripDate || trip.date || '';
-            if (!isWithinDateFilter(tDate, fromDate, toDate)) return;
-            const hAmt = Number(trip.totalAmount ?? trip.rentAmount ?? trip.rent) || 0;
-            sVehicleRent += hAmt;
+      const manualList = readExpensesForSite(sKey);
+      const voucherExpList = readVoucherExpensesForSite(sKey);
+      const existingIds = new Set(manualList.map((e) => e.id));
+      const siteExpenses = [
+        ...manualList,
+        ...voucherExpList.filter(
+          (ve) => !existingIds.has(ve.id) && !existingIds.has(`VCH-EXP-${ve.id}`)
+        ),
+      ].filter((exp) => isWithinDateFilter(exp.date, fromDate, toDate));
 
-            addToTimeBucket(tDate, {
-              expenses: hAmt,
-            });
-          });
-        }
-      } catch {}
-
-      const siteExpenses = readExpensesForSite(sKey).filter((exp) =>
-        isWithinDateFilter(exp.date, fromDate, toDate)
-      );
       allManualExpenses.push(...siteExpenses);
 
       siteExpenses.forEach((exp) => {
@@ -514,7 +536,6 @@ export const OwnerViewPage: React.FC = () => {
       totalSaleAmount += Math.round(sSale);
       totalClearedAmount += Math.round(sCleared);
       totalPendingAmount += Math.round(sPending);
-      vehicleRentTotal += sVehicleRent;
       totalCementKg += sCementKg;
       totalGgbsKg += sGgbsKg;
       cementAmount += sCementAmt;
@@ -795,7 +816,7 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.totalExpenses.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Cement, GGBS, Labour & Trips
+            Cement, GGBS, Labour & Material
           </span>
         </div>
       </div>
@@ -888,7 +909,7 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.vehicleRentTotal.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Haulage & Vehicle Rental
+            Vehicle Rental
           </span>
         </div>
       </div>
@@ -923,9 +944,7 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ALL_SITES')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ALL_SITES'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 All Sites
@@ -934,9 +953,7 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ACTIVE_SITE')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ACTIVE_SITE'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {currentSiteKey}
@@ -1006,22 +1023,12 @@ export const OwnerViewPage: React.FC = () => {
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
                       <div>
-                        Sale:{' '}
-                        <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> •
-                        Exp:{' '}
-                        <strong className="text-rose-400">
-                          ₹{row.expenses.toLocaleString('en-IN')}
-                        </strong>
+                        Sale: <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> • Exp:{' '}
+                        <strong className="text-rose-400">₹{row.expenses.toLocaleString('en-IN')}</strong>
                       </div>
                       <div>
-                        Cleared:{' '}
-                        <strong className="text-emerald-400">
-                          ₹{row.cleared.toLocaleString('en-IN')}
-                        </strong>{' '}
-                        • Pend:{' '}
-                        <strong className="text-amber-400">
-                          ₹{row.pending.toLocaleString('en-IN')}
-                        </strong>
+                        Cleared: <strong className="text-emerald-400">₹{row.cleared.toLocaleString('en-IN')}</strong> • Pend:{' '}
+                        <strong className="text-amber-400">₹{row.pending.toLocaleString('en-IN')}</strong>
                       </div>
                     </div>
                   </div>
@@ -1086,9 +1093,7 @@ export const OwnerViewPage: React.FC = () => {
               <Wrench className="w-4 h-4 text-rose-400" />
               <span>Added Labour, Diesel & Other Expenses</span>
             </span>
-            <span className="text-[11px] text-slate-400">
-              {summaryData.visibleExpenses.length} Entry(ies)
-            </span>
+            <span className="text-[11px] text-slate-400">{summaryData.visibleExpenses.length} Entry(ies)</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -1106,13 +1111,9 @@ export const OwnerViewPage: React.FC = () => {
               <tbody className="divide-y divide-[#121c2d] text-slate-200">
                 {summaryData.visibleExpenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-3.5 px-5 text-slate-300 font-bold">
-                      {formatDateDMY(exp.date)}
-                    </td>
+                    <td className="py-3.5 px-5 text-slate-300 font-bold">{formatDateDMY(exp.date)}</td>
                     <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
-                    <td className="py-3.5 px-5 text-amber-300">
-                      {CATEGORY_LABELS[exp.category]}
-                    </td>
+                    <td className="py-3.5 px-5 text-amber-300">{CATEGORY_LABELS[exp.category]}</td>
                     <td className="py-3.5 px-5 font-sans font-bold text-white">{exp.title}</td>
                     <td className="py-3.5 px-5 text-right font-extrabold text-rose-400">
                       ₹{exp.amount.toLocaleString('en-IN')}
