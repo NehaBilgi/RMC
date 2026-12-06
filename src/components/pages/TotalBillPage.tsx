@@ -173,7 +173,7 @@ const getReceivedVoucherEntriesForSite = (siteKey: string): VoucherPaymentEntry[
       if (!Array.isArray(vouchers)) continue;
 
       vouchers.forEach((v: any) => {
-        if (v?.direction !== 'RECEIVED') return;
+        if (v?.direction !== 'RECEIVED' || v?.category === 'RENTED_VEHICLE') return;
         const lines =
           Array.isArray(v.allocations) && v.allocations.length > 0
             ? v.allocations
