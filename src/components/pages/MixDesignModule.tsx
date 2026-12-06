@@ -346,8 +346,8 @@ export const MixDesignModule: React.FC = () => {
     getInitialMixes(currentSiteKey)
   );
   const [activeGrade, setActiveGrade] = useState<string>('M25');
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIso());
   const [isEditing, setIsEditing] = useState<boolean>(false);
-  const [effectiveDate, setEffectiveDate] = useState<string>(() => todayIso());
   const [editForm, setEditForm] = useState<any>(() => ({
     ...(mixes['M25'] || BILGI_QA_REV2_GGBS['M25']),
     effectiveDate: todayIso(),
@@ -430,7 +430,10 @@ export const MixDesignModule: React.FC = () => {
     };
   }, [activeGrade, isEditing, currentSiteKey]);
 
-  const currentMix = mixes[activeGrade] || BILGI_QA_REV2_GGBS[activeGrade];
+  const defaultGradeMix = mixes[activeGrade] || BILGI_QA_REV2_GGBS[activeGrade];
+  const currentMix = selectedDate
+    ? resolveSiteMixForDate(currentSiteKey, activeGrade, selectedDate)
+    : defaultGradeMix;
   const gradeHistory = loadSiteMixHistory(currentSiteKey)[activeGrade] || [];
 
   const handleStartEdit = () => {
@@ -438,9 +441,9 @@ export const MixDesignModule: React.FC = () => {
       alert('Permission Denied: Read-only accounts cannot modify mix designs.');
       return;
     }
-    const defaultDate = currentMix.effectiveDate || todayIso();
-    setEffectiveDate(defaultDate);
-    setEditForm({ ...currentMix, effectiveDate: defaultDate });
+    const targetDate = selectedDate || currentMix.effectiveDate || todayIso();
+    setSelectedDate(targetDate);
+    setEditForm({ ...currentMix, effectiveDate: targetDate });
     setIsEditing(true);
   };
 
@@ -473,7 +476,7 @@ export const MixDesignModule: React.FC = () => {
     e.preventDefault();
     if (!canModifyMixes) return;
 
-    const effDate = effectiveDate || todayIso();
+    const effDate = selectedDate || editForm.effectiveDate || todayIso();
     const finalForm: MixRecipe = {
       grade: activeGrade,
       targetMpa: Number(editForm.targetMpa) || currentMix.targetMpa,
@@ -495,6 +498,7 @@ export const MixDesignModule: React.FC = () => {
     };
 
     setMixes(updatedMixes);
+    setSelectedDate(effDate);
     setIsEditing(false);
 
     cloudStorage.runWithoutCloudQueue(() => {
@@ -586,10 +590,10 @@ export const MixDesignModule: React.FC = () => {
             <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
               SITE: {currentSiteKey} • 1 M³ BATCH PROPORTION CARDS (REV. 2)
             </span>
-            {currentMix.effectiveDate && (
+            {defaultGradeMix.effectiveDate && (
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
                 <Calendar className="w-3 h-3" />
-                <span>Default Since: {currentMix.effectiveDate}</span>
+                <span>Default Date: {defaultGradeMix.effectiveDate}</span>
               </span>
             )}
           </div>
@@ -598,7 +602,24 @@ export const MixDesignModule: React.FC = () => {
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl flex items-center gap-2 font-mono text-xs">
+            <Calendar className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-[10px] font-bold uppercase text-slate-400">Date:</span>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => {
+                const nextD = e.target.value;
+                setSelectedDate(nextD);
+                if (isEditing) {
+                  setEditForm((prev: any) => ({ ...prev, effectiveDate: nextD }));
+                }
+              }}
+              className="bg-transparent text-cyan-200 font-bold outline-none cursor-pointer text-xs"
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => void handleForceResetAll()}
@@ -641,7 +662,6 @@ export const MixDesignModule: React.FC = () => {
               onClick={() => {
                 setActiveGrade(gradeKey);
                 setIsEditing(false);
-                setEffectiveDate(m.effectiveDate || todayIso());
                 setEditForm(m);
               }}
               className={`p-3 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
@@ -668,7 +688,7 @@ export const MixDesignModule: React.FC = () => {
             </div>
             <div>
               <h3 className="text-base font-black text-white">
-                1 M³ BATCH PROPORTIONS FOR {activeGrade} GRADE ({currentSiteKey})
+                1 M³ BATCH PROPORTIONS FOR {activeGrade} GRADE ({currentSiteKey} • {selectedDate || todayIso()})
               </h3>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
                 Target Slump: <strong className="text-white">100-125 mm (3 Hr Retention)</strong> |
@@ -809,15 +829,21 @@ export const MixDesignModule: React.FC = () => {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {gradeHistory.map((h, i) => (
-                    <span
+                    <button
                       key={`${h.effectiveDate}-${i}`}
-                      className="px-3 py-1.5 rounded-xl bg-[#070d1a] border border-[#1b273d] text-slate-300 text-[11px]"
+                      type="button"
+                      onClick={() => setSelectedDate(h.effectiveDate)}
+                      className={`px-3 py-1.5 rounded-xl border text-[11px] cursor-pointer transition ${
+                        selectedDate === h.effectiveDate
+                          ? 'bg-cyan-600/20 border-cyan-400 text-cyan-200 font-bold'
+                          : 'bg-[#070d1a] border-[#1b273d] text-slate-300 hover:text-white'
+                      }`}
                     >
                       <strong className="text-cyan-300">{h.effectiveDate}</strong> • Cem:{' '}
                       {h.recipe.cementKg}kg, GGBS: {h.recipe.mineralAdmixtureKg}kg, M-Sand:{' '}
                       {h.recipe.mSandKg}kg, 20mm: {h.recipe.agg20mmKg}kg, 10mm: {h.recipe.agg10mmKg}
                       kg
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -828,12 +854,16 @@ export const MixDesignModule: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1">
                 <label className="text-cyan-300 font-bold uppercase text-[10px]">
-                  Effective Date (Saved for Date & Default) *
+                  Date (Saved for Date & Default) *
                 </label>
                 <input
                   type="date"
-                  value={effectiveDate}
-                  onChange={(e) => setEffectiveDate(e.target.value)}
+                  value={selectedDate}
+                  onChange={(e) => {
+                    const nextD = e.target.value;
+                    setSelectedDate(nextD);
+                    setEditForm((prev: any) => ({ ...prev, effectiveDate: nextD }));
+                  }}
                   className="w-full px-4 py-3 bg-[#070d1a] border border-cyan-500/40 rounded-xl text-cyan-200 font-bold outline-none focus:border-blue-500"
                   required
                 />
