@@ -215,27 +215,33 @@ export const BillingRMC: React.FC = () => {
   const canEditOrDelete = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
   const canPrint = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
 
-  const getActiveSiteKey = () => {
-    try {
-      const activeRaw = localStorage.getItem('concrete360_active_site');
-      if (activeRaw) {
+  const getActiveSiteKey = (): string => {
+    const candidateKeys = [
+      'concrete360_active_site',
+      'concrete360_selected_site',
+      'concrete360_current_site',
+      'selected_site',
+      'activeSite'
+    ];
+
+    for (const store of [localStorage, sessionStorage]) {
+      for (const k of candidateKeys) {
         try {
-          const parsed = JSON.parse(activeRaw);
-          const cleaned = extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
-          if (cleaned) return cleaned;
-        } catch {
-          const cleaned = extractCleanSiteName(activeRaw);
-          if (cleaned) return cleaned;
-        }
+          const raw = store.getItem(k);
+          if (!raw) continue;
+          try {
+            const parsed = JSON.parse(raw);
+            const cleaned = extractCleanSiteName(
+              parsed?.name || parsed?.siteName || parsed?.site_name || parsed?.id || ''
+            );
+            if (cleaned) return cleaned;
+          } catch {
+            const cleaned = extractCleanSiteName(raw);
+            if (cleaned) return cleaned;
+          }
+        } catch {}
       }
-      const selected =
-        sessionStorage.getItem('concrete360_selected_site') ||
-        localStorage.getItem('concrete360_selected_site');
-      if (selected) {
-        const cleaned = extractCleanSiteName(selected);
-        if (cleaned) return cleaned;
-      }
-    } catch {}
+    }
     return '';
   };
 
@@ -315,10 +321,12 @@ export const BillingRMC: React.FC = () => {
   const [invoiceDate, setInvoiceDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   const readCatalogGradeList = (siteKey?: string): MaterialCategoryItem[] => {
-    const storageSite = resolveSiteStorageKey(siteKey);
-    const keys = [
+    const storageSite = resolveSiteStorageKey(siteKey || getActiveSiteKey());
+    const siteKeys = [
       `concrete360_grades_${storageSite}`,
-      `concrete360_material_categories_${storageSite}`,
+      `concrete360_material_categories_${storageSite}`
+    ];
+    const fallbackKeys = [
       'concrete360_grades',
       'concrete360_material_categories',
       'pave_material_categories',
@@ -326,35 +334,41 @@ export const BillingRMC: React.FC = () => {
       'concrete360_mixes'
     ];
 
-    const gradeMap = new Map<string, MaterialCategoryItem>();
+    const parseFromKeys = (keyList: string[]) => {
+      const gradeMap = new Map<string, MaterialCategoryItem>();
+      for (const k of keyList) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed) || parsed.length === 0) continue;
 
-    for (const k of keys) {
-      try {
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) continue;
+          parsed.forEach((item: any) => {
+            const catStr = String(item?.category || item?.type || '').toUpperCase();
+            if (catStr.includes('RAW') || catStr.includes('BRASS')) return;
 
-        parsed.forEach((item: any) => {
-          const catStr = String(item?.category || item?.type || '').toUpperCase();
-          if (catStr.includes('RAW') || catStr.includes('BRASS')) return;
-
-          const code = extractGradeCode(item);
-          if (!code) return;
-          const rateVal = extractItemRate(item);
-          const prev = gradeMap.get(code);
-          gradeMap.set(code, {
-            ...(prev || {}),
-            ...item,
-            grade: code,
-            name: item?.name || prev?.name || code,
-            rate: rateVal > 0 ? rateVal : (prev?.rate ?? 4500)
+            const code = extractGradeCode(item);
+            if (!code) return;
+            const rateVal = extractItemRate(item);
+            if (!gradeMap.has(code)) {
+              gradeMap.set(code, {
+                ...item,
+                grade: code,
+                name: item?.name || code,
+                rate: rateVal > 0 ? rateVal : 4500,
+                ratePerM3: rateVal > 0 ? rateVal : 4500
+              });
+            }
           });
-        });
-      } catch {}
-    }
+        } catch {}
+      }
+      return Array.from(gradeMap.values());
+    };
 
-    return Array.from(gradeMap.values());
+    const siteGrades = parseFromKeys(siteKeys);
+    if (siteGrades.length > 0) return siteGrades;
+
+    return parseFromKeys(fallbackKeys);
   };
 
   const loadMaterialCategories = (siteKey?: string): MaterialCategoryItem[] => {
