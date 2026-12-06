@@ -268,6 +268,17 @@ export const VoucherPage: React.FC = () => {
     [currentSiteKey, refreshTick]
   );
 
+  const resolveSiteKeyForParty = (partyName: string, fallbackSiteKey: string): string => {
+    const cleanParty = extractCleanSiteName(partyName);
+    const matched = workDoneClients.find(
+      (c) => c.clientName.toUpperCase() === cleanParty
+    );
+    if (matched?.siteKey) {
+      return extractCleanSiteName(matched.siteKey);
+    }
+    return cleanParty || extractCleanSiteName(fallbackSiteKey);
+  };
+
   const getSuggestedAmountForClient = (name: string): string => {
     const clean = name.trim().toLowerCase();
     if (!clean) return '';
@@ -469,16 +480,6 @@ export const VoucherPage: React.FC = () => {
   const handleSaveVoucher = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
-    const currentList = readVouchersForSite(targetSite);
-    const existingItem = editingVoucherId
-      ? currentList.find((row) => row.id === editingVoucherId)
-      : undefined;
-
-    let finalPartyName = vPartyName.trim();
-    let numericAmt = Number(vAmount);
-    let allocations: VoucherSiteAllocation[] | undefined;
-
     if (vDirection === 'RECEIVED') {
       const validLines = receivedRows
         .map((r) => ({
@@ -490,32 +491,90 @@ export const VoucherPage: React.FC = () => {
 
       if (validLines.length === 0) return;
 
-      allocations = validLines.map((l) => ({
-        id: l.id,
-        partyName: l.partyName,
-        amount: Math.round(l.amount),
-      }));
-      finalPartyName = validLines.map((l) => l.partyName).join(' + ');
-      numericAmt = validLines.reduce((sum, l) => sum + l.amount, 0);
-    } else if (!numericAmt || numericAmt <= 0) {
+      const existingItem =
+        editingVoucherId && editingVoucherSiteKey
+          ? readVouchersForSite(editingVoucherSiteKey).find((row) => row.id === editingVoucherId)
+          : undefined;
+
+      if (editingVoucherId && editingVoucherSiteKey) {
+        const oldList = readVouchersForSite(editingVoucherSiteKey).filter(
+          (row) => row.id !== editingVoucherId
+        );
+        writeVouchersForSite(editingVoucherSiteKey, oldList);
+      }
+
+      const groupedBySite = new Map<
+        string,
+        Array<{ id: string; partyName: string; amount: number }>
+      >();
+      validLines.forEach((ln) => {
+        const sKey = resolveSiteKeyForParty(ln.partyName, currentSiteKey);
+        const arr = groupedBySite.get(sKey) || [];
+        arr.push(ln);
+        groupedBySite.set(sKey, arr);
+      });
+
+      let groupIdx = 0;
+      groupedBySite.forEach((lines, sKey) => {
+        const siteList = readVouchersForSite(sKey);
+        const totalForSite = lines.reduce((sum, l) => sum + l.amount, 0);
+        const namesForSite = lines.map((l) => l.partyName).join(' + ');
+        const voucherId =
+          editingVoucherId && groupIdx === 0
+            ? editingVoucherId
+            : `VCH-${Date.now()}-${groupIdx}`;
+        groupIdx += 1;
+
+        const record: VoucherEntry = {
+          id: voucherId,
+          voucherNo:
+            existingItem?.voucherNo ||
+            `RCV-${Math.floor(1000 + Math.random() * 9000)}`,
+          date: vDate,
+          siteKey: sKey,
+          direction: 'RECEIVED',
+          category: 'CLIENT_PAYMENT',
+          partyName: namesForSite,
+          allocations: lines.map((l) => ({
+            id: l.id,
+            partyName: l.partyName,
+            amount: Math.round(l.amount),
+          })),
+          amount: Math.round(totalForSite),
+          paymentMode: vMode,
+          referenceNo: vRefNo.trim(),
+          notes: vNotes.trim(),
+        };
+
+        writeVouchersForSite(sKey, [record, ...siteList]);
+      });
+
+      setIsModalOpen(false);
+      setEditingVoucherId(null);
+      setEditingVoucherSiteKey(null);
       return;
     }
 
-    const voucherId = editingVoucherId || `VCH-${Date.now()}`;
-    const resolvedCategory: VoucherCategoryType =
-      vDirection === 'RECEIVED' ? 'CLIENT_PAYMENT' : vCategory;
+    const numericAmt = Number(vAmount);
+    if (!numericAmt || numericAmt <= 0) return;
 
+    const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+    const currentList = readVouchersForSite(targetSite);
+    const existingItem = editingVoucherId
+      ? currentList.find((row) => row.id === editingVoucherId)
+      : undefined;
+
+    const voucherId = editingVoucherId || `VCH-${Date.now()}`;
     const record: VoucherEntry = {
       id: voucherId,
       voucherNo:
         existingItem?.voucherNo ||
-        `${vDirection === 'RECEIVED' ? 'RCV' : 'PAY'}-${Math.floor(1000 + Math.random() * 9000)}`,
+        `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
       date: vDate,
       siteKey: targetSite,
-      direction: vDirection,
-      category: resolvedCategory,
-      partyName: finalPartyName || VOUCHER_CATEGORY_LABELS[resolvedCategory],
-      allocations,
+      direction: 'GIVEN',
+      category: vCategory,
+      partyName: vPartyName.trim() || VOUCHER_CATEGORY_LABELS[vCategory],
       amount: Math.round(numericAmt),
       paymentMode: vMode,
       referenceNo: vRefNo.trim(),
@@ -528,12 +587,7 @@ export const VoucherPage: React.FC = () => {
       : [record, ...currentList];
 
     writeVouchersForSite(targetSite, nextList);
-
-    if (record.direction === 'GIVEN') {
-      syncGivenVoucherToOwnerExpense(record, false);
-    } else if (existingItem?.direction === 'GIVEN') {
-      syncGivenVoucherToOwnerExpense(existingItem, true);
-    }
+    syncGivenVoucherToOwnerExpense(record, false);
 
     setIsModalOpen(false);
     setEditingVoucherId(null);
