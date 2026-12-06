@@ -73,6 +73,16 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const normalizeEntityKey = (raw: string): string => {
+  if (!raw) return '';
+  let clean = String(raw).trim().toUpperCase();
+  if (clean.includes('(')) {
+    clean = clean.split('(')[0].trim();
+  }
+  clean = clean.replace(/^(ER\.?|MR\.?|MRS\.?|MS\.?|M\/S\.?|DR\.?)\s+/i, '').trim();
+  return clean.replace(/\s+/g, ' ');
+};
+
 const isOwnerBrassOnlyTrip = (trip: any): boolean => {
   const idStr = String(trip?.id || '');
   const vehStr = String(trip?.vehicle || trip?.vehicle_number || trip?.vehicleNumber || '')
@@ -123,7 +133,7 @@ const readInvoicesForSite = (siteKey: string): any[] => {
 };
 
 const getReceivedVoucherTotalForSite = (siteKey: string): number => {
-  const target = extractCleanSiteName(siteKey);
+  const target = normalizeEntityKey(siteKey);
   if (!target) return 0;
 
   let sum = 0;
@@ -131,7 +141,7 @@ const getReceivedVoucherTotalForSite = (siteKey: string): number => {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (!k || !k.startsWith('concrete360_site_vouchers_')) continue;
-      const suffixSite = extractCleanSiteName(k.replace('concrete360_site_vouchers_', ''));
+      const suffixSite = normalizeEntityKey(k.replace('concrete360_site_vouchers_', ''));
       const vouchers = JSON.parse(localStorage.getItem(k) || '[]');
       if (!Array.isArray(vouchers)) continue;
 
@@ -145,8 +155,9 @@ const getReceivedVoucherTotalForSite = (siteKey: string): number => {
         lines.forEach((ln: any) => {
           const amt = Math.max(0, Number(ln.amount) || 0);
           if (amt <= 0) return;
-          const partySite = extractCleanSiteName(ln.partyName || v.partyName || suffixSite);
-          if (partySite === target || (suffixSite === target && !ln.partyName)) {
+          const partyKey = normalizeEntityKey(ln.partyName || v.partyName || '');
+          const vSiteKey = normalizeEntityKey(v.siteKey || suffixSite);
+          if (partyKey === target || vSiteKey === target) {
             sum += amt;
           }
         });
