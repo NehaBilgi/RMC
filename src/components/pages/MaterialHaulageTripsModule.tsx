@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
-import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
+import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
 
 export interface HaulageTripRecord {
   id: string;
@@ -194,56 +194,28 @@ const lookupCatalogRateForMaterial = (
 
 const resolveMixDesignMassPerM3 = (
   siteKey: string,
-  gradeRaw?: string
+  gradeRaw?: string,
+  dateRaw?: string
 ): { sandRateKg: number; a20RateKg: number; a10RateKg: number } => {
   const cleanSite = extractCleanSiteName(siteKey);
   const gKey = String(gradeRaw || 'M25').substring(0, 3).toUpperCase();
   const qaDefault = BILGI_QA_REV2_GGBS[gKey] || BILGI_QA_REV2_GGBS['M25'];
+  const dateIso = normalizeIsoDate(dateRaw);
 
-  let sandRateKg = qaDefault.mSandKg;
-  let a20RateKg = qaDefault.agg20mmKg;
-  let a10RateKg = qaDefault.agg10mmKg;
+  const recipe = resolveSiteMixForDate(cleanSite, gKey, dateIso);
 
-  const mixKeys = [
-    `concrete360_mixes_${cleanSite}_GGBS`,
-    `concrete360_mixes_${cleanSite}`,
-    `concrete360_mix_designs_${cleanSite}`,
-    'concrete360_mix_designs',
-  ];
-
-  for (const k of mixKeys) {
-    try {
-      const raw = localStorage.getItem(k);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      const entry =
-        parsed?.[gKey] ||
-        parsed?.[gKey.toLowerCase()] ||
-        (Array.isArray(parsed)
-          ? parsed.find(
-              (item: any) =>
-                String(item?.grade || item?.mixGrade || item?.id || '').toUpperCase() === gKey
-            )
-          : null);
-
-      if (entry && typeof entry === 'object') {
-        const sVal = Number(
-          entry.mSandKg ?? entry.mSand ?? entry.fineAggregateKg ?? entry.sandKg
-        );
-        const a20Val = Number(
-          entry.agg20mmKg ?? entry.agg20Kg ?? entry.coarse20Kg ?? entry.agg20
-        );
-        const a10Val = Number(
-          entry.agg10mmKg ?? entry.agg10Kg ?? entry.coarse10Kg ?? entry.agg10
-        );
-
-        if (Number.isFinite(sVal) && sVal > 0) sandRateKg = sVal;
-        if (Number.isFinite(a20Val) && a20Val > 0) a20RateKg = a20Val;
-        if (Number.isFinite(a10Val) && a10Val > 0) a10RateKg = a10Val;
-        break;
-      }
-    } catch {}
-  }
+  const sandRateKg =
+    Number(recipe?.mSandKg ?? qaDefault.mSandKg) > 0
+      ? Number(recipe.mSandKg)
+      : qaDefault.mSandKg;
+  const a20RateKg =
+    Number(recipe?.agg20mmKg ?? qaDefault.agg20mmKg) > 0
+      ? Number(recipe.agg20mmKg)
+      : qaDefault.agg20mmKg;
+  const a10RateKg =
+    Number(recipe?.agg10mmKg ?? qaDefault.agg10mmKg) > 0
+      ? Number(recipe.agg10mmKg)
+      : qaDefault.agg10mmKg;
 
   return { sandRateKg, a20RateKg, a10RateKg };
 };
@@ -264,7 +236,8 @@ const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
           !idStr.startsWith('BILL-') &&
           !idStr.startsWith('AUTO-REPORT-') &&
           !idStr.startsWith('DAY-') &&
-          fromStr !== 'DAILY TOTAL'
+          fromStr !== 'DAILY TOTAL' &&
+          fromStr !== 'MIX DESIGN (BRASS)'
         );
       })
       .map((t: any, idx: number) => ({
@@ -320,7 +293,7 @@ const loadSiteInvoices = (siteKey: string): any[] => {
   return list;
 };
 
-// Computes one combined row per (tripDate, materialName) directly from Mix Design kg/m³ -> Brass
+// Computes one combined row per (tripDate, materialName) directly from Mix Design kg/m³ -> Brass for that site & date
 export const computeDailyBrassTripsFromMixDesign = (
   siteKey: string,
   manualRecords: HaulageTripRecord[] = []
@@ -408,7 +381,8 @@ export const computeDailyBrassTripsFromMixDesign = (
     const invDate = String(inv?.date || inv?.tripDate || new Date().toISOString().split('T')[0]);
     const { sandRateKg, a20RateKg, a10RateKg } = resolveMixDesignMassPerM3(
       cleanSite,
-      inv?.mixGrade || inv?.grade || 'M25'
+      inv?.mixGrade || inv?.grade || 'M25',
+      invDate
     );
 
     const sandBrass = (vol * sandRateKg) / KG_PER_BRASS;
@@ -575,6 +549,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     window.addEventListener('concrete360_invoices_updated', reloadFromStorage);
     window.addEventListener('concrete360_measurement_updated', reloadFromStorage);
     window.addEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+    window.addEventListener('concrete360_mix_updated', reloadFromStorage);
     window.addEventListener('concrete360_raw_materials_updated', reloadFromStorage);
     window.addEventListener('concrete360_material_categories_updated', reloadFromStorage);
     window.addEventListener('storage', reloadFromStorage);
@@ -586,6 +561,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       window.removeEventListener('concrete360_invoices_updated', reloadFromStorage);
       window.removeEventListener('concrete360_measurement_updated', reloadFromStorage);
       window.removeEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_mix_updated', reloadFromStorage);
       window.removeEventListener('concrete360_raw_materials_updated', reloadFromStorage);
       window.removeEventListener('concrete360_material_categories_updated', reloadFromStorage);
       window.removeEventListener('storage', reloadFromStorage);
