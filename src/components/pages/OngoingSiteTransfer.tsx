@@ -59,20 +59,25 @@ const DEFAULT_SITES = [
 
 const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
   const collected: string[] = [];
-  if (Array.isArray(extraList)) {
-    extraList.forEach((item) => {
-      const s = String(item || '').trim();
-      if (s && !collected.includes(s)) collected.push(s);
-    });
-  }
+  const addUnique = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
   if (typeof rawLoc === 'string' && rawLoc.trim()) {
     rawLoc
-      .split(/\s*(?:\||\/|,|;)\s*/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .forEach((part) => {
-        if (!collected.includes(part)) collected.push(part);
-      });
+      .split(/\s*(?:\||,|;)\s*/)
+      .forEach(addUnique);
+  }
+  if (Array.isArray(extraList)) {
+    extraList.forEach(addUnique);
+  } else if (typeof extraList === 'string' && extraList.trim()) {
+    extraList
+      .split(/\s*(?:\||,|;)\s*/)
+      .forEach(addUnique);
   }
   return collected;
 };
@@ -104,6 +109,14 @@ export const OngoingSiteTransfer: React.FC = () => {
     return {};
   };
 
+  const getLocationsRegistry = (): Record<string, string[]> => {
+    try {
+      const raw = localStorage.getItem('concrete360_site_locations_registry');
+      return raw ? JSON.parse(raw) : {};
+    } catch {}
+    return {};
+  };
+
   const persistPhoneMap = (cleanKey: string, phoneNumber: string, previousKey?: string | null) => {
     try {
       const map = getPhoneRegistry();
@@ -115,11 +128,23 @@ export const OngoingSiteTransfer: React.FC = () => {
     } catch {}
   };
 
+  const persistLocationsMap = (cleanKey: string, locs: string[], previousKey?: string | null) => {
+    try {
+      const map = getLocationsRegistry();
+      if (previousKey && previousKey !== cleanKey) {
+        delete map[previousKey];
+      }
+      map[cleanKey] = locs;
+      localStorage.setItem('concrete360_site_locations_registry', JSON.stringify(map));
+    } catch {}
+  };
+
   const getSitesFromStorage = (): any[] => {
     try {
       const ongoingRaw = localStorage.getItem('concrete360_ongoing_sites');
       const legacyRaw = localStorage.getItem('concrete360_sites');
       const phoneMap = getPhoneRegistry();
+      const locMap = getLocationsRegistry();
 
       const ongoingArr = ongoingRaw ? JSON.parse(ongoingRaw) : [];
       const legacyArr = legacyRaw ? JSON.parse(legacyRaw) : [];
@@ -129,14 +154,20 @@ export const OngoingSiteTransfer: React.FC = () => {
       [...(Array.isArray(legacyArr) ? legacyArr : []), ...(Array.isArray(ongoingArr) ? ongoingArr : [])].forEach((s: any, idx: number) => {
         const cleanKey = extractCleanSiteName(s.name || s.siteName || s.id);
         if (!cleanKey) return;
-        const resolvedPhone = s.phone || s.phoneNumber || s.contactNo || phoneMap[cleanKey] || '';
-        const locs = parseLocationsList(s.location, s.locations);
+        const prev = mergedMap.get(cleanKey);
+        const resolvedPhone =
+          s.phone || s.phoneNumber || s.contactNo || prev?.phone || phoneMap[cleanKey] || '';
+        const locs = parseLocationsList(
+          s.location,
+          [...(prev?.locations || []), ...(Array.isArray(s.locations) ? s.locations : []), ...(locMap[cleanKey] || [])]
+        );
         mergedMap.set(cleanKey, {
+          ...(prev || {}),
           ...s,
           id: cleanKey,
-          siteId: s.siteId || (idx + 1 < 10 ? `S-0${idx + 1}` : `S-${idx + 1}`),
+          siteId: s.siteId || prev?.siteId || (idx + 1 < 10 ? `S-0${idx + 1}` : `S-${idx + 1}`),
           name: cleanKey,
-          location: locs[0] || s.location || '',
+          location: locs[0] || s.location || prev?.location || '',
           locations: locs,
           phone: resolvedPhone,
           phoneNumber: resolvedPhone
@@ -172,7 +203,8 @@ export const OngoingSiteTransfer: React.FC = () => {
   const [category, setCategory] = useState<'Road' | 'Building'>('Building');
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [additionalLocations, setAdditionalLocations] = useState('');
+  const [newLocationInput, setNewLocationInput] = useState('');
+  const [extraLocationsList, setExtraLocationsList] = useState<string[]>([]);
   const [supervisor, setSupervisor] = useState('adminbilgi');
   const [phone, setPhone] = useState('');
   const [clientName, setClientName] = useState('');
@@ -210,7 +242,8 @@ export const OngoingSiteTransfer: React.FC = () => {
     if (!site) return;
     const cleanSiteKey = extractCleanSiteName(site.name || site.siteName);
     const resolvedPhone = site.phone || site.phoneNumber || site.contactNo || getPhoneRegistry()[cleanSiteKey] || '';
-    const activeLoc = overrideLocation || site.location || '';
+    const locs = parseLocationsList(site.location, [...(site.locations || []), ...(getLocationsRegistry()[cleanSiteKey] || [])]);
+    const activeLoc = overrideLocation || locs[0] || site.location || '';
 
     const sitePayload = {
       id: site.id || cleanSiteKey,
@@ -219,7 +252,7 @@ export const OngoingSiteTransfer: React.FC = () => {
       displayName: site.siteName || cleanSiteKey,
       clientName: site.clientName || cleanSiteKey,
       location: activeLoc,
-      locations: site.locations || (activeLoc ? [activeLoc] : []),
+      locations: locs.length > 0 ? locs : activeLoc ? [activeLoc] : [],
       phone: resolvedPhone,
       phoneNumber: resolvedPhone,
       scope: site.detail || site.structureScope || 'G + 3 Floors',
@@ -235,7 +268,7 @@ export const OngoingSiteTransfer: React.FC = () => {
       setSites((prev) => {
         const next = prev.map((s) =>
           extractCleanSiteName(s.name || s.siteName || s.id) === cleanSiteKey
-            ? { ...s, location: overrideLocation }
+            ? { ...s, location: overrideLocation, locations: locs }
             : s
         );
         cloudStorage.runWithoutCloudQueue(() => {
@@ -346,13 +379,41 @@ export const OngoingSiteTransfer: React.FC = () => {
     });
   };
 
+  const handleAddExtraLocation = () => {
+    const parts = newLocationInput
+      .split(/\s*(?:\||,|;)\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+
+    setExtraLocationsList((prev) => {
+      const next = [...prev];
+      parts.forEach((p) => {
+        const isPrimary = p.toLowerCase() === location.trim().toLowerCase();
+        const exists = next.some((x) => x.toLowerCase() === p.toLowerCase());
+        if (!isPrimary && !exists) {
+          next.push(p);
+        }
+      });
+      return next;
+    });
+    setNewLocationInput('');
+  };
+
+  const handleRemoveExtraLocation = (locToRemove: string) => {
+    setExtraLocationsList((prev) =>
+      prev.filter((l) => l.toLowerCase() !== locToRemove.toLowerCase())
+    );
+  };
+
   const handleOpenAddModal = () => {
     setEditingOriginalKey(null);
     editingOriginalKeyRef.current = null;
     setCategory('Building');
     setName('');
     setLocation('');
-    setAdditionalLocations('');
+    setNewLocationInput('');
+    setExtraLocationsList([]);
     setSupervisor('adminbilgi');
     setPhone('');
     setClientName('');
@@ -373,14 +434,15 @@ export const OngoingSiteTransfer: React.FC = () => {
     const cleanKey = extractCleanSiteName(site.name || site.siteName || site.id);
     const cat = site.category === 'Road' ? 'Road' : 'Building';
     const sitePhone = site.phone || site.phoneNumber || site.contactNo || getPhoneRegistry()[cleanKey] || '';
-    const locs = parseLocationsList(site.location, site.locations);
+    const locs = parseLocationsList(site.location, [...(site.locations || []), ...(getLocationsRegistry()[cleanKey] || [])]);
 
     setEditingOriginalKey(cleanKey);
     editingOriginalKeyRef.current = cleanKey;
     setCategory(cat);
     setName(cleanKey);
     setLocation(locs[0] || site.location || '');
-    setAdditionalLocations(locs.slice(1).join(', '));
+    setExtraLocationsList(locs.slice(1));
+    setNewLocationInput('');
     setSupervisor(site.supervisor || 'adminbilgi');
     setPhone(sitePhone);
     setClientName(site.clientName || '');
@@ -457,10 +519,17 @@ export const OngoingSiteTransfer: React.FC = () => {
 
     const siteTitle = category === 'Building' ? `${cleanKey} (${detail})` : cleanKey;
     const cleanPhone = phone.trim();
-    const primaryLoc = location.trim();
-    const mergedLocs = parseLocationsList(primaryLoc, additionalLocations.split(','));
+    const primaryLoc = location.trim() || (category === 'Road' ? 'Highway Corridor' : 'Ainapur Site');
+
+    // Commit both already-added extra locations AND any pending text still typed in newLocationInput
+    const pendingParts = newLocationInput
+      .split(/\s*(?:\||,|;)\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mergedLocs = parseLocationsList(primaryLoc, [...extraLocationsList, ...pendingParts]);
 
     persistPhoneMap(cleanKey, cleanPhone, originalKey);
+    persistLocationsMap(cleanKey, mergedLocs, originalKey);
 
     let updatedList: any[] = [];
     let savedSiteObj: any = null;
@@ -478,8 +547,8 @@ export const OngoingSiteTransfer: React.FC = () => {
         name: cleanKey,
         category,
         siteName: siteTitle,
-        location: primaryLoc || existing?.location || 'Ainapur Site',
-        locations: mergedLocs.length > 0 ? mergedLocs : [primaryLoc || existing?.location || 'Ainapur Site'],
+        location: mergedLocs[0] || primaryLoc,
+        locations: mergedLocs,
         supervisor: supervisor.trim() || 'adminbilgi',
         phone: cleanPhone,
         phoneNumber: cleanPhone,
@@ -516,8 +585,8 @@ export const OngoingSiteTransfer: React.FC = () => {
         category,
         name: cleanKey,
         siteName: siteTitle,
-        location: primaryLoc || existingMatch?.location || (category === 'Road' ? 'Highway Corridor' : 'Ainapur Site'),
-        locations: mergedLocs.length > 0 ? mergedLocs : [primaryLoc || existingMatch?.location || (category === 'Road' ? 'Highway Corridor' : 'Ainapur Site')],
+        location: mergedLocs[0] || primaryLoc,
+        locations: mergedLocs,
         supervisor: supervisor.trim() || 'adminbilgi',
         phone: cleanPhone,
         phoneNumber: cleanPhone,
@@ -549,6 +618,7 @@ export const OngoingSiteTransfer: React.FC = () => {
     }
 
     setIsModalOpen(false);
+    setNewLocationInput('');
     setEditingOriginalKey(null);
     editingOriginalKeyRef.current = null;
 
@@ -966,23 +1036,62 @@ export const OngoingSiteTransfer: React.FC = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder={category === 'Road' ? 'e.g. Tikota Road / Highway Corridor' : 'e.g. Ainapur Site'}
+                    placeholder={category === 'Road' ? 'e.g. Tikota Road / Highway Corridor' : 'e.g. Sukoon Layout'}
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
                     className="w-full bg-white border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 text-xs font-sans"
                   />
                 </div>
+
                 <div>
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                    OTHER CLIENT SITES / LOCATIONS (COMMA SEPARATED)
+                    ADD SECOND / OTHER SITE LOCATION
                   </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Site 2 - Vijayapura, Site 3 - Solapur"
-                    value={additionalLocations}
-                    onChange={(e) => setAdditionalLocations(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 text-xs font-sans"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="e.g. Site 2 - Vijayapura"
+                      value={newLocationInput}
+                      onChange={(e) => setNewLocationInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddExtraLocation();
+                        }
+                      }}
+                      className="flex-1 bg-white border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 text-xs font-sans"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddExtraLocation}
+                      className="px-4 py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition shadow-sm"
+                    >
+                      <Plus className="w-4 h-4 stroke-[3]" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+
+                  {extraLocationsList.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mt-2.5">
+                      {extraLocationsList.map((locItem) => (
+                        <span
+                          key={locItem}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-sans font-semibold"
+                        >
+                          <MapPin className="w-3 h-3 text-emerald-600" />
+                          <span>{locItem}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExtraLocation(locItem)}
+                            className="text-emerald-600 hover:text-rose-600 cursor-pointer"
+                            title="Remove location"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
