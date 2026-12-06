@@ -964,9 +964,9 @@ export const TotalBillPage: React.FC = () => {
                 <div class="totals-row"><span>CGST (9%):</span><span>₹${Math.round(totalCgstAmount).toLocaleString('en-IN')}</span></div>
                 <div class="totals-row"><span>SGST (9%):</span><span>₹${Math.round(totalSgstAmount).toLocaleString('en-IN')}</span></div>
               ` : ''}
+              <div class="totals-row"><span>Total Site Financial Ledger:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>Cleared Amount:</span><span>₹${totalPaidSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>Pending Amount:</span><span>₹${totalPendingSum.toLocaleString('en-IN')}</span></div>
-              <div class="totals-row"><span>TOTAL SITE FINANCIAL LEDGER:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
             </div>
           </div>
 
