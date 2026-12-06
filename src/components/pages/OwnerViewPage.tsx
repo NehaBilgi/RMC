@@ -74,8 +74,6 @@ const BREAKDOWN_LABELS: Record<PnlBreakdownMode, string> = {
 
 const DEFAULT_CEMENT_RATE_PER_KG = 6.8;
 const DEFAULT_GGBS_RATE_PER_KG = 4.2;
-const M3_PER_BRASS = 2.83168;
-const KG_PER_BRASS = 1600 * M3_PER_BRASS;
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'BILGI';
