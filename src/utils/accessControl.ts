@@ -8,6 +8,7 @@ export const PAGE_ACCESS_OPTIONS = [
       { id: 'billing', label: 'Billing' },
       { id: 'total_bill', label: 'Total Bill of Site' },
       { id: 'total_work_done', label: 'Total Work Done' },
+      { id: 'voucher', label: 'Voucher' },
       { id: 'site_tests', label: 'At-Site Tests' },
       { id: 'trips', label: 'Trips' }
     ]
@@ -60,7 +61,7 @@ export const getSessionUser = (): SessionUser | null => {
 export const canViewPage = (user: SessionUser | null | undefined, pageId: string): boolean => {
   if (!user) return false;
   if (isAdminUser(user)) return true;
-  if (pageId === 'user_management') return false; // Admin only
+  if (pageId === 'user_management' || pageId === 'owner_view') return false; // Admin only
   // Existing accounts without a saved page list retain their previous access.
   if (!Array.isArray(user.pageAccess)) return true;
   return user.pageAccess.includes(pageId);
