@@ -24,8 +24,6 @@ export type VoucherCategoryType =
   | 'HAULAGE_MATERIAL'
   | 'OTHER_EXPENSE';
 
-export type VoucherPaymentMode = 'UPI' | 'CASH' | 'BANK' | 'CHEQUE';
-
 export interface VoucherSiteAllocation {
   id: string;
   partyName: string;
@@ -42,7 +40,6 @@ export interface VoucherEntry {
   partyName: string;
   allocations?: VoucherSiteAllocation[];
   amount: number;
-  paymentMode: VoucherPaymentMode;
   referenceNo?: string;
   notes?: string;
   linkedExpenseId?: string;
@@ -150,6 +147,33 @@ const getAllVoucherSiteKeys = (fallbackSiteKey: string): string[] => {
   return Array.from(siteSet).filter(Boolean);
 };
 
+const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  try {
+    const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return parsed.map((item: any, idx: number) => ({
+        id: String(item.id || `VCH-${cleanSite}-${idx}`),
+        voucherNo: String(item.voucherNo || `VCH-${1001 + idx}`),
+        date: String(item.date || ''),
+        siteKey: extractCleanSiteName(item.siteKey || cleanSite),
+        direction: item.direction === 'GIVEN' ? 'GIVEN' : 'RECEIVED',
+        category:
+          (item.category as VoucherCategoryType) ||
+          (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
+        partyName: String(item.partyName || ''),
+        allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
+        amount: Math.max(0, Number(item.amount) || 0),
+        referenceNo: item.referenceNo ? String(item.referenceNo) : '',
+        notes: item.notes ? String(item.notes) : '',
+        linkedExpenseId: item.linkedExpenseId ? String(item.linkedExpenseId) : undefined,
+      }));
+    }
+  } catch {}
+  return [];
+};
+
 const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] => {
   const siteKeys = getAllVoucherSiteKeys(fallbackSiteKey);
   const map = new Map<string, WorkDoneClientOption>();
@@ -194,10 +218,38 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
     });
   });
 
-  // Hide sites/clients where both balance due and amount paid are zero
+  // Subtract already-logged RECEIVED vouchers so completed/full-paid sites are not shown again
+  siteKeys.forEach((sKey) => {
+    const vouchers = readVouchersForSite(sKey);
+    vouchers.forEach((v) => {
+      if (v.direction !== 'RECEIVED') return;
+      const lines =
+        Array.isArray(v.allocations) && v.allocations.length > 0
+          ? v.allocations
+          : [{ partyName: v.partyName || sKey, amount: v.amount }];
+
+      lines.forEach((ln) => {
+        const amt = Math.max(0, Number(ln.amount) || 0);
+        if (amt <= 0) return;
+        const targetLabel = String(ln.partyName || v.partyName || sKey).trim().toUpperCase();
+        const matchKey = Array.from(map.keys()).find(
+          (k) =>
+            k === targetLabel ||
+            map.get(k)?.siteKey.toUpperCase() === targetLabel
+        );
+        if (matchKey) {
+          const item = map.get(matchKey)!;
+          item.amountPaid += amt;
+          item.balanceDue = Math.max(0, item.balanceDue - amt);
+        }
+      });
+    });
+  });
+
+  // Once full payment is done (balanceDue <= 0), do not show it again
   return Array.from(map.values())
-    .filter((c) => c.balanceDue > 0 || c.amountPaid > 0)
-    .sort((a, b) => b.balanceDue - a.balanceDue || b.amountPaid - a.amountPaid);
+    .filter((c) => c.balanceDue > 0)
+    .sort((a, b) => b.balanceDue - a.balanceDue);
 };
 
 export const VoucherPage: React.FC = () => {
@@ -241,7 +293,6 @@ export const VoucherPage: React.FC = () => {
   const [receivedRows, setReceivedRows] = useState<ReceivedLineDraft[]>([
     { id: 'ROW-1', partyName: '', amount: '' },
   ]);
-  const [vMode, setVMode] = useState<VoucherPaymentMode>('UPI');
   const [vRefNo, setVRefNo] = useState<string>('');
   const [vNotes, setVNotes] = useState<string>('');
 
@@ -284,8 +335,7 @@ export const VoucherPage: React.FC = () => {
     if (!clean) return '';
     const found = workDoneClients.find((c) => c.clientName.toLowerCase() === clean);
     if (!found) return '';
-    const suggested = found.balanceDue > 0 ? found.balanceDue : found.amountPaid;
-    return suggested > 0 ? String(Math.round(suggested)) : '';
+    return found.balanceDue > 0 ? String(Math.round(found.balanceDue)) : '';
   };
 
   const handleReceivedRowPickClient = (rowId: string, chosenClient: string) => {
@@ -326,34 +376,6 @@ export const VoucherPage: React.FC = () => {
     [receivedRows]
   );
 
-  const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    try {
-      const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) {
-        return parsed.map((item: any, idx: number) => ({
-          id: String(item.id || `VCH-${cleanSite}-${idx}`),
-          voucherNo: String(item.voucherNo || `VCH-${1001 + idx}`),
-          date: String(item.date || ''),
-          siteKey: extractCleanSiteName(item.siteKey || cleanSite),
-          direction: item.direction === 'GIVEN' ? 'GIVEN' : 'RECEIVED',
-          category:
-            (item.category as VoucherCategoryType) ||
-            (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
-          partyName: String(item.partyName || ''),
-          allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
-          amount: Math.max(0, Number(item.amount) || 0),
-          paymentMode: (item.paymentMode as VoucherPaymentMode) || 'UPI',
-          referenceNo: item.referenceNo ? String(item.referenceNo) : '',
-          notes: item.notes ? String(item.notes) : '',
-          linkedExpenseId: item.linkedExpenseId ? String(item.linkedExpenseId) : undefined,
-        }));
-      }
-    } catch {}
-    return [];
-  };
-
   const writeVouchersForSite = (siteKey: string, list: VoucherEntry[]) => {
     const cleanSite = extractCleanSiteName(siteKey);
     cloudStorage.runWithoutCloudQueue(() => {
@@ -387,7 +409,7 @@ export const VoucherPage: React.FC = () => {
         category: mapVoucherCategoryToOwnerExpense(voucher.category),
         title: voucher.partyName || VOUCHER_CATEGORY_LABELS[voucher.category],
         amount: Math.round(voucher.amount),
-        paymentMode: voucher.paymentMode === 'CHEQUE' ? 'BANK' : voucher.paymentMode,
+        paymentMode: 'UPI',
         notes: voucher.notes || voucher.referenceNo || `Voucher ${voucher.voucherNo}`,
       };
 
@@ -408,7 +430,6 @@ export const VoucherPage: React.FC = () => {
       presetCategory || (direction === 'RECEIVED' ? 'CLIENT_PAYMENT' : 'STAFF_LABOUR')
     );
     setVDate(new Date().toISOString().split('T')[0]);
-    setVMode('UPI');
     setVRefNo('');
     setVNotes('');
     setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: '', amount: '' }]);
@@ -442,7 +463,6 @@ export const VoucherPage: React.FC = () => {
         },
       ]);
     }
-    setVMode(entry.paymentMode || 'UPI');
     setVRefNo(entry.referenceNo || '');
     setVNotes(entry.notes || '');
     setIsModalOpen(true);
@@ -512,7 +532,6 @@ export const VoucherPage: React.FC = () => {
             amount: Math.round(l.amount),
           })),
           amount: Math.round(totalForSite),
-          paymentMode: vMode,
           referenceNo: vRefNo.trim(),
           notes: vNotes.trim(),
         };
@@ -547,7 +566,6 @@ export const VoucherPage: React.FC = () => {
       category: vCategory,
       partyName: vPartyName.trim() || VOUCHER_CATEGORY_LABELS[vCategory],
       amount: Math.round(numericAmt),
-      paymentMode: vMode,
       referenceNo: vRefNo.trim(),
       notes: vNotes.trim(),
       linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
@@ -644,7 +662,6 @@ export const VoucherPage: React.FC = () => {
             <td>${v.direction === 'RECEIVED' ? 'Payment Received' : 'Payment Given'}</td>
             <td>${VOUCHER_CATEGORY_LABELS[v.category]}</td>
             <td><strong>${v.partyName}</strong>${v.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${v.notes}</span>` : ''}</td>
-            <td>${v.paymentMode}</td>
             <td class="right"><strong>₹${v.amount.toLocaleString('en-IN')}</strong></td>
           </tr>
         `
@@ -678,11 +695,10 @@ export const VoucherPage: React.FC = () => {
                 <th>Type</th>
                 <th>Category</th>
                 <th>Party / Details</th>
-                <th>Mode</th>
                 <th class="right">Amount (₹)</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
+            <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
           </table>
           <script>window.print();</script>
         </body>
@@ -895,7 +911,6 @@ export const VoucherPage: React.FC = () => {
                 <th className="py-3.5 px-5">Type</th>
                 <th className="py-3.5 px-5">Category</th>
                 <th className="py-3.5 px-5">Party / Details</th>
-                <th className="py-3.5 px-5">Mode</th>
                 <th className="py-3.5 px-5 text-right">Amount (₹)</th>
                 <th className="py-3.5 px-5 text-right">Actions</th>
               </tr>
@@ -903,7 +918,7 @@ export const VoucherPage: React.FC = () => {
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
               {voucherSummary.filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-500 font-sans">
+                  <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
                     No vouchers logged yet. Click “+ Payment Received”, “+ Pay Staff”, or “+ Diesel / Expense” to log one.
                   </td>
                 </tr>
@@ -942,7 +957,6 @@ export const VoucherPage: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="py-3.5 px-5 text-slate-400">{v.paymentMode}</td>
                       <td
                         className={`py-3.5 px-5 text-right font-black ${
                           isReceived ? 'text-emerald-400' : 'text-rose-400'
@@ -1083,7 +1097,7 @@ export const VoucherPage: React.FC = () => {
                         Received From (Client / Party) & Amount *
                       </label>
                       <span className="text-[11px] font-mono text-slate-400">
-                        {workDoneClients.length} active site(s)
+                        {workDoneClients.length} pending site(s)
                       </span>
                     </div>
                     <button
@@ -1131,7 +1145,7 @@ export const VoucherPage: React.FC = () => {
                             <option value="">-- Choose Client / Site from Total Work Done --</option>
                             {workDoneClients.map((c) => (
                               <option key={c.clientName} value={c.clientName}>
-                                {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} | Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')}
+                                {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')}
                               </option>
                             ))}
                           </select>
@@ -1210,21 +1224,7 @@ export const VoucherPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Payment Mode</label>
-                  <select
-                    value={vMode}
-                    onChange={(e) => setVMode(e.target.value as VoucherPaymentMode)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
-                  >
-                    <option value="UPI">UPI</option>
-                    <option value="CASH">Cash</option>
-                    <option value="BANK">Bank Transfer</option>
-                    <option value="CHEQUE">Cheque</option>
-                  </select>
-                </div>
-
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1.5 text-xs">Reference / Bill No</label>
                   <input
