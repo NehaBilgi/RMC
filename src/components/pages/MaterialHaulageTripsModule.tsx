@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
+import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
 
 export interface HaulageTripRecord {
   id: string;
@@ -74,18 +75,6 @@ const DEFAULT_RAW_MATERIAL_RATES: RawMaterialBrassCatalogItem[] = [
   { id: 'RM-20MM', name: '20MM', rate: 1800, unit: 'Brass' },
   { id: 'RM-10MM', name: '10MM', rate: 1800, unit: 'Brass' },
 ];
-
-const DEFAULT_GRADE_MASS_PER_M3: Record<string, { mSandKg: number; agg20Kg: number; agg10Kg: number }> = {
-  M10: { mSandKg: 1057, agg20Kg: 597, agg10Kg: 398 },
-  M15: { mSandKg: 1034, agg20Kg: 584, agg10Kg: 390 },
-  M20: { mSandKg: 1005, agg20Kg: 567, agg10Kg: 379 },
-  M25: { mSandKg: 970, agg20Kg: 680, agg10Kg: 430 },
-  M30: { mSandKg: 956, agg20Kg: 541, agg10Kg: 360 },
-  M35: { mSandKg: 946, agg20Kg: 535, agg10Kg: 356 },
-  M40: { mSandKg: 936, agg20Kg: 529, agg10Kg: 352 },
-  M45: { mSandKg: 928, agg20Kg: 524, agg10Kg: 349 },
-  M50: { mSandKg: 921, agg20Kg: 520, agg10Kg: 346 },
-};
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'MBBILGI';
@@ -168,33 +157,33 @@ const lookupCatalogRateForMaterial = (
   const upperName = String(materialName || '').toUpperCase();
 
   const exactMatch = catalog.find(
-    (m) =>
-      m.name.toUpperCase() === upperName ||
-      m.id.toUpperCase() === upperName
+    (m) => m.name.toUpperCase() === upperName || m.id.toUpperCase() === upperName
   );
   if (exactMatch && exactMatch.rate > 0) return exactMatch.rate;
 
   if (kind === 'SAND' || upperName.includes('SAND')) {
-    const sandItem = catalog.find((m) =>
-      m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
+    const sandItem = catalog.find(
+      (m) => m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
     );
     return sandItem && sandItem.rate > 0 ? sandItem.rate : 3700;
   }
 
   if (kind === 'AGG20' || upperName.includes('20MM') || upperName.includes('20 MM')) {
-    const agg20Item = catalog.find((m) =>
-      m.name.toUpperCase().includes('20MM') ||
-      m.name.toUpperCase().includes('20 MM') ||
-      m.id.toUpperCase().includes('20MM')
+    const agg20Item = catalog.find(
+      (m) =>
+        m.name.toUpperCase().includes('20MM') ||
+        m.name.toUpperCase().includes('20 MM') ||
+        m.id.toUpperCase().includes('20MM')
     );
     if (agg20Item && agg20Item.rate > 0) return agg20Item.rate;
   }
 
   if (kind === 'AGG10' || upperName.includes('10MM') || upperName.includes('10 MM')) {
-    const agg10Item = catalog.find((m) =>
-      m.name.toUpperCase().includes('10MM') ||
-      m.name.toUpperCase().includes('10 MM') ||
-      m.id.toUpperCase().includes('10MM')
+    const agg10Item = catalog.find(
+      (m) =>
+        m.name.toUpperCase().includes('10MM') ||
+        m.name.toUpperCase().includes('10 MM') ||
+        m.id.toUpperCase().includes('10MM')
     );
     if (agg10Item && agg10Item.rate > 0) return agg10Item.rate;
   }
@@ -203,7 +192,63 @@ const lookupCatalogRateForMaterial = (
   return genericAgg && genericAgg.rate > 0 ? genericAgg.rate : 1800;
 };
 
-const readStoredHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
+const resolveMixDesignMassPerM3 = (
+  siteKey: string,
+  gradeRaw?: string
+): { sandRateKg: number; a20RateKg: number; a10RateKg: number } => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const gKey = String(gradeRaw || 'M25').substring(0, 3).toUpperCase();
+  const qaDefault = BILGI_QA_REV2_GGBS[gKey] || BILGI_QA_REV2_GGBS['M25'];
+
+  let sandRateKg = qaDefault.mSandKg;
+  let a20RateKg = qaDefault.agg20mmKg;
+  let a10RateKg = qaDefault.agg10mmKg;
+
+  const mixKeys = [
+    `concrete360_mixes_${cleanSite}_GGBS`,
+    `concrete360_mixes_${cleanSite}`,
+    `concrete360_mix_designs_${cleanSite}`,
+    'concrete360_mix_designs',
+  ];
+
+  for (const k of mixKeys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      const entry =
+        parsed?.[gKey] ||
+        parsed?.[gKey.toLowerCase()] ||
+        (Array.isArray(parsed)
+          ? parsed.find(
+              (item: any) =>
+                String(item?.grade || item?.mixGrade || item?.id || '').toUpperCase() === gKey
+            )
+          : null);
+
+      if (entry && typeof entry === 'object') {
+        const sVal = Number(
+          entry.mSandKg ?? entry.mSand ?? entry.fineAggregateKg ?? entry.sandKg
+        );
+        const a20Val = Number(
+          entry.agg20mmKg ?? entry.agg20Kg ?? entry.coarse20Kg ?? entry.agg20
+        );
+        const a10Val = Number(
+          entry.agg10mmKg ?? entry.agg10Kg ?? entry.coarse10Kg ?? entry.agg10
+        );
+
+        if (Number.isFinite(sVal) && sVal > 0) sandRateKg = sVal;
+        if (Number.isFinite(a20Val) && a20Val > 0) a20RateKg = a20Val;
+        if (Number.isFinite(a10Val) && a10Val > 0) a10RateKg = a10Val;
+        break;
+      }
+    } catch {}
+  }
+
+  return { sandRateKg, a20RateKg, a10RateKg };
+};
+
+const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
   const cleanSite = extractCleanSiteName(siteKey);
   try {
     const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
@@ -212,13 +257,23 @@ const readStoredHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((t) => extractCleanSiteName(t.siteName || t.site_name || cleanSite) === cleanSite)
+      .filter((t) => {
+        const idStr = String(t?.id || '');
+        const fromStr = String(t?.purchasedFrom || '').toUpperCase();
+        return (
+          !idStr.startsWith('BILL-') &&
+          !idStr.startsWith('AUTO-REPORT-') &&
+          !idStr.startsWith('DAY-') &&
+          fromStr !== 'DAILY TOTAL'
+        );
+      })
       .map((t: any, idx: number) => ({
-        id: String(t.id || `TRIP-${cleanSite}-${idx}`),
+        id: String(t.id || `MANUAL-${cleanSite}-${idx}`),
         tripDate: normalizeIsoDate(t.tripDate || t.trip_date || t.date || ''),
         siteName: cleanSite,
         vehicleNumber: String(t.vehicleNumber || t.vehicle_number || 'BRASS-HAULAGE'),
         materialName: String(t.materialName || t.material_name || 'M-SAND'),
-        purchasedFrom: String(t.purchasedFrom || t.purchased_from || 'RAW MATERIAL CATALOG'),
+        purchasedFrom: String(t.purchasedFrom || t.purchased_from || 'MANUAL ENTRY'),
         dayTrips: Math.max(0, Number(t.dayTrips ?? t.day_trips ?? 1) || 0),
         brassPerTrip: Math.max(0, Number(t.brassPerTrip ?? t.brass_per_trip ?? 0) || 0),
         ratePerBrass: Math.max(0, Number(t.ratePerBrass ?? t.rate_per_brass ?? 0) || 0),
@@ -237,98 +292,41 @@ const writeStoredHaulageTrips = (siteKey: string, list: HaulageTripRecord[]) => 
   });
 };
 
-// Combines multiple records for the same (tripDate, materialName) into one total row for that day
-const aggregateTripsByDayAndMaterial = (
-  siteKey: string,
-  records: HaulageTripRecord[]
-): HaulageTripRecord[] => {
+const loadSiteInvoices = (siteKey: string): any[] => {
   const cleanSite = extractCleanSiteName(siteKey);
-  const grouped = new Map<
-    string,
-    {
-      id: string;
-      tripDate: string;
-      siteName: string;
-      vehicleNumber: string;
-      materialName: string;
-      purchasedFrom: string;
-      totalTrips: number;
-      totalBrass: number;
-      ratePerBrass: number;
-    }
-  >();
+  const invKeys = [
+    `concrete360_site_invoices_${cleanSite}`,
+    `concrete360_invoices_${cleanSite}`,
+  ];
+  const seenIds = new Set<string>();
+  const list: any[] = [];
 
-  for (const t of records) {
-    const dateIso = normalizeIsoDate(t.tripDate) || new Date().toISOString().split('T')[0];
-    const matKey = String(t.materialName || 'M-SAND').trim().toUpperCase();
-    const bucketKey = `${dateIso}__${matKey}`;
-    const tr = Math.max(0, Number(t.dayTrips) || 0);
-    const brass = tr * (Math.max(0, Number(t.brassPerTrip) || 0));
-    const rate = Math.max(0, Number(t.ratePerBrass) || 0);
-
-    const existing = grouped.get(bucketKey);
-    if (!existing) {
-      grouped.set(bucketKey, {
-        id: `DAY-${cleanSite}-${dateIso}-${matKey.replace(/[^A-Z0-9]/g, '_')}`,
-        tripDate: dateIso,
-        siteName: cleanSite,
-        vehicleNumber: t.vehicleNumber || 'BRASS-HAULAGE',
-        materialName: t.materialName.trim() || matKey,
-        purchasedFrom: 'DAILY TOTAL',
-        totalTrips: tr > 0 ? tr : 1,
-        totalBrass: Number(brass.toFixed(2)),
-        ratePerBrass: rate,
+  for (const k of invKeys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      parsed.forEach((inv: any, idx: number) => {
+        const keyId = String(inv?.id || inv?.invoiceNo || `INV-${idx}`);
+        if (!seenIds.has(keyId)) {
+          seenIds.add(keyId);
+          list.push(inv);
+        }
       });
-    } else {
-      existing.totalTrips += tr > 0 ? tr : 1;
-      existing.totalBrass = Number((existing.totalBrass + brass).toFixed(2));
-      if (rate > 0) existing.ratePerBrass = rate;
-    }
+    } catch {}
   }
 
-  return Array.from(grouped.values()).map((g) => ({
-    id: g.id,
-    tripDate: g.tripDate,
-    siteName: g.siteName,
-    vehicleNumber: g.vehicleNumber,
-    materialName: g.materialName,
-    purchasedFrom: g.purchasedFrom,
-    dayTrips: g.totalTrips,
-    brassPerTrip: g.totalBrass,
-    ratePerBrass: g.ratePerBrass,
-    totalAmount: Math.round(g.totalBrass * g.ratePerBrass),
-  }));
+  return list;
 };
 
-export const syncHaulageTripsFromBill = async (
+// Computes one combined row per (tripDate, materialName) directly from Mix Design kg/m³ -> Brass
+export const computeDailyBrassTripsFromMixDesign = (
   siteKey: string,
-  bill: {
-    id: string;
-    invoiceNo?: string;
-    date: string;
-    vehicleNo?: string;
-    mixGrade?: string;
-    volumeM3: number;
-  }
-) => {
+  manualRecords: HaulageTripRecord[] = []
+): HaulageTripRecord[] => {
   const cleanSite = extractCleanSiteName(siteKey);
-  const vol = Number(bill.volumeM3) || 0;
-  if (!cleanSite || !bill.id) return;
-
   const catalog = loadRawMaterialsCatalog(cleanSite);
-  const gradeKey = String(bill.mixGrade || 'M25').substring(0, 3).toUpperCase();
-  const base = DEFAULT_GRADE_MASS_PER_M3[gradeKey] || DEFAULT_GRADE_MASS_PER_M3['M25'];
-
-  let customMixMap: Record<string, any> = {};
-  try {
-    const mRaw = localStorage.getItem(`concrete360_mixes_${cleanSite}_GGBS`);
-    if (mRaw) customMixMap = JSON.parse(mRaw) || {};
-  } catch {}
-  const custom = customMixMap[gradeKey] || {};
-
-  const sandRateKg = Number(custom.mSandKg ?? custom.fineAggregateKg ?? base.mSandKg) || base.mSandKg;
-  const a20RateKg = Number(custom.agg20mmKg ?? custom.coarse20Kg ?? base.agg20Kg) || base.agg20Kg;
-  const a10RateKg = Number(custom.agg10mmKg ?? custom.coarse10Kg ?? base.agg10Kg) || base.agg10Kg;
 
   const sandCatalogItem = catalog.find(
     (m) => m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
@@ -346,263 +344,149 @@ export const syncHaulageTripsFromBill = async (
       m.id.toUpperCase().includes('10MM')
   );
 
-  const specs = [
+  const sandMatName = sandCatalogItem?.name || 'M-SAND';
+  const agg20MatName = agg20CatalogItem?.name || '20MM';
+  const agg10MatName = agg10CatalogItem?.name || '10MM';
+
+  const sandRateBrass = lookupCatalogRateForMaterial(catalog, sandMatName, 'SAND');
+  const agg20RateBrass = lookupCatalogRateForMaterial(catalog, agg20MatName, 'AGG20');
+  const agg10RateBrass = lookupCatalogRateForMaterial(catalog, agg10MatName, 'AGG10');
+
+  const dayMap = new Map<
+    string,
     {
-      suffix: 'SAND',
-      materialName: sandCatalogItem?.name || 'M-SAND',
-      brass: Number(((vol * sandRateKg) / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, sandCatalogItem?.name || 'M-SAND', 'SAND'),
-    },
-    {
-      suffix: '20MM',
-      materialName: agg20CatalogItem?.name || '20MM',
-      brass: Number(((vol * a20RateKg) / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg20CatalogItem?.name || '20MM', 'AGG20'),
-    },
-    {
-      suffix: '10MM',
-      materialName: agg10CatalogItem?.name || '10MM',
-      brass: Number(((vol * a10RateKg) / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg10CatalogItem?.name || '10MM', 'AGG10'),
-    },
-  ];
+      id: string;
+      tripDate: string;
+      siteName: string;
+      vehicleNumber: string;
+      materialName: string;
+      purchasedFrom: string;
+      tripsCount: number;
+      totalBrass: number;
+      ratePerBrass: number;
+    }
+  >();
 
-  const existingTrips = readStoredHaulageTrips(cleanSite);
-  const withoutBillRecords = existingTrips.filter(
-    (t) => !(t.id && String(t.id).startsWith(`BILL-${bill.id}-`))
-  );
+  const addDayEntry = (
+    dateRaw: string,
+    matName: string,
+    rate: number,
+    tripsDelta: number,
+    brassDelta: number,
+    vehicleNo = 'BRASS-HAULAGE'
+  ) => {
+    const dateIso = normalizeIsoDate(dateRaw) || new Date().toISOString().split('T')[0];
+    const cleanMat = String(matName || 'M-SAND').trim();
+    const matUpper = cleanMat.toUpperCase();
+    const key = `${dateIso}__${matUpper}`;
 
-  const billDateIso = normalizeIsoDate(bill.date);
-  const generatedRecords: HaulageTripRecord[] =
-    vol > 0
-      ? specs.map((s) => ({
-          id: `BILL-${bill.id}-${s.suffix}`,
-          tripDate: billDateIso,
-          siteName: cleanSite,
-          vehicleNumber: 'BRASS-HAULAGE',
-          materialName: s.materialName,
-          purchasedFrom: `BILL ${bill.invoiceNo || bill.id}`,
-          dayTrips: 1,
-          brassPerTrip: s.brass,
-          ratePerBrass: s.ratePerBrass,
-          totalAmount: Math.round(s.brass * s.ratePerBrass),
-        }))
-      : [];
+    const existing = dayMap.get(key);
+    if (!existing) {
+      dayMap.set(key, {
+        id: `DAY-${cleanSite}-${dateIso}-${matUpper.replace(/[^A-Z0-9]/g, '_')}`,
+        tripDate: dateIso,
+        siteName: cleanSite,
+        vehicleNumber: vehicleNo,
+        materialName: cleanMat,
+        purchasedFrom: 'MIX DESIGN (BRASS)',
+        tripsCount: Math.max(0, tripsDelta),
+        totalBrass: Math.max(0, brassDelta),
+        ratePerBrass: rate,
+      });
+    } else {
+      existing.tripsCount += Math.max(0, tripsDelta);
+      existing.totalBrass += Math.max(0, brassDelta);
+      if (rate > 0) existing.ratePerBrass = rate;
+    }
+  };
 
-  const mergedTrips = aggregateTripsByDayAndMaterial(cleanSite, [
-    ...generatedRecords,
-    ...withoutBillRecords,
-  ]);
-  writeStoredHaulageTrips(cleanSite, mergedTrips);
+  const invoices = loadSiteInvoices(cleanSite);
+  for (const inv of invoices) {
+    const vol = Number(inv?.volumeM3 ?? inv?.volume ?? 0) || 0;
+    if (vol <= 0) continue;
 
-  window.dispatchEvent(new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } }));
+    const invDate = String(inv?.date || inv?.tripDate || new Date().toISOString().split('T')[0]);
+    const { sandRateKg, a20RateKg, a10RateKg } = resolveMixDesignMassPerM3(
+      cleanSite,
+      inv?.mixGrade || inv?.grade || 'M25'
+    );
 
-  if (supabase) {
-    try {
-      for (const rec of mergedTrips) {
-        await (supabase as any)
-          .from('haulage_trips')
-          .upsert(
-            {
-              id: rec.id,
-              site_name: cleanSite,
-              trip_date: rec.tripDate,
-              vehicle_number: rec.vehicleNumber,
-              material_name: rec.materialName,
-              purchased_from: rec.purchasedFrom,
-              day_trips: rec.dayTrips,
-              brass_per_trip: rec.brassPerTrip,
-              rate_per_brass: rec.ratePerBrass,
-              total_amount: rec.totalAmount,
-              raw_data: rec,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'id' }
-          );
-      }
-    } catch {}
+    const sandBrass = (vol * sandRateKg) / KG_PER_BRASS;
+    const agg20Brass = (vol * a20RateKg) / KG_PER_BRASS;
+    const agg10Brass = (vol * a10RateKg) / KG_PER_BRASS;
+
+    if (sandBrass > 0) addDayEntry(invDate, sandMatName, sandRateBrass, 1, sandBrass);
+    if (agg20Brass > 0) addDayEntry(invDate, agg20MatName, agg20RateBrass, 1, agg20Brass);
+    if (agg10Brass > 0) addDayEntry(invDate, agg10MatName, agg10RateBrass, 1, agg10Brass);
   }
+
+  for (const m of manualRecords) {
+    const tr = Math.max(0, Number(m.dayTrips) || 0);
+    const bpt = Math.max(0, Number(m.brassPerTrip) || 0);
+    const rate =
+      Number(m.ratePerBrass) > 0
+        ? Number(m.ratePerBrass)
+        : lookupCatalogRateForMaterial(catalog, m.materialName, 'ANY');
+    addDayEntry(
+      m.tripDate,
+      m.materialName,
+      rate,
+      tr,
+      tr * bpt,
+      m.vehicleNumber || 'BRASS-HAULAGE'
+    );
+  }
+
+  return Array.from(dayMap.values())
+    .map((item) => {
+      const roundedBrass = Number(item.totalBrass.toFixed(2));
+      return {
+        id: item.id,
+        tripDate: item.tripDate,
+        siteName: item.siteName,
+        vehicleNumber: item.vehicleNumber,
+        materialName: item.materialName,
+        purchasedFrom: item.purchasedFrom,
+        dayTrips: item.tripsCount,
+        brassPerTrip: roundedBrass,
+        ratePerBrass: item.ratePerBrass,
+        totalAmount: Math.round(roundedBrass * item.ratePerBrass),
+      };
+    })
+    .sort((a, b) => b.tripDate.localeCompare(a.tripDate));
 };
 
-export const syncAllSiteInvoicesToHaulageTrips = async (
+export const syncHaulageTripsFromBill = async (
+  siteKey: string,
+  _bill?: {
+    id: string;
+    invoiceNo?: string;
+    date: string;
+    vehicleNo?: string;
+    mixGrade?: string;
+    volumeM3: number;
+  }
+) => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  if (!cleanSite) return;
+
+  const manual = readManualHaulageTrips(cleanSite);
+  const computed = computeDailyBrassTripsFromMixDesign(cleanSite, manual);
+  writeStoredHaulageTrips(cleanSite, computed);
+
+  window.dispatchEvent(
+    new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } })
+  );
+};
+
+export const autoSyncSiteReportBrassTrips = async (
   siteKey: string
 ): Promise<HaulageTripRecord[]> => {
   const cleanSite = extractCleanSiteName(siteKey);
-  const invKeys = [
-    `concrete360_site_invoices_${cleanSite}`,
-    `concrete360_invoices_${cleanSite}`,
-  ];
-
-  const invoiceList: any[] = [];
-  for (const k of invKeys) {
-    try {
-      const raw = localStorage.getItem(k);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        invoiceList.push(...parsed);
-      }
-    } catch {}
-  }
-
-  for (const inv of invoiceList) {
-    const vol = Number(inv?.volumeM3 ?? inv?.volume ?? 0) || 0;
-    const invId = String(inv?.id || inv?.invoiceNo || '').trim();
-    if (!invId || vol <= 0) continue;
-
-    await syncHaulageTripsFromBill(cleanSite, {
-      id: invId,
-      invoiceNo: inv.invoiceNo || inv.billNo || invId,
-      date: normalizeIsoDate(
-        String(inv.date || inv.tripDate || new Date().toISOString().split('T')[0])
-      ),
-      vehicleNo: inv.vehicleNo || inv.vehicleNumber,
-      mixGrade: inv.mixGrade || inv.grade || 'M25',
-      volumeM3: vol,
-    });
-  }
-
-  const aggregated = aggregateTripsByDayAndMaterial(cleanSite, readStoredHaulageTrips(cleanSite));
-  writeStoredHaulageTrips(cleanSite, aggregated);
-  return aggregated;
-};
-
-export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<HaulageTripRecord[]> => {
-  const cleanSite = extractCleanSiteName(siteKey);
-  const existingTrips = readStoredHaulageTrips(cleanSite);
-
-  const catalog = loadRawMaterialsCatalog(cleanSite);
-  let customMixMap: Record<string, any> = {};
-  try {
-    const mRaw = localStorage.getItem(`concrete360_mixes_${cleanSite}_GGBS`);
-    if (mRaw) customMixMap = JSON.parse(mRaw) || {};
-  } catch {}
-
-  const getGradeMassRates = (gradeRaw?: string) => {
-    const gKey = String(gradeRaw || 'M25').substring(0, 3).toUpperCase();
-    const base = DEFAULT_GRADE_MASS_PER_M3[gKey] || DEFAULT_GRADE_MASS_PER_M3['M25'];
-    const custom = customMixMap[gKey] || {};
-    return {
-      sandRateKg: Number(custom.mSandKg ?? custom.fineAggregateKg ?? base.mSandKg) || base.mSandKg,
-      a20RateKg: Number(custom.agg20mmKg ?? custom.coarse20Kg ?? base.agg20Kg) || base.agg20Kg,
-      a10RateKg: Number(custom.agg10mmKg ?? custom.coarse10Kg ?? base.agg10Kg) || base.agg10Kg,
-    };
-  };
-
-  let mSandKg = 0;
-  let agg20Kg = 0;
-  let agg10Kg = 0;
-  let latestDate = new Date().toISOString().split('T')[0];
-
-  try {
-    const measurementKeys = [
-      `concrete360_advanced_measurements_${cleanSite}`,
-      `concrete360_site_inventory_${cleanSite}`,
-      `siteInventory_${cleanSite}`,
-      `concrete360_measurements_${cleanSite}`,
-    ];
-    let foundMeasurementList = false;
-    for (const k of measurementKeys) {
-      const raw = localStorage.getItem(k);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      const arr = Array.isArray(parsed) ? parsed : (parsed?.elements || parsed?.items || parsed?.works || []);
-      if (Array.isArray(arr) && arr.length > 0) {
-        foundMeasurementList = true;
-        arr.forEach((item: any) => {
-          const vol = Number(item.grossVolumeM3 ?? item.totalVolumeM3 ?? item.volumeM3) || 0;
-          if (vol > 0) {
-            const rates = getGradeMassRates(item.mixGrade || item.grade);
-            mSandKg += vol * rates.sandRateKg;
-            agg20Kg += vol * rates.a20RateKg;
-            agg10Kg += vol * rates.a10RateKg;
-          }
-          if (item.date) latestDate = normalizeIsoDate(String(item.date));
-        });
-        break;
-      }
-    }
-
-    if (!foundMeasurementList) {
-      const batchRaw = localStorage.getItem(`concrete360_manual_batch_reports_${cleanSite}`);
-      if (batchRaw) {
-        const bArr = JSON.parse(batchRaw);
-        if (Array.isArray(bArr) && bArr.length > 0) {
-          bArr.forEach((b: any) => {
-            const vol = Number(b.volumeM3) || 0;
-            if (vol > 0) {
-              const rates = getGradeMassRates(b.mixGrade || b.grade);
-              mSandKg += vol * rates.sandRateKg;
-              agg20Kg += vol * rates.a20RateKg;
-              agg10Kg += vol * rates.a10RateKg;
-            }
-            if (b.date) latestDate = normalizeIsoDate(String(b.date));
-          });
-        }
-      }
-    }
-  } catch {}
-
-  const sandCatalogItem = catalog.find((m) =>
-    m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
-  );
-  const agg20CatalogItem = catalog.find((m) =>
-    m.name.toUpperCase().includes('20MM') ||
-    m.name.toUpperCase().includes('20 MM') ||
-    m.id.toUpperCase().includes('20MM')
-  );
-  const agg10CatalogItem = catalog.find((m) =>
-    m.name.toUpperCase().includes('10MM') ||
-    m.name.toUpperCase().includes('10 MM') ||
-    m.id.toUpperCase().includes('10MM')
-  );
-
-  const autoSpecs = [
-    {
-      id: `AUTO-REPORT-${cleanSite}-SAND`,
-      materialName: sandCatalogItem?.name || 'M-SAND',
-      brass: Number((mSandKg / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, sandCatalogItem?.name || 'M-SAND', 'SAND'),
-    },
-    {
-      id: `AUTO-REPORT-${cleanSite}-20MM`,
-      materialName: agg20CatalogItem?.name || '20MM',
-      brass: Number((agg20Kg / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg20CatalogItem?.name || '20MM', 'AGG20'),
-    },
-    {
-      id: `AUTO-REPORT-${cleanSite}-10MM`,
-      materialName: agg10CatalogItem?.name || '10MM',
-      brass: Number((agg10Kg / KG_PER_BRASS).toFixed(2)),
-      ratePerBrass: lookupCatalogRateForMaterial(catalog, agg10CatalogItem?.name || '10MM', 'AGG10'),
-    },
-  ];
-
-  const autoIds = new Set(autoSpecs.map((s) => s.id));
-  const nonAutoTrips = existingTrips.filter((t) => !autoIds.has(String(t.id)));
-
-  const generatedAutoTrips: HaulageTripRecord[] = autoSpecs
-    .filter((s) => s.brass > 0)
-    .map((s) => ({
-      id: s.id,
-      tripDate: latestDate,
-      siteName: cleanSite,
-      vehicleNumber: 'BRASS-HAULAGE',
-      materialName: s.materialName,
-      purchasedFrom: 'AUTO SITE REPORT',
-      dayTrips: 1,
-      brassPerTrip: s.brass,
-      ratePerBrass: s.ratePerBrass,
-      totalAmount: Math.round(s.brass * s.ratePerBrass),
-    }));
-
-  const finalTrips = aggregateTripsByDayAndMaterial(cleanSite, [
-    ...generatedAutoTrips,
-    ...nonAutoTrips,
-  ]);
-  writeStoredHaulageTrips(cleanSite, finalTrips);
-
-  return finalTrips;
+  const manual = readManualHaulageTrips(cleanSite);
+  const computed = computeDailyBrassTripsFromMixDesign(cleanSite, manual);
+  writeStoredHaulageTrips(cleanSite, computed);
+  return computed;
 };
 
 export const MaterialHaulageTripsModule: React.FC = () => {
@@ -651,11 +535,13 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   );
 
   const [trips, setTrips] = useState<HaulageTripRecord[]>(() =>
-    aggregateTripsByDayAndMaterial(getActiveSiteKey(), readStoredHaulageTrips(getActiveSiteKey()))
+    computeDailyBrassTripsFromMixDesign(
+      getActiveSiteKey(),
+      readManualHaulageTrips(getActiveSiteKey())
+    )
   );
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Keep date filters empty by default so trips from any date (including 29-11-2026) remain visible
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
@@ -675,16 +561,14 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     const reloadFromStorage = () => {
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
-      setTrips(aggregateTripsByDayAndMaterial(siteKey, readStoredHaulageTrips(siteKey)));
+      const manual = readManualHaulageTrips(siteKey);
+      const computed = computeDailyBrassTripsFromMixDesign(siteKey, manual);
+      writeStoredHaulageTrips(siteKey, computed);
+      setTrips(computed);
       setRefreshTick((t) => t + 1);
     };
 
-    const siteAtMount = getActiveSiteKey();
     reloadFromStorage();
-
-    void syncAllSiteInvoicesToHaulageTrips(siteAtMount).then((afterBills) => {
-      if (afterBills.length > 0) setTrips(afterBills);
-    });
 
     window.addEventListener('concrete360_site_switched', reloadFromStorage);
     window.addEventListener('concrete360_trips_updated', reloadFromStorage);
@@ -725,8 +609,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   }, [dayTrips, brassPerTrip, ratePerBrass]);
 
   const filtered = useMemo(() => {
-    const dayAggregated = aggregateTripsByDayAndMaterial(currentSiteKey, trips);
-    return dayAggregated.filter((t) => {
+    return trips.filter((t) => {
       if (extractCleanSiteName(t.siteName || currentSiteKey) !== currentSiteKey) return false;
 
       const isoTripDate = normalizeIsoDate(t.tripDate);
@@ -806,9 +689,10 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       return;
     }
     if (window.confirm('Delete this trip record for current site?')) {
-      const updated = trips.filter((t) => t.id !== id);
-      setTrips(updated);
-      writeStoredHaulageTrips(currentSiteKey, updated);
+      const remainingManual = readManualHaulageTrips(currentSiteKey).filter((t) => t.id !== id);
+      const computed = computeDailyBrassTripsFromMixDesign(currentSiteKey, remainingManual);
+      setTrips(computed);
+      writeStoredHaulageTrips(currentSiteKey, computed);
 
       if (supabase) {
         try {
@@ -828,32 +712,31 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       return;
     }
 
-    const dateIso = normalizeIsoDate(tripDate);
-    const matKey = String(materialName || 'M-SAND').trim().toUpperCase();
-    const record: HaulageTripRecord = {
-      id: editingId || `DAY-${currentSiteKey}-${dateIso}-${matKey.replace(/[^A-Z0-9]/g, '_')}`,
-      tripDate: dateIso,
+    const manualRecord: HaulageTripRecord = {
+      id: editingId || `MANUAL-${Date.now().toString().slice(-5)}`,
+      tripDate: normalizeIsoDate(tripDate),
       siteName: currentSiteKey,
       vehicleNumber: vehicleNumber || 'BRASS-HAULAGE',
-      purchasedFrom: 'DAILY TOTAL',
+      purchasedFrom: 'MANUAL ENTRY',
       materialName,
       dayTrips: Number(dayTrips),
       brassPerTrip: Number(brassPerTrip),
       ratePerBrass: Number(ratePerBrass),
-      totalAmount: Math.round(Number(brassPerTrip) * Number(ratePerBrass)),
+      totalAmount: computedTotalAmount,
     };
 
-    const baseList = editingId
-      ? trips.map((t) => (t.id === editingId ? record : t))
-      : [record, ...trips];
+    const existingManual = readManualHaulageTrips(currentSiteKey);
+    const nextManual = editingId
+      ? existingManual.map((t) => (t.id === editingId ? manualRecord : t))
+      : [manualRecord, ...existingManual];
 
-    const updatedTrips = aggregateTripsByDayAndMaterial(currentSiteKey, baseList);
-    setTrips(updatedTrips);
-    writeStoredHaulageTrips(currentSiteKey, updatedTrips);
+    const computed = computeDailyBrassTripsFromMixDesign(currentSiteKey, nextManual);
+    setTrips(computed);
+    writeStoredHaulageTrips(currentSiteKey, computed);
 
     if (supabase) {
       try {
-        for (const rec of updatedTrips) {
+        for (const rec of computed) {
           await (supabase as any)
             .from('haulage_trips')
             .upsert(
