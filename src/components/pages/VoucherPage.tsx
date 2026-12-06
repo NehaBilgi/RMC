@@ -28,6 +28,14 @@ export type VoucherCategoryType =
   | 'HAULAGE_MATERIAL'
   | 'OTHER_EXPENSE';
 
+export type VoucherViewCategoryFilter =
+  | 'ALL'
+  | 'SITE_PAYMENTS'
+  | 'DIESEL'
+  | 'LABOUR_PAYMENT'
+  | 'VEHICLE'
+  | 'OTHER_EXPENSES';
+
 export type RentalBasisType = 'PER_TRIP' | 'ENGAGE';
 
 export interface VoucherSiteAllocation {
@@ -96,12 +104,33 @@ interface RentedDefaultRateConfig {
 }
 
 const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
-  CLIENT_PAYMENT: 'Payment Received (Client)',
-  STAFF_LABOUR: 'Staff / Labour Payment',
+  CLIENT_PAYMENT: 'Site Payments (Client)',
+  STAFF_LABOUR: 'Labour Payment',
   DIESEL: 'Diesel',
-  RENTED_VEHICLE: 'Rented Vehicle (Trip / Engage)',
-  HAULAGE_MATERIAL: 'Haulage / Material',
-  OTHER_EXPENSE: 'Other Expense',
+  RENTED_VEHICLE: 'Vehicle (Rented)',
+  HAULAGE_MATERIAL: 'Other Expenses (Haulage / Material)',
+  OTHER_EXPENSE: 'Other Expenses',
+};
+
+const VIEW_CATEGORY_OPTIONS: Array<{ key: VoucherViewCategoryFilter; label: string }> = [
+  { key: 'ALL', label: 'All Data' },
+  { key: 'SITE_PAYMENTS', label: 'Site Payments' },
+  { key: 'DIESEL', label: 'Diesel' },
+  { key: 'LABOUR_PAYMENT', label: 'Labour Payment' },
+  { key: 'VEHICLE', label: 'Vehicle' },
+  { key: 'OTHER_EXPENSES', label: 'Other Expenses' },
+];
+
+const matchesVoucherCategoryView = (
+  category: VoucherCategoryType,
+  viewFilter: VoucherViewCategoryFilter
+): boolean => {
+  if (viewFilter === 'ALL') return true;
+  if (viewFilter === 'SITE_PAYMENTS') return category === 'CLIENT_PAYMENT';
+  if (viewFilter === 'DIESEL') return category === 'DIESEL';
+  if (viewFilter === 'LABOUR_PAYMENT') return category === 'STAFF_LABOUR';
+  if (viewFilter === 'VEHICLE') return category === 'RENTED_VEHICLE';
+  return category === 'HAULAGE_MATERIAL' || category === 'OTHER_EXPENSE';
 };
 
 const extractCleanSiteName = (name: string): string => {
@@ -485,7 +514,8 @@ export const VoucherPage: React.FC = () => {
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [directionFilter, setDirectionFilter] = useState<'ALL' | VoucherDirectionType>('ALL');
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | VoucherCategoryType>('ALL');
+  const [viewCategoryFilter, setViewCategoryFilter] =
+    useState<VoucherViewCategoryFilter>('ALL');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState<number>(0);
@@ -1317,7 +1347,7 @@ export const VoucherPage: React.FC = () => {
     const filteredRows = collected
       .filter((v) => {
         if (directionFilter !== 'ALL' && v.direction !== directionFilter) return false;
-        if (categoryFilter !== 'ALL' && v.category !== categoryFilter) return false;
+        if (!matchesVoucherCategoryView(v.category, viewCategoryFilter)) return false;
         return true;
       })
       .sort((a, b) => parseComparableDate(b.date) - parseComparableDate(a.date));
@@ -1332,7 +1362,7 @@ export const VoucherPage: React.FC = () => {
       netBalance: Math.round(totalReceived - totalGiven),
       filteredRows,
     };
-  }, [currentSiteKey, directionFilter, categoryFilter, fromDate, toDate, refreshTick]);
+  }, [currentSiteKey, directionFilter, viewCategoryFilter, fromDate, toDate, refreshTick]);
 
   const handlePrintVouchers = () => {
     const win = window.open('', '_blank');
@@ -1512,78 +1542,101 @@ export const VoucherPage: React.FC = () => {
       </div>
 
       {/* Filter Strip */}
-      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-            {(['ALL', 'RECEIVED', 'GIVEN'] as const).map((dir) => (
-              <button
-                key={dir}
-                type="button"
-                onClick={() => setDirectionFilter(dir)}
-                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                  directionFilter === dir
-                    ? 'bg-cyan-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {dir === 'ALL' ? 'All' : dir === 'RECEIVED' ? 'Received' : 'Given'}
-              </button>
-            ))}
-          </div>
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] space-y-3 font-mono text-xs shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
+              {(['ALL', 'RECEIVED', 'GIVEN'] as const).map((dir) => (
+                <button
+                  key={dir}
+                  type="button"
+                  onClick={() => setDirectionFilter(dir)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                    directionFilter === dir
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {dir === 'ALL' ? 'All' : dir === 'RECEIVED' ? 'Received' : 'Given'}
+                </button>
+              ))}
+            </div>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | VoucherCategoryType)}
-            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none cursor-pointer text-xs"
-          >
-            <option value="ALL">All Categories</option>
-            <option value="CLIENT_PAYMENT">Payment Received (Client)</option>
-            <option value="RENTED_VEHICLE">Rented Vehicle (Trip / Engage)</option>
-            <option value="STAFF_LABOUR">Staff / Labour Payment</option>
-            <option value="DIESEL">Diesel</option>
-            <option value="HAULAGE_MATERIAL">Haulage / Material</option>
-            <option value="OTHER_EXPENSE">Other Expense</option>
-          </select>
-
-          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-            <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="bg-transparent text-white outline-none cursor-pointer text-xs"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-            <span className="text-slate-400 text-[10px] font-bold uppercase">To:</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="bg-transparent text-white outline-none cursor-pointer text-xs"
-            />
-          </div>
-
-          {(fromDate || toDate || directionFilter !== 'ALL' || categoryFilter !== 'ALL') && (
-            <button
-              type="button"
-              onClick={() => {
-                setFromDate('');
-                setToDate('');
-                setDirectionFilter('ALL');
-                setCategoryFilter('ALL');
-              }}
-              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            <select
+              value={viewCategoryFilter}
+              onChange={(e) =>
+                setViewCategoryFilter(e.target.value as VoucherViewCategoryFilter)
+              }
+              className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none cursor-pointer text-xs"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Reset</span>
-            </button>
-          )}
+              {VIEW_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+              <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="bg-transparent text-white outline-none cursor-pointer text-xs"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+              <span className="text-slate-400 text-[10px] font-bold uppercase">To:</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="bg-transparent text-white outline-none cursor-pointer text-xs"
+              />
+            </div>
+
+            {(fromDate || toDate || directionFilter !== 'ALL' || viewCategoryFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                  setDirectionFilter('ALL');
+                  setViewCategoryFilter('ALL');
+                }}
+                className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+
+          <div className="text-slate-400">
+            All Sites • Showing <strong className="text-white">{voucherSummary.filteredRows.length}</strong> voucher(s)
+          </div>
         </div>
 
-        <div className="text-slate-400">
-          All Sites • Showing <strong className="text-white">{voucherSummary.filteredRows.length}</strong> voucher(s)
+        {/* Data View Selector Chips */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1b273d]">
+          <span className="text-[10px] text-slate-400 uppercase font-bold mr-1">
+            Select Data:
+          </span>
+          {VIEW_CATEGORY_OPTIONS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setViewCategoryFilter(opt.key)}
+              className={`px-3 py-1 rounded-xl font-bold text-[11px] cursor-pointer transition border ${
+                viewCategoryFilter === opt.key
+                  ? 'bg-blue-600 text-white border-blue-400 shadow'
+                  : 'bg-[#070d1a] text-slate-300 hover:text-white border-[#1b273d]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -1591,7 +1644,7 @@ export const VoucherPage: React.FC = () => {
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
         <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-white">
-            All Sites Voucher Log (Payments Received & Given)
+            All Sites Voucher Log ({VIEW_CATEGORY_OPTIONS.find((o) => o.key === viewCategoryFilter)?.label || 'All Data'})
           </span>
           <span className="text-[11px] text-slate-400">
             {voucherSummary.filteredRows.length} Entry(ies)
