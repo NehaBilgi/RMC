@@ -252,6 +252,44 @@ export const TotalWorkDonePage: React.FC = () => {
           }
         }
       }
+
+      // Include received vouchers logged in Voucher page
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('concrete360_site_vouchers_')) continue;
+        const siteKey = key.replace('concrete360_site_vouchers_', '').trim().toUpperCase();
+        const vouchers = JSON.parse(localStorage.getItem(key) || '[]');
+        if (!Array.isArray(vouchers)) continue;
+
+        vouchers.forEach((v: any) => {
+          if (v?.direction !== 'RECEIVED') return;
+          if (fromDate && v.date && v.date < fromDate) return;
+          if (toDate && v.date && v.date > toDate) return;
+
+          const lines =
+            Array.isArray(v.allocations) && v.allocations.length > 0
+              ? v.allocations
+              : [{ partyName: v.partyName || siteKey, amount: Number(v.amount) || 0 }];
+
+          lines.forEach((ln: any) => {
+            const amt = Math.max(0, Math.round(Number(ln.amount) || 0));
+            if (amt <= 0) return;
+            const partyLabel = String(ln.partyName || v.partyName || siteKey).trim();
+            const matchedKey =
+              Object.keys(accountMap).find(
+                (k) =>
+                  k === partyLabel.toUpperCase() ||
+                  accountMap[k].sites.some((s) => s.toUpperCase() === partyLabel.toUpperCase())
+              ) || partyLabel.toUpperCase();
+
+            const acc = accountMap[matchedKey];
+            if (acc) {
+              acc.totalPaidAmount += amt;
+              acc.totalBalanceAmount = Math.max(0, acc.totalBilledAmount - acc.totalPaidAmount);
+            }
+          });
+        });
+      }
     } catch {}
 
     const allAccounts = Object.values(accountMap).map((acc) => ({
@@ -615,7 +653,7 @@ export const TotalWorkDonePage: React.FC = () => {
           <div className="text-2xl font-black text-emerald-400 mt-2">
             ₹{ledgerData.grandTotalPaid.toLocaleString('en-IN')}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Cleared & advance received</p>
+          <p className="text-[11px] text-slate-400 mt-1">Cleared, voucher & advance received</p>
         </div>
 
         <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
