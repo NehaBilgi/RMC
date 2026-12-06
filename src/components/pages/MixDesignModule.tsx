@@ -389,7 +389,9 @@ export const MixDesignModule: React.FC = () => {
       });
 
       setMixes(merged);
-      writeMixesToLocalStorage(cleanSite, merged);
+      cloudStorage.runWithoutCloudQueue(() => {
+        writeMixesToLocalStorage(cleanSite, merged);
+      });
       setEditForm(merged[activeGrade] || BILGI_QA_REV2_GGBS[activeGrade]);
     } catch {}
   };
@@ -399,9 +401,13 @@ export const MixDesignModule: React.FC = () => {
     const site = getActiveSiteKey();
     setCurrentSiteKey(site);
 
-    try {
-      localStorage.setItem(getSiteModeKey(site), 'GGBS');
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        if (localStorage.getItem(getSiteModeKey(site)) !== 'GGBS') {
+          localStorage.setItem(getSiteModeKey(site), 'GGBS');
+        }
+      } catch {}
+    });
 
     const resolvedMixes = getInitialMixes(site);
     setMixes(resolvedMixes);
@@ -409,9 +415,13 @@ export const MixDesignModule: React.FC = () => {
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(getSiteModeKey(currentSiteKey), 'GGBS');
-    } catch {}
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        if (localStorage.getItem(getSiteModeKey(currentSiteKey)) !== 'GGBS') {
+          localStorage.setItem(getSiteModeKey(currentSiteKey), 'GGBS');
+        }
+      } catch {}
+    });
 
     void pullMixesFromSupabase(currentSiteKey);
 
@@ -527,6 +537,7 @@ export const MixDesignModule: React.FC = () => {
         updated_at: new Date().toISOString(),
       };
 
+      cloudStorage.markLocalWrite();
       await (supabase as any)
         .from('mix_designs')
         .upsert(payload, { onConflict: 'id' });
@@ -571,6 +582,7 @@ export const MixDesignModule: React.FC = () => {
           mode: 'GGBS',
           updated_at: new Date().toISOString(),
         }));
+        cloudStorage.markLocalWrite();
         await (supabase as any).from('mix_designs').upsert(rows, { onConflict: 'id' });
       }
 
