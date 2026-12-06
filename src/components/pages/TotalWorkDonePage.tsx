@@ -17,6 +17,7 @@ import {
   Check,
   MapPin,
 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
 type PaymentStatusType = 'CLEARED' | 'HALF_PAID' | 'PENDING';
@@ -194,12 +195,14 @@ export const TotalWorkDonePage: React.FC = () => {
     void cloudStorage.pullFromCloud();
     const handleSync = () => setRefreshTick((t) => t + 1);
     window.addEventListener('concrete360_invoices_updated', handleSync);
+    window.addEventListener('concrete360_payments_updated', handleSync);
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_invoices_updated', handleSync);
+      window.removeEventListener('concrete360_payments_updated', handleSync);
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -522,14 +525,27 @@ export const TotalWorkDonePage: React.FC = () => {
       const payKey = `concrete360_site_payments_${editingBill.siteKey}`;
       const existingRaw = localStorage.getItem(payKey);
       const existingMap: Record<string, PaymentRecord> = existingRaw ? JSON.parse(existingRaw) || {} : {};
+      const updatedAt = new Date().toISOString();
       existingMap[editingBill.id] = {
         paidAmount: paid,
         status: finalStatus,
-        updatedAt: new Date().toISOString(),
+        updatedAt,
       };
       cloudStorage.runWithoutCloudQueue(() => {
         localStorage.setItem(payKey, JSON.stringify(existingMap));
       });
+      if (supabase) {
+        const cleanSite = String(editingBill.siteKey || '').trim().toUpperCase();
+        cloudStorage.markLocalWrite();
+        void (supabase as any).from('site_payments').upsert({
+          id: `${cleanSite}__${editingBill.id}`,
+          site_name: cleanSite,
+          bill_id: editingBill.id,
+          paid_amount: paid,
+          status: finalStatus,
+          updated_at: updatedAt,
+        }, { onConflict: 'id' });
+      }
     } catch {}
 
     setEditingBill(null);
