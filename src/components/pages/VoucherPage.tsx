@@ -1404,6 +1404,11 @@ export const VoucherPage: React.FC = () => {
       .filter(Boolean)
       .join(' / ');
 
+    const printedTotalAmount = voucherSummary.filteredRows.reduce(
+      (sum, v) => sum + (Number(v.amount) || 0),
+      0
+    );
+
     const rowsHtml = voucherSummary.filteredRows
       .map(
         (v, idx) => `
@@ -1420,6 +1425,16 @@ export const VoucherPage: React.FC = () => {
       )
       .join('');
 
+    const footerRowHtml =
+      voucherSummary.filteredRows.length > 0
+        ? `
+          <tr class="total-row">
+            <td colspan="6" class="right"><strong>Total Amount</strong></td>
+            <td class="right"><strong>₹${Math.round(printedTotalAmount).toLocaleString('en-IN')}</strong></td>
+          </tr>
+        `
+        : '';
+
     win.document.write(`
       <html>
         <head>
@@ -1433,6 +1448,7 @@ export const VoucherPage: React.FC = () => {
             table { width: 100%; border-collapse: collapse; margin-top: 10px; }
             th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
+            .total-row td { background: #f8fafc; font-size: 10px; border-top: 2px solid #0f172a; }
             .right { text-align: right; }
           </style>
         </head>
@@ -1457,7 +1473,10 @@ export const VoucherPage: React.FC = () => {
                 <th class="right">Amount (₹)</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
+            <tbody>
+              ${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}
+              ${footerRowHtml}
+            </tbody>
           </table>
           <script>window.print();</script>
         </body>
