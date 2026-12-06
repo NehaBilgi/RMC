@@ -19,6 +19,7 @@ import {
   Users,
   Package,
 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
 
@@ -405,6 +406,8 @@ export const OwnerViewPage: React.FC = () => {
     };
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_owner_expenses_updated', handleSync);
+    window.addEventListener('concrete360_vouchers_updated', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_trips_updated', handleSync);
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
@@ -415,6 +418,8 @@ export const OwnerViewPage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_owner_expenses_updated', handleSync);
+      window.removeEventListener('concrete360_vouchers_updated', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_trips_updated', handleSync);
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
@@ -762,7 +767,7 @@ export const OwnerViewPage: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleSaveExpense = (e: React.FormEvent) => {
+  const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmt = Number(expAmount);
     if (!numericAmt || numericAmt <= 0) return;
@@ -787,9 +792,30 @@ export const OwnerViewPage: React.FC = () => {
 
     writeExpensesForSite(targetSite, nextList);
     setIsModalOpen(false);
+
+    if (supabase) {
+      try {
+        cloudStorage.markLocalWrite();
+        await (supabase as any).from('owner_expenses').upsert({
+          id: record.id,
+          site_name: extractCleanSiteName(targetSite),
+          date: record.date,
+          category: record.category,
+          title: record.title,
+          amount: record.amount,
+          payment_mode: record.paymentMode,
+          notes: record.notes || '',
+          source_voucher_id: record.id.startsWith('VCH-EXP-') ? record.id.replace('VCH-EXP-', '') : '',
+          raw_data: record,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+      } catch (err) {
+        console.warn('[OwnerView] owner_expenses upsert error:', err);
+      }
+    }
   };
 
-  const handleDeleteExpense = (item: OwnerExpenseItem) => {
+  const handleDeleteExpense = async (item: OwnerExpenseItem) => {
     if (!window.confirm(`Delete "${item.title}" (₹${item.amount.toLocaleString('en-IN')})?`)) {
       return;
     }
@@ -797,6 +823,15 @@ export const OwnerViewPage: React.FC = () => {
     const currentList = readExpensesForSite(targetSite);
     const nextList = currentList.filter((row) => row.id !== item.id);
     writeExpensesForSite(targetSite, nextList);
+
+    if (supabase) {
+      try {
+        cloudStorage.markLocalWrite();
+        await (supabase as any).from('owner_expenses').delete().eq('id', item.id);
+      } catch (err) {
+        console.warn('[OwnerView] owner_expenses delete error:', err);
+      }
+    }
   };
 
   const handlePrintOwnerReport = () => {
