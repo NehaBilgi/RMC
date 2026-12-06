@@ -312,7 +312,7 @@ const isWithinDateFilter = (dateStr: string | undefined, fromStr: string, toStr:
 const mapVoucherCategoryToOwnerExpense = (cat: VoucherCategoryType): ExpenseCategoryType => {
   if (cat === 'STAFF_LABOUR') return 'LABOUR_PAYMENT';
   if (cat === 'DIESEL') return 'DIESEL';
-  if (cat === 'HAULAGE_MATERIAL' || cat === 'RENTED_VEHICLE') return 'HAULAGE_MATERIAL';
+  if (cat === 'HAULAGE_MATERIAL') return 'HAULAGE_MATERIAL';
   return 'OTHER';
 };
 
@@ -342,29 +342,44 @@ const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
     const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
     const parsed = raw ? JSON.parse(raw) : [];
     if (Array.isArray(parsed)) {
-      return parsed.map((item: any, idx: number) => ({
-        id: String(item.id || `VCH-${cleanSite}-${idx}`),
-        voucherNo: String(item.voucherNo || `VCH-${1001 + idx}`),
-        date: String(item.date || ''),
-        siteKey: extractCleanSiteName(item.siteKey || cleanSite),
-        direction: item.direction === 'GIVEN' ? 'GIVEN' : 'RECEIVED',
-        category:
+      return parsed.map((item: any, idx: number) => {
+        const category: VoucherCategoryType =
           (item.category as VoucherCategoryType) ||
-          (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
-        partyName: String(item.partyName || ''),
-        vehicleNo: item.vehicleNo ? String(item.vehicleNo) : undefined,
-        lenderPartyName: item.lenderPartyName ? String(item.lenderPartyName) : undefined,
-        rentalBasis: item.rentalBasis === 'ENGAGE' ? 'ENGAGE' : item.rentalBasis === 'PER_TRIP' ? 'PER_TRIP' : undefined,
-        rentalUnits: item.rentalUnits !== undefined ? Number(item.rentalUnits) : undefined,
-        rentalRate: item.rentalRate !== undefined ? Number(item.rentalRate) : undefined,
-        litres: item.litres !== undefined ? Number(item.litres) : undefined,
-        dieselRate: item.dieselRate !== undefined ? Number(item.dieselRate) : undefined,
-        allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
-        amount: Math.max(0, Number(item.amount) || 0),
-        referenceNo: item.referenceNo ? String(item.referenceNo) : '',
-        notes: item.notes ? String(item.notes) : '',
-        linkedExpenseId: item.linkedExpenseId ? String(item.linkedExpenseId) : undefined,
-      }));
+          (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT');
+        const direction: VoucherDirectionType =
+          category === 'RENTED_VEHICLE'
+            ? 'RECEIVED'
+            : item.direction === 'GIVEN'
+              ? 'GIVEN'
+              : 'RECEIVED';
+
+        return {
+          id: String(item.id || `VCH-${cleanSite}-${idx}`),
+          voucherNo: String(item.voucherNo || `VCH-${1001 + idx}`),
+          date: String(item.date || ''),
+          siteKey: extractCleanSiteName(item.siteKey || cleanSite),
+          direction,
+          category,
+          partyName: String(item.partyName || ''),
+          vehicleNo: item.vehicleNo ? String(item.vehicleNo) : undefined,
+          lenderPartyName: item.lenderPartyName ? String(item.lenderPartyName) : undefined,
+          rentalBasis:
+            item.rentalBasis === 'ENGAGE'
+              ? 'ENGAGE'
+              : item.rentalBasis === 'PER_TRIP'
+                ? 'PER_TRIP'
+                : undefined,
+          rentalUnits: item.rentalUnits !== undefined ? Number(item.rentalUnits) : undefined,
+          rentalRate: item.rentalRate !== undefined ? Number(item.rentalRate) : undefined,
+          litres: item.litres !== undefined ? Number(item.litres) : undefined,
+          dieselRate: item.dieselRate !== undefined ? Number(item.dieselRate) : undefined,
+          allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
+          amount: Math.max(0, Number(item.amount) || 0),
+          referenceNo: item.referenceNo ? String(item.referenceNo) : '',
+          notes: item.notes ? String(item.notes) : '',
+          linkedExpenseId: item.linkedExpenseId ? String(item.linkedExpenseId) : undefined,
+        };
+      });
     }
   } catch {}
   return [];
@@ -414,11 +429,10 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
     });
   });
 
-  // Subtract already-logged RECEIVED vouchers so completed/full-paid sites are not shown again
   siteKeys.forEach((sKey) => {
     const vouchers = readVouchersForSite(sKey);
     vouchers.forEach((v) => {
-      if (v.direction !== 'RECEIVED') return;
+      if (v.direction !== 'RECEIVED' || v.category !== 'CLIENT_PAYMENT') return;
       const lines =
         Array.isArray(v.allocations) && v.allocations.length > 0
           ? v.allocations
@@ -442,7 +456,6 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
     });
   });
 
-  // Once full payment is done (balanceDue <= 0), do not show it again
   return Array.from(map.values())
     .filter((c) => c.balanceDue > 0)
     .sort((a, b) => b.balanceDue - a.balanceDue);
@@ -494,7 +507,7 @@ export const VoucherPage: React.FC = () => {
   const [dieselRateInput, setDieselRateInput] = useState<string>(String(initialDieselCfg.rate));
   const [isDieselRateLocked, setIsDieselRateLocked] = useState<boolean>(initialDieselCfg.locked);
 
-  // Rented Vehicle (Lender Party, Vehicle No, Trip / Engage, Default Rate locked until edited)
+  // Rented Vehicle Provided to Party (Payment Received)
   const initialRentedCfg = loadRentedRateConfig(getActiveSiteKey());
   const [rentedVehicleNo, setRentedVehicleNo] = useState<string>('');
   const [lenderPartyName, setLenderPartyName] = useState<string>('');
@@ -831,7 +844,7 @@ export const VoucherPage: React.FC = () => {
       const targetId = voucher.linkedExpenseId || `VCH-EXP-${voucher.id}`;
       const filtered = list.filter((e) => e.id !== targetId);
 
-      if (removeOnly || voucher.direction !== 'GIVEN') {
+      if (removeOnly || voucher.direction !== 'GIVEN' || voucher.category === 'RENTED_VEHICLE') {
         cloudStorage.runWithoutCloudQueue(() => {
           localStorage.setItem(expKey, JSON.stringify(filtered));
         });
@@ -966,6 +979,65 @@ export const VoucherPage: React.FC = () => {
   const handleSaveVoucher = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (vCategory === 'RENTED_VEHICLE') {
+      const cleanRentedVNo = rentedVehicleNo.trim().toUpperCase();
+      const cleanParty = lenderPartyName.trim().toUpperCase();
+      const unitsNum = Math.max(0, Number(rentalUnits) || 0);
+      const rateNum = Math.max(0, Number(rentedDefaultRateInput) || 0);
+      const computedRent = unitsNum > 0 && rateNum > 0 ? unitsNum * rateNum : 0;
+      const numericAmt = Number(vAmount) > 0 ? Number(vAmount) : computedRent;
+      if (!cleanRentedVNo || !cleanParty || !numericAmt || numericAmt <= 0) return;
+
+      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+      const existingCfg = loadRentedRateConfig(targetSite);
+      if (rateNum > 0) {
+        persistRentedRateConfig(targetSite, {
+          perTripRate: rentalBasis === 'PER_TRIP' ? rateNum : existingCfg.perTripRate,
+          engageRate: rentalBasis === 'ENGAGE' ? rateNum : existingCfg.engageRate,
+          locked: isRentedRateLocked,
+        });
+      }
+
+      const currentList = readVouchersForSite(targetSite);
+      const existingItem = editingVoucherId
+        ? currentList.find((row) => row.id === editingVoucherId)
+        : undefined;
+
+      const basisText = rentalBasis === 'ENGAGE' ? 'Engage' : 'Trip';
+      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
+      const record: VoucherEntry = {
+        id: voucherId,
+        voucherNo:
+          existingItem?.voucherNo ||
+          `RCV-${Math.floor(1000 + Math.random() * 9000)}`,
+        date: vDate,
+        siteKey: targetSite,
+        direction: 'RECEIVED',
+        category: 'RENTED_VEHICLE',
+        partyName: `${cleanParty} • V.No: ${cleanRentedVNo} (${unitsNum || 1} ${basisText} @ ₹${rateNum})`,
+        vehicleNo: cleanRentedVNo,
+        lenderPartyName: cleanParty,
+        rentalBasis,
+        rentalUnits: unitsNum > 0 ? unitsNum : 1,
+        rentalRate: rateNum > 0 ? rateNum : undefined,
+        amount: Math.round(numericAmt),
+        referenceNo: vRefNo.trim(),
+        notes: vNotes.trim(),
+      };
+
+      const nextList = editingVoucherId
+        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
+        : [record, ...currentList];
+
+      writeVouchersForSite(targetSite, nextList);
+      syncGivenVoucherToOwnerExpense(record, true);
+
+      setIsModalOpen(false);
+      setEditingVoucherId(null);
+      setEditingVoucherSiteKey(null);
+      return;
+    }
+
     if (vDirection === 'RECEIVED') {
       const validLines = receivedRows
         .map((r) => ({
@@ -1081,66 +1153,6 @@ export const VoucherPage: React.FC = () => {
           amount: Math.round(w.amount),
         })),
         amount: Math.round(totalStaffAmt),
-        referenceNo: vRefNo.trim(),
-        notes: vNotes.trim(),
-        linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
-      };
-
-      const nextList = editingVoucherId
-        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
-        : [record, ...currentList];
-
-      writeVouchersForSite(targetSite, nextList);
-      syncGivenVoucherToOwnerExpense(record, false);
-
-      setIsModalOpen(false);
-      setEditingVoucherId(null);
-      setEditingVoucherSiteKey(null);
-      return;
-    }
-
-    if (vCategory === 'RENTED_VEHICLE') {
-      const cleanRentedVNo = rentedVehicleNo.trim().toUpperCase();
-      const cleanLender = lenderPartyName.trim().toUpperCase();
-      const unitsNum = Math.max(0, Number(rentalUnits) || 0);
-      const rateNum = Math.max(0, Number(rentedDefaultRateInput) || 0);
-      const computedRent = unitsNum > 0 && rateNum > 0 ? unitsNum * rateNum : 0;
-      const numericAmt = Number(vAmount) > 0 ? Number(vAmount) : computedRent;
-      if (!cleanRentedVNo || !cleanLender || !numericAmt || numericAmt <= 0) return;
-
-      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
-      const existingCfg = loadRentedRateConfig(targetSite);
-      if (rateNum > 0) {
-        persistRentedRateConfig(targetSite, {
-          perTripRate: rentalBasis === 'PER_TRIP' ? rateNum : existingCfg.perTripRate,
-          engageRate: rentalBasis === 'ENGAGE' ? rateNum : existingCfg.engageRate,
-          locked: isRentedRateLocked,
-        });
-      }
-
-      const currentList = readVouchersForSite(targetSite);
-      const existingItem = editingVoucherId
-        ? currentList.find((row) => row.id === editingVoucherId)
-        : undefined;
-
-      const basisText = rentalBasis === 'ENGAGE' ? 'Engage' : 'Trip';
-      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
-      const record: VoucherEntry = {
-        id: voucherId,
-        voucherNo:
-          existingItem?.voucherNo ||
-          `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-        date: vDate,
-        siteKey: targetSite,
-        direction: 'GIVEN',
-        category: 'RENTED_VEHICLE',
-        partyName: `${cleanLender} • V.No: ${cleanRentedVNo} (${unitsNum || 1} ${basisText} @ ₹${rateNum})`,
-        vehicleNo: cleanRentedVNo,
-        lenderPartyName: cleanLender,
-        rentalBasis,
-        rentalUnits: unitsNum > 0 ? unitsNum : 1,
-        rentalRate: rateNum > 0 ? rateNum : undefined,
-        amount: Math.round(numericAmt),
         referenceNo: vRefNo.trim(),
         notes: vNotes.trim(),
         linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
@@ -1284,8 +1296,10 @@ export const VoucherPage: React.FC = () => {
       collected.push(...siteEntries);
     });
 
-    const totalReceived = collected
-      .filter((v) => v.direction === 'RECEIVED')
+    const receivedList = collected.filter((v) => v.direction === 'RECEIVED');
+    const totalReceived = receivedList.reduce((sum, v) => sum + v.amount, 0);
+    const rentedReceived = receivedList
+      .filter((v) => v.category === 'RENTED_VEHICLE')
       .reduce((sum, v) => sum + v.amount, 0);
 
     const givenList = collected.filter((v) => v.direction === 'GIVEN');
@@ -1296,16 +1310,8 @@ export const VoucherPage: React.FC = () => {
     const dieselGiven = givenList
       .filter((v) => v.category === 'DIESEL')
       .reduce((sum, v) => sum + v.amount, 0);
-    const rentedGiven = givenList
-      .filter((v) => v.category === 'RENTED_VEHICLE')
-      .reduce((sum, v) => sum + v.amount, 0);
     const otherGiven = givenList
-      .filter(
-        (v) =>
-          v.category !== 'STAFF_LABOUR' &&
-          v.category !== 'DIESEL' &&
-          v.category !== 'RENTED_VEHICLE'
-      )
+      .filter((v) => v.category !== 'STAFF_LABOUR' && v.category !== 'DIESEL')
       .reduce((sum, v) => sum + v.amount, 0);
 
     const filteredRows = collected
@@ -1318,10 +1324,10 @@ export const VoucherPage: React.FC = () => {
 
     return {
       totalReceived: Math.round(totalReceived),
+      rentedReceived: Math.round(rentedReceived),
       totalGiven: Math.round(totalGiven),
       staffGiven: Math.round(staffGiven),
       dieselGiven: Math.round(dieselGiven),
-      rentedGiven: Math.round(rentedGiven),
       otherGiven: Math.round(otherGiven),
       netBalance: Math.round(totalReceived - totalGiven),
       filteredRows,
@@ -1365,7 +1371,7 @@ export const VoucherPage: React.FC = () => {
         </head>
         <body>
           <h1>BILGI BUILDCON RMC — PAYMENT VOUCHER REGISTER (ALL SITES)</h1>
-          <div>Received: ₹${voucherSummary.totalReceived.toLocaleString('en-IN')} | Given: ₹${voucherSummary.totalGiven.toLocaleString('en-IN')} (Staff: ₹${voucherSummary.staffGiven.toLocaleString('en-IN')}, Diesel: ₹${voucherSummary.dieselGiven.toLocaleString('en-IN')}, Rented: ₹${voucherSummary.rentedGiven.toLocaleString('en-IN')}, Other: ₹${voucherSummary.otherGiven.toLocaleString('en-IN')}) | Net: ₹${voucherSummary.netBalance.toLocaleString('en-IN')}</div>
+          <div>Received: ₹${voucherSummary.totalReceived.toLocaleString('en-IN')} (Rented Vehicle: ₹${voucherSummary.rentedReceived.toLocaleString('en-IN')}) | Given: ₹${voucherSummary.totalGiven.toLocaleString('en-IN')} (Staff: ₹${voucherSummary.staffGiven.toLocaleString('en-IN')}, Diesel: ₹${voucherSummary.dieselGiven.toLocaleString('en-IN')}, Other: ₹${voucherSummary.otherGiven.toLocaleString('en-IN')}) | Net: ₹${voucherSummary.netBalance.toLocaleString('en-IN')}</div>
           <table>
             <thead>
               <tr>
@@ -1401,7 +1407,7 @@ export const VoucherPage: React.FC = () => {
           </div>
           <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Payment Vouchers</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            All sites payments received and payments given to staff, diesel, rented vehicles, or other expenses.
+            All sites payments received (clients & rented vehicles) and payments given (staff, diesel, or other expenses).
           </p>
         </div>
 
@@ -1417,20 +1423,20 @@ export const VoucherPage: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => openVoucherModal('RECEIVED', 'RENTED_VEHICLE')}
+            className="px-4 py-2.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Truck className="w-4 h-4" />
+            <span>+ Rented Vehicle</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => openVoucherModal('GIVEN', 'STAFF_LABOUR')}
             className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-blue-600/25 transition cursor-pointer"
           >
             <Users className="w-4 h-4" />
             <span>+ Pay Staff</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openVoucherModal('GIVEN', 'RENTED_VEHICLE')}
-            className="px-4 py-2.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Truck className="w-4 h-4" />
-            <span>+ Rented Vehicle</span>
           </button>
 
           <button
@@ -1465,8 +1471,8 @@ export const VoucherPage: React.FC = () => {
           <div className="text-2xl font-black text-emerald-400 mt-2">
             ₹{voucherSummary.totalReceived.toLocaleString('en-IN')}
           </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            All Sites Receipts Logged
+          <span className="text-[10px] text-slate-500 mt-1 block truncate">
+            Rented Vehicle: ₹{voucherSummary.rentedReceived.toLocaleString('en-IN')} • All Sites Receipts
           </span>
         </div>
 
@@ -1481,7 +1487,7 @@ export const VoucherPage: React.FC = () => {
             ₹{voucherSummary.totalGiven.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block truncate">
-            Staff: ₹{voucherSummary.staffGiven.toLocaleString('en-IN')} • Diesel: ₹{voucherSummary.dieselGiven.toLocaleString('en-IN')} • Rented: ₹{voucherSummary.rentedGiven.toLocaleString('en-IN')} • Other: ₹{voucherSummary.otherGiven.toLocaleString('en-IN')}
+            Staff: ₹{voucherSummary.staffGiven.toLocaleString('en-IN')} • Diesel: ₹{voucherSummary.dieselGiven.toLocaleString('en-IN')} • Other: ₹{voucherSummary.otherGiven.toLocaleString('en-IN')}
           </span>
         </div>
 
@@ -1532,9 +1538,9 @@ export const VoucherPage: React.FC = () => {
           >
             <option value="ALL">All Categories</option>
             <option value="CLIENT_PAYMENT">Payment Received (Client)</option>
+            <option value="RENTED_VEHICLE">Rented Vehicle (Trip / Engage)</option>
             <option value="STAFF_LABOUR">Staff / Labour Payment</option>
             <option value="DIESEL">Diesel</option>
-            <option value="RENTED_VEHICLE">Rented Vehicle (Trip / Engage)</option>
             <option value="HAULAGE_MATERIAL">Haulage / Material</option>
             <option value="OTHER_EXPENSE">Other Expense</option>
           </select>
@@ -1610,7 +1616,7 @@ export const VoucherPage: React.FC = () => {
               {voucherSummary.filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
-                    No vouchers logged yet. Click “+ Payment Received”, “+ Pay Staff”, “+ Rented Vehicle”, or “+ Diesel / Expense” to log one.
+                    No vouchers logged yet. Click “+ Payment Received”, “+ Rented Vehicle”, “+ Pay Staff”, or “+ Diesel / Expense” to log one.
                   </td>
                 </tr>
               ) : (
@@ -1732,7 +1738,9 @@ export const VoucherPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setVDirection('GIVEN');
-                    if (vCategory === 'CLIENT_PAYMENT') setVCategory('STAFF_LABOUR');
+                    if (vCategory === 'CLIENT_PAYMENT' || vCategory === 'RENTED_VEHICLE') {
+                      setVCategory('STAFF_LABOUR');
+                    }
                   }}
                   className={`py-3 px-4 rounded-2xl border font-bold cursor-pointer transition ${
                     vDirection === 'GIVEN'
@@ -1759,12 +1767,14 @@ export const VoucherPage: React.FC = () => {
                 <div>
                   <label className="block text-slate-300 font-bold mb-1.5 text-xs">Category *</label>
                   {vDirection === 'RECEIVED' ? (
-                    <input
-                      type="text"
-                      readOnly
-                      value="Payment Received (Client)"
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-300 font-bold outline-none"
-                    />
+                    <select
+                      value={vCategory}
+                      onChange={(e) => setVCategory(e.target.value as VoucherCategoryType)}
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-300 font-bold outline-none focus:border-cyan-500"
+                    >
+                      <option value="CLIENT_PAYMENT">Payment Received (Client)</option>
+                      <option value="RENTED_VEHICLE">Rented Vehicle (Trip / Engage)</option>
+                    </select>
                   ) : (
                     <select
                       value={vCategory}
@@ -1772,7 +1782,6 @@ export const VoucherPage: React.FC = () => {
                       className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-bold outline-none focus:border-cyan-500"
                     >
                       <option value="STAFF_LABOUR">Staff / Labour Payment</option>
-                      <option value="RENTED_VEHICLE">Rented Vehicle (Trip / Engage)</option>
                       <option value="DIESEL">Diesel</option>
                       <option value="HAULAGE_MATERIAL">Haulage / Material</option>
                       <option value="OTHER_EXPENSE">Other Expense</option>
@@ -1781,7 +1790,137 @@ export const VoucherPage: React.FC = () => {
                 </div>
               </div>
 
-              {vDirection === 'RECEIVED' ? (
+              {vDirection === 'RECEIVED' && vCategory === 'RENTED_VEHICLE' ? (
+                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Party Name (Rented To) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Party name"
+                        value={lenderPartyName}
+                        onChange={(e) => setLenderPartyName(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white font-bold outline-none focus:border-cyan-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Vehicle No (V.NO) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        list="rented-vehicle-options"
+                        placeholder="e.g. KA28AB1234"
+                        value={rentedVehicleNo}
+                        onChange={(e) => setRentedVehicleNo(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-mono font-bold uppercase outline-none focus:border-cyan-500"
+                      />
+                      <datalist id="rented-vehicle-options">
+                        {transitMixerList.map((t) => (
+                          <option key={t.vehicleNo} value={t.vehicleNo} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Per Trip or Engage *
+                      </label>
+                      <select
+                        value={rentalBasis}
+                        onChange={(e) => handleRentalBasisChange(e.target.value as RentalBasisType)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-bold outline-none focus:border-cyan-500"
+                      >
+                        <option value="PER_TRIP">Per Trip</option>
+                        <option value="ENGAGE">Engage / Shift</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        {rentalBasis === 'ENGAGE' ? 'No. of Engagements *' : 'No. of Trips *'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0.1"
+                        step="any"
+                        required
+                        value={rentalUnits}
+                        onChange={(e) => handleRentedUnitsChange(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono font-bold outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-300 font-bold text-xs">
+                          Default Rate ({rentalBasis === 'ENGAGE' ? 'Per Engage' : 'Per Trip'}) (₹) *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleToggleSetAndLockRentedRate}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                            isRentedRateLocked
+                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
+                              : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                          }`}
+                        >
+                          {isRentedRateLocked ? (
+                            <>
+                              <Unlock className="w-3 h-3" />
+                              <span>Edit Rate</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="w-3 h-3" />
+                              <span>Set Rate & Lock</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        disabled={isRentedRateLocked}
+                        value={rentedDefaultRateInput}
+                        onChange={(e) => handleRentedRateChange(e.target.value)}
+                        className={`w-full border rounded-2xl px-4 py-3 font-mono font-bold outline-none ${
+                          isRentedRateLocked
+                            ? 'bg-[#121824] border-amber-500/40 text-amber-300 cursor-not-allowed'
+                            : 'bg-[#0b0f17] border-[#2a374a] text-white focus:border-cyan-500'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Payment Received (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        placeholder="0"
+                        value={vAmount}
+                        onChange={(e) => setVAmount(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : vDirection === 'RECEIVED' ? (
                 <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -2074,136 +2213,6 @@ export const VoucherPage: React.FC = () => {
                       </div>
                     </div>
                   )}
-                </div>
-              ) : vCategory === 'RENTED_VEHICLE' ? (
-                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Lender / Party Name *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Party / owner name"
-                        value={lenderPartyName}
-                        onChange={(e) => setLenderPartyName(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white font-bold outline-none focus:border-cyan-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Vehicle No (V.NO) *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        list="rented-vehicle-options"
-                        placeholder="e.g. KA28AB1234"
-                        value={rentedVehicleNo}
-                        onChange={(e) => setRentedVehicleNo(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-mono font-bold uppercase outline-none focus:border-cyan-500"
-                      />
-                      <datalist id="rented-vehicle-options">
-                        {transitMixerList.map((t) => (
-                          <option key={t.vehicleNo} value={t.vehicleNo} />
-                        ))}
-                      </datalist>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Per Trip or Engage *
-                      </label>
-                      <select
-                        value={rentalBasis}
-                        onChange={(e) => handleRentalBasisChange(e.target.value as RentalBasisType)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-bold outline-none focus:border-cyan-500"
-                      >
-                        <option value="PER_TRIP">Per Trip</option>
-                        <option value="ENGAGE">Engage / Shift</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        {rentalBasis === 'ENGAGE' ? 'No. of Engagements *' : 'No. of Trips *'}
-                      </label>
-                      <input
-                        type="number"
-                        min="0.1"
-                        step="any"
-                        required
-                        value={rentalUnits}
-                        onChange={(e) => handleRentedUnitsChange(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono font-bold outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-slate-300 font-bold text-xs">
-                          Default Rate ({rentalBasis === 'ENGAGE' ? 'Per Engage' : 'Per Trip'}) (₹) *
-                        </label>
-                        <button
-                          type="button"
-                          onClick={handleToggleSetAndLockRentedRate}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                            isRentedRateLocked
-                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
-                              : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
-                          }`}
-                        >
-                          {isRentedRateLocked ? (
-                            <>
-                              <Unlock className="w-3 h-3" />
-                              <span>Edit Rate</span>
-                            </>
-                          ) : (
-                            <>
-                              <Lock className="w-3 h-3" />
-                              <span>Set Rate & Lock</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        min="1"
-                        step="any"
-                        required
-                        disabled={isRentedRateLocked}
-                        value={rentedDefaultRateInput}
-                        onChange={(e) => handleRentedRateChange(e.target.value)}
-                        className={`w-full border rounded-2xl px-4 py-3 font-mono font-bold outline-none ${
-                          isRentedRateLocked
-                            ? 'bg-[#121824] border-amber-500/40 text-amber-300 cursor-not-allowed'
-                            : 'bg-[#0b0f17] border-[#2a374a] text-white focus:border-cyan-500'
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Amount (₹) *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        step="any"
-                        required
-                        placeholder="0"
-                        value={vAmount}
-                        onChange={(e) => setVAmount(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
                 </div>
               ) : vCategory === 'DIESEL' ? (
                 <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
