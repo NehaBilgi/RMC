@@ -11,7 +11,8 @@ import {
   FlaskConical,
   ArrowUpDown,
   Wallet,
-  Check
+  Check,
+  MapPin
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -31,6 +32,7 @@ interface LedgerItem {
   invoiceNo: string;
   date: string;
   clientName: string;
+  siteLocation?: string;
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
@@ -81,6 +83,26 @@ const normalizeEntityKey = (raw: string): string => {
   }
   clean = clean.replace(/^(ER\.?|MR\.?|MRS\.?|MS\.?|M\/S\.?|DR\.?)\s+/i, '').trim();
   return clean.replace(/\s+/g, ' ');
+};
+
+const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
+  const collected: string[] = [];
+  if (Array.isArray(extraList)) {
+    extraList.forEach((item) => {
+      const s = String(item || '').trim();
+      if (s && !collected.includes(s)) collected.push(s);
+    });
+  }
+  if (typeof rawLoc === 'string' && rawLoc.trim()) {
+    rawLoc
+      .split(/\s*(?:\||\/|,|;)\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => {
+        if (!collected.includes(part)) collected.push(part);
+      });
+  }
+  return collected;
 };
 
 const isOwnerBrassOnlyTrip = (trip: any): boolean => {
@@ -323,6 +345,9 @@ export const TotalBillPage: React.FC = () => {
   const [vehicleOptions, setVehicleOptions] = useState<VehicleItem[]>([]);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
+  const [siteLocationOptions, setSiteLocationOptions] = useState<string[]>([]);
+  const [selectedLocationFilter, setSelectedLocationFilter] = useState<string>('ALL');
+
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
@@ -352,12 +377,49 @@ export const TotalBillPage: React.FC = () => {
 
       const voucherReceivedTotal = getReceivedVoucherTotalForSite(siteKey);
 
+      // Gather client & site locations from Ongoing Sites
+      const locsSet = new Set<string>();
+      let defaultSiteLoc = '';
+      try {
+        const ongoingRaw =
+          localStorage.getItem('concrete360_ongoing_sites') ||
+          localStorage.getItem('concrete360_sites');
+        if (ongoingRaw) {
+          const ongoingList = JSON.parse(ongoingRaw);
+          if (Array.isArray(ongoingList)) {
+            const matchedSite = ongoingList.find(
+              (s: any) => extractCleanSiteName(s.name || s.siteName || s.id) === siteKey
+            );
+            if (matchedSite) {
+              defaultSiteLoc = String(matchedSite.location || '').trim();
+              parseLocationsList(matchedSite.location, matchedSite.locations).forEach((l) =>
+                locsSet.add(l)
+              );
+              const clientUpper = String(matchedSite.clientName || '').trim().toUpperCase();
+              if (clientUpper) {
+                ongoingList
+                  .filter(
+                    (s: any) => String(s?.clientName || '').trim().toUpperCase() === clientUpper
+                  )
+                  .forEach((s: any) => {
+                    parseLocationsList(s.location, s.locations).forEach((l) => locsSet.add(l));
+                  });
+              }
+            }
+          }
+        }
+      } catch {}
+
       // 1. Invoices
       const parsedInvoices = readInvoicesForSite(siteKey);
       const invoiceLedger: LedgerItem[] = Array.isArray(parsedInvoices)
         ? parsedInvoices.map((inv: any) => {
             const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
             const pay = resolvePaymentState(total, paymentMap[inv.id]);
+            const invLoc = String(
+              inv.siteLocation || inv.siteAddress || defaultSiteLoc || ''
+            ).trim();
+            if (invLoc) locsSet.add(invLoc);
             return {
               id: inv.id,
               type: 'INVOICE',
@@ -365,6 +427,7 @@ export const TotalBillPage: React.FC = () => {
               invoiceNo: inv.invoiceNo || inv.id,
               date: inv.date,
               clientName: inv.clientName || siteKey,
+              siteLocation: invLoc,
               mixGrade: inv.mixGrade || 'M25',
               volumeM3: Number(inv.volumeM3) || 0,
               grandTotal: total,
@@ -375,6 +438,8 @@ export const TotalBillPage: React.FC = () => {
             };
           })
         : [];
+
+      setSiteLocationOptions(Array.from(locsSet).filter(Boolean));
 
       // 2. Haulage / Rental Trips (exclude owner-only brass haulage entries)
       const savedTrips = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
@@ -392,6 +457,7 @@ export const TotalBillPage: React.FC = () => {
                 invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
                 date: trip.date || trip.tripDate,
                 clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
+                siteLocation: defaultSiteLoc,
                 mixGrade: 'Vehicle Rental & Haulage',
                 volumeM3: 0,
                 grandTotal: total,
@@ -686,6 +752,10 @@ export const TotalBillPage: React.FC = () => {
     const toMs = toDate ? parseComparableDate(toDate) : 0;
 
     const matching = ledgerItems.filter(item => {
+      if (selectedLocationFilter !== 'ALL') {
+        const loc = String(item.siteLocation || '').trim().toLowerCase();
+        if (loc !== selectedLocationFilter.toLowerCase()) return false;
+      }
       const itemMs = parseComparableDate(item.date);
       if (!itemMs) return true;
       if (fromMs && itemMs < fromMs) return false;
@@ -693,7 +763,7 @@ export const TotalBillPage: React.FC = () => {
       return true;
     });
     return sortByDateField(matching, sortDirection);
-  }, [ledgerItems, fromDate, toDate, sortDirection]);
+  }, [ledgerItems, fromDate, toDate, sortDirection, selectedLocationFilter]);
 
   // Filtered & Date-Sorted Quality Tests
   const filteredTests = useMemo(() => {
@@ -760,8 +830,8 @@ export const TotalBillPage: React.FC = () => {
       accountName: 'M/s MOHAMMED JAFAR BASHEER AHMED BILGI',
       accountNo: '9449817122',
       accountNumber: '9449817122',
-      ifscSwift: 'KKBK0008234',
-      ifsc: 'KKBK0008234',
+      ifscSwift: 'KKBK0008324',
+      ifsc: 'KKBK0008324',
       branch: 'KOTAK MAHINDRA BANK LTD GROUND FLOOR, JALNAGAR, VIJAYAPURA-586101',
       nonGstBankName: '',
       nonGstAccountName: '',
@@ -851,6 +921,11 @@ export const TotalBillPage: React.FC = () => {
       companyContactNumbers ? `Contact: <strong>${companyContactNumbers}</strong>` : ''
     ].filter(Boolean).join('  |  ');
 
+    const resolvedLocLabel =
+      selectedLocationFilter !== 'ALL'
+        ? selectedLocationFilter
+        : siteLocationOptions.join(', ') || 'AINAPUR';
+
     printWindow.document.write(`
       <html>
         <head>
@@ -910,7 +985,7 @@ export const TotalBillPage: React.FC = () => {
             <div class="party-box">
               <div class="party-title">BILLED TO (BUYER DETAILS):</div>
               <div><strong>${currentSiteKey}</strong></div>
-              <div>Site Location: AINAPUR</div>
+              <div>Site Location: ${resolvedLocLabel}</div>
             </div>
             <div class="party-box">
               <div class="party-title">DISPATCH DESTINATION:</div>
@@ -938,7 +1013,7 @@ export const TotalBillPage: React.FC = () => {
                   <td>${idx + 1}</td>
                   <td>${formatDateDDMMYYYY(item.date)}</td>
                   <td><strong>${item.vehicleNo}</strong></td>
-                  <td>${item.clientName}</td>
+                  <td>${item.clientName}${item.siteLocation ? ` (${item.siteLocation})` : ''}</td>
                   <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
                   <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
                 </tr>
@@ -982,9 +1057,32 @@ export const TotalBillPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
-            SITE FINANCIAL LEDGER ({currentSiteKey})
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+              SITE FINANCIAL LEDGER ({currentSiteKey})
+            </span>
+            {siteLocationOptions.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 bg-[#0b1322] border border-cyan-500/40 px-2.5 py-1 rounded-xl font-mono text-xs">
+                <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="text-[10px] uppercase font-bold text-slate-400">Location:</span>
+                <select
+                  value={selectedLocationFilter}
+                  onChange={(e) => setSelectedLocationFilter(e.target.value)}
+                  aria-label="Filter site financial ledger by location"
+                  className="bg-transparent text-cyan-200 font-bold outline-none cursor-pointer text-xs"
+                >
+                  <option value="ALL" className="bg-[#0b1322] text-white">
+                    All Locations ({siteLocationOptions.length})
+                  </option>
+                  {siteLocationOptions.map((loc) => (
+                    <option key={loc} value={loc} className="bg-[#0b1322] text-white">
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
           <h2 className="text-xl font-black text-white mt-1 flex items-center gap-2 flex-wrap">
             <span>Total Bill & Site QA Summary</span>
             {hasAnyNonGstInvoice && (
@@ -1097,14 +1195,15 @@ export const TotalBillPage: React.FC = () => {
             <span>{sortDirection === 'asc' ? 'Date: 1-12 → 2-12' : 'Date: Latest First'}</span>
           </button>
 
-          {(fromDate || toDate) && (
+          {(fromDate || toDate || selectedLocationFilter !== 'ALL') && (
             <button
               onClick={() => {
                 setFromDate('');
                 setToDate('');
+                setSelectedLocationFilter('ALL');
               }}
               className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
-              title="Show All Dates"
+              title="Reset Filters"
             >
               <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
               <span>All Dates</span>
@@ -1133,7 +1232,7 @@ export const TotalBillPage: React.FC = () => {
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/50">
                 <th className="py-4 px-6">Date</th>
                 <th className="py-4 px-6">Vehicle No</th>
-                <th className="py-4 px-6">Client / Equipment</th>
+                <th className="py-4 px-6">Client / Location</th>
                 <th className="py-4 px-6">Grade / Category</th>
                 <th className="py-4 px-6">Volume</th>
                 <th className="py-4 px-6">Payment Status</th>
@@ -1157,8 +1256,13 @@ export const TotalBillPage: React.FC = () => {
                     <td className="py-4 px-6 text-amber-400 font-black text-sm">
                       {item.vehicleNo}
                     </td>
-                    <td className="py-4 px-6 font-sans font-bold text-cyan-300">
-                      {item.clientName}
+                    <td className="py-4 px-6 font-sans">
+                      <div className="font-bold text-cyan-300">{item.clientName}</div>
+                      {item.siteLocation && (
+                        <div className="text-[11px] font-mono text-slate-400">
+                          {item.siteLocation}
+                        </div>
+                      )}
                     </td>
                     <td className="py-4 px-6 text-cyan-400">{item.mixGrade}</td>
                     <td className="py-4 px-6 font-bold">{item.type === 'INVOICE' ? `${item.volumeM3} m³` : '-'}</td>
@@ -1329,33 +1433,35 @@ export const TotalBillPage: React.FC = () => {
 
       {/* Payment Status Modal (Clear Amount / Advance Given / Half Paid / Pending) */}
       {paymentModalItem && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans">
-          <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
-              <div className="flex items-center gap-2.5">
-                <Wallet className="w-5 h-5 text-emerald-400" />
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 sm:p-6 font-sans">
+          <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-7 py-5 border-b border-[#1e293b]">
+              <div className="flex items-center gap-3">
+                <Wallet className="w-6 h-6 text-emerald-400" />
                 <div>
-                  <h3 className="text-white font-bold text-base">Clear Amount / Advance Given</h3>
-                  <p className="text-[11px] text-slate-400 font-mono">
-                    {paymentModalItem.clientName} • Bill Total: ₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}
+                  <h3 className="text-white font-bold text-lg">Clear Amount / Advance Given</h3>
+                  <p className="text-xs text-slate-400 font-mono">
+                    {paymentModalItem.clientName}
+                    {paymentModalItem.siteLocation ? ` (${paymentModalItem.siteLocation})` : ''} • Bill Total: ₹
+                    {paymentModalItem.grandTotal.toLocaleString('en-IN')}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setPaymentModalItem(null)}
-                className="text-slate-400 hover:text-white transition cursor-pointer"
+                className="text-slate-400 hover:text-white transition cursor-pointer p-1"
               >
-                <X className="w-5 h-5" />
+                <X className="w-6 h-6" />
               </button>
             </div>
 
-            <form onSubmit={handleSavePaymentStatus} className="p-6 space-y-4 text-xs font-mono">
-              <div className="grid grid-cols-3 gap-2">
+            <form onSubmit={handleSavePaymentStatus} className="p-7 space-y-5 text-xs sm:text-sm font-mono">
+              <div className="grid grid-cols-3 gap-3">
                 <button
                   type="button"
                   onClick={() => handleQuickPresetStatus('CLEARED')}
-                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                  className={`py-3 px-3 rounded-xl border font-bold cursor-pointer transition ${
                     draftPaymentStatus === 'CLEARED'
                       ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
@@ -1366,7 +1472,7 @@ export const TotalBillPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleQuickPresetStatus('HALF_PAID')}
-                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                  className={`py-3 px-3 rounded-xl border font-bold cursor-pointer transition ${
                     draftPaymentStatus === 'HALF_PAID'
                       ? 'bg-cyan-600/25 border-cyan-400 text-cyan-300'
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
@@ -1377,7 +1483,7 @@ export const TotalBillPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleQuickPresetStatus('PENDING')}
-                  className={`py-2.5 px-2 rounded-xl border font-bold cursor-pointer transition ${
+                  className={`py-3 px-3 rounded-xl border font-bold cursor-pointer transition ${
                     draftPaymentStatus === 'PENDING'
                       ? 'bg-amber-600/25 border-amber-400 text-amber-300'
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
@@ -1388,7 +1494,7 @@ export const TotalBillPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">
                   Advance / Received Amount (₹)
                 </label>
                 <input
@@ -1409,11 +1515,11 @@ export const TotalBillPage: React.FC = () => {
                       setDraftPaymentStatus('PENDING');
                     }
                   }}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-emerald-300 font-bold text-sm outline-none focus:border-cyan-500"
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-emerald-300 font-bold text-base outline-none focus:border-cyan-500"
                 />
               </div>
 
-              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-3.5 space-y-1.5">
+              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-4 space-y-2">
                 <div className="flex justify-between text-slate-400">
                   <span>Bill Amount:</span>
                   <span className="text-white font-bold">₹{paymentModalItem.grandTotal.toLocaleString('en-IN')}</span>
@@ -1424,7 +1530,7 @@ export const TotalBillPage: React.FC = () => {
                     ₹{Math.min(Math.max(0, Number(draftPaidAmount) || 0), paymentModalItem.grandTotal).toLocaleString('en-IN')}
                   </span>
                 </div>
-                <div className="flex justify-between text-amber-300 border-t border-[#1e293b] pt-1.5 font-bold">
+                <div className="flex justify-between text-amber-300 border-t border-[#1e293b] pt-2 font-bold">
                   <span>Balance To Give / Pending:</span>
                   <span>
                     ₹{Math.max(
@@ -1436,19 +1542,19 @@ export const TotalBillPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setPaymentModalItem(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer flex items-center gap-1.5"
+                  className="px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer flex items-center gap-1.5"
                 >
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-4 h-4" />
                   <span>Save Payment</span>
                 </button>
               </div>
@@ -1459,88 +1565,92 @@ export const TotalBillPage: React.FC = () => {
 
       {/* Log / Edit Haulage Trips Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans animate-in fade-in">
-          <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl relative">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
-              <div className="flex items-center gap-3">
-                <div className="bg-cyan-500/10 p-2 rounded-xl text-cyan-400">
-                  <Plus className="w-5 h-5" />
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 sm:p-6 font-sans animate-in fade-in">
+          <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative">
+            <div className="flex items-center justify-between px-7 py-5 border-b border-[#1e293b]">
+              <div className="flex items-center gap-3.5">
+                <div className="bg-cyan-500/10 p-2.5 rounded-xl text-cyan-400">
+                  <Plus className="w-6 h-6" />
                 </div>
-                <h3 className="text-white font-semibold text-lg">
+                <h3 className="text-white font-semibold text-xl">
                   {editingTripId ? 'Edit Boom Pump / Rental Record' : 'Log Total Day Haulage Trips'}
                 </h3>
               </div>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white transition cursor-pointer">
-                <X className="w-5 h-5" />
+              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white transition cursor-pointer p-1">
+                <X className="w-6 h-6" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Trip Date *</label>
-                <input 
-                  type="date"
-                  value={tripData.trip_date}
-                  onChange={(e) => setTripData({...tripData, trip_date: e.target.value})}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Pump Type *</label>
-                <select 
-                  value={tripData.pump_type}
-                  onChange={(e) => setTripData({...tripData, pump_type: e.target.value})}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-amber-400 font-medium text-sm outline-none focus:border-cyan-500"
-                >
-                  <option value="Boom Pump">Boom Pump</option>
-                  <option value="Stationary Pump">Stationary Pump</option>
-                  <option value="Transit Mixer">Transit Mixer</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Vehicle Details *</label>
-                <select 
-                  value={tripData.vehicle_number}
-                  onChange={(e) => handleVehicleChange(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-cyan-500"
-                >
-                  <option value="">Select Concrete Pump / Vehicle No</option>
-                  {vehicleOptions.map((v, idx) => (
-                    <option key={idx} value={v.vehicleNo}>
-                      {v.vehicleNo} ({v.equipmentType || 'Pump/Mixer'} {v.rent !== undefined ? `- ₹${v.rent}` : ''})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Rent (₹) *</label>
-                <input 
-                  type="number"
-                  value={tripData.rent}
-                  onChange={(e) => setTripData({...tripData, rent: Number(e.target.value)})}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-4 flex items-center justify-between font-mono">
+            <div className="p-7 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <span className="text-xs text-slate-400 block font-medium">Total Day Amount:</span>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Trip Date *</label>
+                  <input 
+                    type="date"
+                    value={tripData.trip_date}
+                    onChange={(e) => setTripData({...tripData, trip_date: e.target.value})}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Pump Type *</label>
+                  <select 
+                    value={tripData.pump_type}
+                    onChange={(e) => setTripData({...tripData, pump_type: e.target.value})}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-amber-400 font-medium text-sm outline-none focus:border-cyan-500"
+                  >
+                    <option value="Boom Pump">Boom Pump</option>
+                    <option value="Stationary Pump">Stationary Pump</option>
+                    <option value="Transit Mixer">Transit Mixer</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Vehicle Details *</label>
+                  <select 
+                    value={tripData.vehicle_number}
+                    onChange={(e) => handleVehicleChange(e.target.value)}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-cyan-500"
+                  >
+                    <option value="">Select Concrete Pump / Vehicle No</option>
+                    {vehicleOptions.map((v, idx) => (
+                      <option key={idx} value={v.vehicleNo}>
+                        {v.vehicleNo} ({v.equipmentType || 'Pump/Mixer'} {v.rent !== undefined ? `- ₹${v.rent}` : ''})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Rent (₹) *</label>
+                  <input 
+                    type="number"
+                    value={tripData.rent}
+                    onChange={(e) => setTripData({...tripData, rent: Number(e.target.value)})}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-5 flex items-center justify-between font-mono">
+                <div>
+                  <span className="text-xs sm:text-sm text-slate-400 block font-medium">Total Day Amount:</span>
                   <span className="text-xs text-slate-500">(Auto-linked from selected vehicle record)</span>
                 </div>
-                <div className="text-amber-400 font-bold text-lg">
+                <div className="text-amber-400 font-bold text-xl">
                   ₹{tripData.rent.toLocaleString('en-IN')}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#1e293b] bg-[#0b0f17]/50">
-              <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 rounded-xl text-sm text-slate-300 hover:text-white transition cursor-pointer">
+            <div className="flex items-center justify-end gap-3 px-7 py-5 border-t border-[#1e293b] bg-[#0b0f17]/50">
+              <button onClick={() => setIsModalOpen(false)} className="px-5 py-2.5 rounded-xl text-sm text-slate-300 hover:text-white transition cursor-pointer">
                 Cancel
               </button>
-              <button onClick={handleSaveTripRecord} className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-5 py-2 rounded-xl text-sm shadow-lg shadow-blue-600/30 transition cursor-pointer">
+              <button onClick={handleSaveTripRecord} className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-6 py-2.5 rounded-xl text-sm shadow-lg shadow-blue-600/30 transition cursor-pointer">
                 {editingTripId ? 'Update Record' : 'Save Record'}
               </button>
             </div>
