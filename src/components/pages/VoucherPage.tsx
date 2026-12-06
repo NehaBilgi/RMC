@@ -426,23 +426,9 @@ export const VoucherPage: React.FC = () => {
     setVMode('UPI');
     setVRefNo('');
     setVNotes('');
-
-    if (direction === 'RECEIVED') {
-      const clients = loadWorkDoneClients(currentSiteKey);
-      const preferred =
-        clients.find((c) => c.siteKey === extractCleanSiteName(currentSiteKey)) || clients[0];
-      const initialName = preferred ? preferred.clientName : '';
-      const initialAmt = preferred
-        ? String(Math.round(preferred.balanceDue > 0 ? preferred.balanceDue : preferred.amountPaid))
-        : '';
-      setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: initialName, amount: initialAmt }]);
-      setVPartyName(initialName);
-      setVAmount(initialAmt);
-    } else {
-      setVPartyName('');
-      setVAmount('');
-    }
-
+    setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: '', amount: '' }]);
+    setVPartyName('');
+    setVAmount('');
     setIsModalOpen(true);
   };
 
@@ -612,7 +598,6 @@ export const VoucherPage: React.FC = () => {
     }
   };
 
-  // Always aggregate across ALL sites
   const voucherSummary = useMemo(() => {
     const allSites = getAllVoucherSiteKeys(currentSiteKey);
     const collected: VoucherEntry[] = [];
@@ -1009,43 +994,43 @@ export const VoucherPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Add / Edit Voucher Modal */}
+      {/* Add / Edit Voucher Modal (Wide & Big) */}
       {isModalOpen && (
         <div
           onClick={() => setIsModalOpen(false)}
-          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans"
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-5 sm:p-8 font-sans"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
           >
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+            <div className="flex items-center justify-between px-7 py-5 border-b border-[#1e293b]">
               <div>
-                <h3 className="text-white font-bold text-base">
+                <h3 className="text-white font-bold text-lg">
                   {editingVoucherId ? 'Edit Voucher' : `New Voucher (${currentSiteKey})`}
                 </h3>
-                <p className="text-[11px] text-slate-400 font-mono">
+                <p className="text-xs text-slate-400 font-mono mt-0.5">
                   Payment received or given (staff, diesel, other)
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-white transition cursor-pointer"
+                className="text-slate-400 hover:text-white p-1.5 rounded-xl bg-[#0b0f17] transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveVoucher} className="p-6 space-y-4 text-xs overflow-y-auto">
-              <div className="grid grid-cols-2 gap-2">
+            <form onSubmit={handleSaveVoucher} className="p-7 space-y-5 text-sm overflow-y-auto">
+              <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => {
                     setVDirection('RECEIVED');
                     setVCategory('CLIENT_PAYMENT');
                   }}
-                  className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                  className={`py-3 px-4 rounded-2xl border font-bold cursor-pointer transition ${
                     vDirection === 'RECEIVED'
                       ? 'bg-emerald-600/20 border-emerald-400 text-emerald-300'
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
@@ -1059,7 +1044,7 @@ export const VoucherPage: React.FC = () => {
                     setVDirection('GIVEN');
                     if (vCategory === 'CLIENT_PAYMENT') setVCategory('STAFF_LABOUR');
                   }}
-                  className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
+                  className={`py-3 px-4 rounded-2xl border font-bold cursor-pointer transition ${
                     vDirection === 'GIVEN'
                       ? 'bg-rose-600/20 border-rose-400 text-rose-300'
                       : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
@@ -1069,32 +1054,32 @@ export const VoucherPage: React.FC = () => {
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Date *</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Date *</label>
                   <input
                     type="date"
                     required
                     value={vDate}
                     onChange={(e) => setVDate(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Category *</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Category *</label>
                   {vDirection === 'RECEIVED' ? (
                     <input
                       type="text"
                       readOnly
                       value="Payment Received (Client)"
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none"
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-300 font-bold outline-none"
                     />
                   ) : (
                     <select
                       value={vCategory}
                       onChange={(e) => setVCategory(e.target.value as VoucherCategoryType)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-cyan-500"
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-bold outline-none focus:border-cyan-500"
                     >
                       <option value="STAFF_LABOUR">Staff / Labour Payment</option>
                       <option value="DIESEL">Diesel</option>
@@ -1106,17 +1091,17 @@ export const VoucherPage: React.FC = () => {
               </div>
 
               {vDirection === 'RECEIVED' ? (
-                <div className="space-y-3 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-3.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-slate-300 font-bold">
+                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-slate-200 font-bold text-xs">
                       Received From (Client / Party) & Amount *
                     </label>
                     <button
                       type="button"
                       onClick={handleAddReceivedSiteRow}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition"
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-4 h-4" />
                       <span>Add Site & Amount</span>
                     </button>
                   </div>
@@ -1130,10 +1115,10 @@ export const VoucherPage: React.FC = () => {
                     return (
                       <div
                         key={row.id}
-                        className="bg-[#121824] border border-[#2a374a] rounded-xl p-3 space-y-2"
+                        className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-mono uppercase text-cyan-400 font-bold">
+                          <span className="text-xs font-mono uppercase text-cyan-400 font-bold">
                             Site #{index + 1}
                           </span>
                           {receivedRows.length > 1 && (
@@ -1143,12 +1128,12 @@ export const VoucherPage: React.FC = () => {
                               className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
                               title="Remove site row"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                           <div className="sm:col-span-2">
                             <input
                               type="text"
@@ -1156,7 +1141,7 @@ export const VoucherPage: React.FC = () => {
                               placeholder="Type site / client name to find..."
                               value={row.partyName}
                               onChange={(e) => handleReceivedRowNameChange(row.id, e.target.value)}
-                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
                             />
                             {suggestions.length > 0 && (
                               <select
@@ -1168,7 +1153,7 @@ export const VoucherPage: React.FC = () => {
                                     : ''
                                 }
                                 onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
-                                className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-2.5 py-1.5 text-cyan-300 font-mono text-[10px] font-bold outline-none focus:border-cyan-500 mt-1.5"
+                                className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2.5 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500 mt-2"
                               >
                                 <option value="">
                                   {q ? `Matching sites (${suggestions.length})...` : 'Pick active site from Total Work Done...'}
@@ -1183,7 +1168,7 @@ export const VoucherPage: React.FC = () => {
                           </div>
 
                           <div>
-                            <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                            <label className="block text-xs text-slate-300 font-bold mb-1.5">
                               Amount (₹) *
                             </label>
                             <input
@@ -1199,7 +1184,7 @@ export const VoucherPage: React.FC = () => {
                                   prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
                                 );
                               }}
-                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
                             />
                           </div>
                         </div>
@@ -1207,17 +1192,17 @@ export const VoucherPage: React.FC = () => {
                     );
                   })}
 
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b0f17] border border-[#2a374a] font-mono">
-                    <span className="text-slate-400 text-[11px]">Total Received Amount:</span>
-                    <strong className="text-emerald-400 text-sm">
+                  <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
+                    <span className="text-slate-300 text-xs">Total Received Amount:</span>
+                    <strong className="text-emerald-400 text-base">
                       ₹{Math.round(computedReceivedTotal).toLocaleString('en-IN')}
                     </strong>
                   </div>
                 </div>
               ) : (
-                <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-slate-400 font-bold mb-1">
+                    <label className="block text-slate-300 font-bold mb-1.5 text-xs">
                       {vCategory === 'STAFF_LABOUR'
                         ? 'Staff / Worker Name *'
                         : vCategory === 'DIESEL'
@@ -1236,12 +1221,12 @@ export const VoucherPage: React.FC = () => {
                       }
                       value={vPartyName}
                       onChange={(e) => setVPartyName(e.target.value)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 font-bold mb-1">Amount (₹) *</label>
+                    <label className="block text-slate-300 font-bold mb-1.5 text-xs">Amount (₹) *</label>
                     <input
                       type="number"
                       min="1"
@@ -1250,60 +1235,61 @@ export const VoucherPage: React.FC = () => {
                       placeholder="0"
                       value={vAmount}
                       onChange={(e) => setVAmount(e.target.value)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
                     />
                   </div>
-                </>
+                </div>
               )}
 
-              <div>
-                <label className="block text-slate-400 font-bold mb-1">Payment Mode</label>
-                <select
-                  value={vMode}
-                  onChange={(e) => setVMode(e.target.value as VoucherPaymentMode)}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
-                >
-                  <option value="UPI">UPI</option>
-                  <option value="CASH">Cash</option>
-                  <option value="BANK">Bank Transfer</option>
-                  <option value="CHEQUE">Cheque</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Reference / Bill No</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Payment Mode</label>
+                  <select
+                    value={vMode}
+                    onChange={(e) => setVMode(e.target.value as VoucherPaymentMode)}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="CASH">Cash</option>
+                    <option value="BANK">Bank Transfer</option>
+                    <option value="CHEQUE">Cheque</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Reference / Bill No</label>
                   <input
                     type="text"
                     placeholder="Optional"
                     value={vRefNo}
                     onChange={(e) => setVRefNo(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Remarks</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Remarks</label>
                   <input
                     type="text"
                     placeholder="Optional"
                     value={vNotes}
                     onChange={(e) => setVNotes(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1e293b]">
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#1e293b]">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className={`px-5 py-2 rounded-xl text-white font-bold cursor-pointer transition flex items-center gap-1.5 ${
+                  className={`px-6 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer transition flex items-center gap-1.5 ${
                     vDirection === 'RECEIVED'
                       ? 'bg-emerald-600 hover:bg-emerald-500'
                       : 'bg-blue-600 hover:bg-blue-500'
