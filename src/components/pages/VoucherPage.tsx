@@ -70,12 +70,20 @@ export interface VoucherEntry {
   linkedExpenseId?: string;
 }
 
+interface LocationDueBreakdown {
+  label: string;
+  totalBilled: number;
+  amountPaid: number;
+  balanceDue: number;
+}
+
 interface WorkDoneClientOption {
   optionKey: string;
   clientName: string;
   siteKey: string;
   siteLocation?: string;
   locations: string[];
+  locationDues: Record<string, LocationDueBreakdown>;
   totalBilled: number;
   amountPaid: number;
   balanceDue: number;
@@ -539,6 +547,7 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
         siteKey: sKey,
         siteLocation: regLocs[0] || '',
         locations: regLocs,
+        locationDues: {},
         totalBilled: 0,
         amountPaid: 0,
         balanceDue: 0,
@@ -549,6 +558,20 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
           existing.locations.push(l);
         }
       });
+
+      const resolvedInvLoc = invLoc || existing.locations[0] || '';
+      const locMapKey = resolvedInvLoc.trim().toLowerCase() || '__default__';
+      const locBucket = existing.locationDues[locMapKey] || {
+        label: resolvedInvLoc || 'Primary Site',
+        totalBilled: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+      };
+      locBucket.totalBilled += total;
+      locBucket.amountPaid += paid;
+      locBucket.balanceDue += due;
+      existing.locationDues[locMapKey] = locBucket;
+
       existing.totalBilled += total;
       existing.amountPaid += paid;
       existing.balanceDue += due;
@@ -563,7 +586,7 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
       const lines =
         Array.isArray(v.allocations) && v.allocations.length > 0
           ? v.allocations
-          : [{ partyName: v.partyName || sKey, amount: v.amount }];
+          : [{ partyName: v.partyName || sKey, siteLocation: v.siteLocation, amount: v.amount }];
 
       lines.forEach((ln) => {
         const amt = Math.max(0, Number(ln.amount) || 0);
@@ -578,6 +601,25 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
           const item = map.get(matchKey)!;
           item.amountPaid += amt;
           item.balanceDue = Math.max(0, item.balanceDue - amt);
+
+          const rawVLoc = String(ln.siteLocation || v.siteLocation || '').trim().toLowerCase();
+          let remainingToDeduct = amt;
+          if (rawVLoc && item.locationDues[rawVLoc]) {
+            const bucket = item.locationDues[rawVLoc];
+            const applied = Math.min(bucket.balanceDue, remainingToDeduct);
+            bucket.amountPaid += applied;
+            bucket.balanceDue = Math.max(0, bucket.balanceDue - applied);
+            remainingToDeduct -= applied;
+          }
+          if (remainingToDeduct > 0 && !rawVLoc) {
+            Object.values(item.locationDues).forEach((bucket) => {
+              if (remainingToDeduct <= 0 || bucket.balanceDue <= 0) return;
+              const applied = Math.min(bucket.balanceDue, remainingToDeduct);
+              bucket.amountPaid += applied;
+              bucket.balanceDue = Math.max(0, bucket.balanceDue - applied);
+              remainingToDeduct -= applied;
+            });
+          }
         }
       });
     });
@@ -586,6 +628,19 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
   return Array.from(map.values())
     .filter((c) => c.balanceDue > 0)
     .sort((a, b) => b.balanceDue - a.balanceDue);
+};
+
+const getLocationDueForClient = (client: WorkDoneClientOption, locName?: string): number => {
+  const keys = Object.keys(client.locationDues || {});
+  if (keys.length === 0) return client.balanceDue;
+  if (locName && locName.trim()) {
+    const key = locName.trim().toLowerCase();
+    if (client.locationDues[key]) {
+      return Math.max(0, client.locationDues[key].balanceDue);
+    }
+    return 0;
+  }
+  return client.balanceDue;
 };
 
 export const VoucherPage: React.FC = () => {
@@ -847,12 +902,16 @@ export const VoucherPage: React.FC = () => {
     return cleanParty || extractCleanSiteName(fallbackSiteKey);
   };
 
-  const getSuggestedAmountForClient = (name: string): string => {
+  const getSuggestedAmountForClient = (name: string, locName?: string): string => {
     const clean = name.trim().toLowerCase();
     if (!clean) return '';
     const found = workDoneClients.find((c) => c.clientName.toLowerCase() === clean);
     if (!found) return '';
-    return found.balanceDue > 0 ? String(Math.round(found.balanceDue)) : '';
+    const dueAmt =
+      locName && found.locations.length > 1
+        ? getLocationDueForClient(found, locName)
+        : found.balanceDue;
+    return dueAmt > 0 ? String(Math.round(dueAmt)) : '';
   };
 
   const getLocationsForClientOption = (clientName: string): string[] => {
@@ -872,7 +931,7 @@ export const VoucherPage: React.FC = () => {
     setReceivedRows((prev) =>
       prev.map((r) => {
         if (r.id !== rowId) return r;
-        const suggested = getSuggestedAmountForClient(chosenClient);
+        const suggested = getSuggestedAmountForClient(chosenClient, resolvedLoc);
         return {
           ...r,
           partyName: chosenClient,
@@ -2369,15 +2428,18 @@ export const VoucherPage: React.FC = () => {
                               <option value="">-- Choose Client / Site from Total Work Done --</option>
                               {workDoneClients.flatMap((c) => {
                                 if (c.locations.length > 1) {
-                                  return c.locations.map((loc) => (
-                                    <option
-                                      key={`${c.clientName}||${loc}`}
-                                      value={`${c.clientName}||${loc}`}
-                                    >
-                                      {c.clientName} ({loc}) — Due: ₹
-                                      {Math.round(c.balanceDue).toLocaleString('en-IN')}
-                                    </option>
-                                  ));
+                                  return c.locations.map((loc) => {
+                                    const locDue = getLocationDueForClient(c, loc);
+                                    return (
+                                      <option
+                                        key={`${c.clientName}||${loc}`}
+                                        value={`${c.clientName}||${loc}`}
+                                      >
+                                        {c.clientName} ({loc}) — Due: ₹
+                                        {Math.round(locDue).toLocaleString('en-IN')}
+                                      </option>
+                                    );
+                                  });
                                 }
                                 return [
                                   <option key={c.clientName} value={c.clientName}>
@@ -2400,9 +2462,16 @@ export const VoucherPage: React.FC = () => {
                                 value={row.siteLocation || rowLocations[0] || ''}
                                 onChange={(e) => {
                                   const locVal = e.target.value;
+                                  const nextSuggested = getSuggestedAmountForClient(row.partyName, locVal);
                                   setReceivedRows((prev) =>
                                     prev.map((r) =>
-                                      r.id === row.id ? { ...r, siteLocation: locVal } : r
+                                      r.id === row.id
+                                        ? {
+                                            ...r,
+                                            siteLocation: locVal,
+                                            amount: nextSuggested || r.amount,
+                                          }
+                                        : r
                                     )
                                   );
                                 }}
