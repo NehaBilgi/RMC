@@ -502,6 +502,9 @@ export const TotalBillPage: React.FC = () => {
     const handleSync = () => loadData();
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_invoices_updated', handleSync);
+    window.addEventListener('concrete360_trips_updated', handleSync);
+    window.addEventListener('concrete360_payments_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_site_tests_updated', handleSync);
     window.addEventListener('storage', handleSync);
@@ -509,6 +512,9 @@ export const TotalBillPage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_invoices_updated', handleSync);
+      window.removeEventListener('concrete360_trips_updated', handleSync);
+      window.removeEventListener('concrete360_payments_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_site_tests_updated', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -586,6 +592,21 @@ export const TotalBillPage: React.FC = () => {
       updatedAt: new Date().toISOString()
     };
     persistPaymentMap(existingMap);
+
+    if (supabase) {
+      try {
+        const cleanSite = String(currentSiteKey || '').trim().toUpperCase();
+        cloudStorage.markLocalWrite();
+        void (supabase as any).from('site_payments').upsert({
+          id: `${cleanSite}__${paymentModalItem.id}`,
+          site_name: cleanSite,
+          bill_id: paymentModalItem.id,
+          paid_amount: paid,
+          status: finalStatus,
+          updated_at: existingMap[paymentModalItem.id].updatedAt
+        }, { onConflict: 'id' });
+      } catch {}
+    }
 
     setLedgerItems(prev =>
       prev.map(row =>
