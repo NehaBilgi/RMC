@@ -1675,18 +1675,18 @@ export const BillingRMC: React.FC = () => {
 
       {/* Invoice Generation / Edit Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-lg shadow-2xl p-6 space-y-5 font-mono max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-[#1b273d] pb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  <FileText className="w-4 h-4" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in">
+          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-3xl shadow-2xl p-6 sm:p-8 space-y-6 font-mono max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#1b273d] pb-5">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                  <FileText className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider font-sans">
+                  <h3 className="text-lg sm:text-xl font-black text-white uppercase tracking-wider font-sans">
                     {editingInvoiceId ? 'EDIT CUSTOMER RMC INVOICE' : 'GENERATE CUSTOMER RMC INVOICE'}
                   </h3>
-                  <p className="text-[11px] text-cyan-400 font-mono">
+                  <p className="text-xs sm:text-sm text-cyan-400 font-mono mt-0.5">
                     Active Client: <strong className="text-white">{siteDetails.clientName || currentSiteKey}</strong> | Site: {currentSiteKey}
                   </p>
                 </div>
@@ -1697,23 +1697,23 @@ export const BillingRMC: React.FC = () => {
                   setIsModalOpen(false);
                   setEditingInvoiceId(null);
                 }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
+                className="text-slate-400 hover:text-white p-2 rounded-xl bg-[#121c2d] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-6 h-6" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveInvoice} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveInvoice} className="space-y-5 text-xs sm:text-sm">
               {/* Work Element Selector */}
-              <div className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-2xl space-y-1.5">
-                <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-1.5 text-[11px]">
-                  <Filter className="w-3.5 h-3.5 text-blue-400" />
+              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-2">
+                <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
+                  <Filter className="w-4 h-4 text-blue-400" />
                   <span>Select Structural Work Element (Linked Report):</span>
                 </label>
                 <select
                   value={selectedWorkId}
                   onChange={handleWorkElementChange}
-                  className="w-full px-3 py-2.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white font-bold outline-none cursor-pointer text-xs"
+                  className="w-full px-4 py-3.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white font-bold outline-none cursor-pointer text-sm"
                 >
                   <option value="ALL">All Site Works Combined</option>
                   {measurementItems.map(it => (
@@ -1724,57 +1724,58 @@ export const BillingRMC: React.FC = () => {
                 </select>
               </div>
 
-              {/* Invoice Date */}
-              <div className="space-y-1.5">
-                <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-1.5 text-[11px]">
-                  <Calendar className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Invoice Date:</span>
-                </label>
-                <input
-                  type="date"
-                  value={invoiceDate}
-                  onChange={(e) => setInvoiceDate(e.target.value)}
-                  className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-xs"
-                />
-              </div>
-
-              {/* Concrete Mix Grade */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-slate-300 font-bold uppercase tracking-wider">Concrete Mix Grade (From Report)</label>
-                  <span className="text-[10px] text-cyan-400 font-bold">From Category of Material</span>
+              {/* Invoice Date & Concrete Mix Grade */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
+                    <Calendar className="w-4 h-4 text-cyan-400" />
+                    <span>Invoice Date:</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={invoiceDate}
+                    onChange={(e) => setInvoiceDate(e.target.value)}
+                    className="w-full px-4 py-3.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-sm"
+                  />
                 </div>
-                <select
-                  value={mixGrade}
-                  onChange={(e) => handleMixGradeChange(e.target.value)}
-                  className="w-full px-3 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-400 font-bold outline-none cursor-pointer text-xs"
-                >
-                  {materialGrades.map((mat, idx) => {
-                    const gradeLabel = extractGradeCode(mat) || mat.grade || mat.name || 'M25';
-                    const gradeRate = extractItemRate(mat) || 4500;
-                    return (
-                      <option key={mat.id || idx} value={gradeLabel}>
-                        {gradeLabel} — ₹{gradeRate.toLocaleString('en-IN')}/m³
-                      </option>
-                    );
-                  })}
-                </select>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-slate-300 font-bold uppercase tracking-wider text-xs">Concrete Mix Grade</label>
+                    <span className="text-[11px] text-cyan-400 font-bold">From Category of Material</span>
+                  </div>
+                  <select
+                    value={mixGrade}
+                    onChange={(e) => handleMixGradeChange(e.target.value)}
+                    className="w-full px-4 py-3.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-400 font-bold outline-none cursor-pointer text-sm"
+                  >
+                    {materialGrades.map((mat, idx) => {
+                      const gradeLabel = extractGradeCode(mat) || mat.grade || mat.name || 'M25';
+                      const gradeRate = extractItemRate(mat) || 4500;
+                      return (
+                        <option key={mat.id || idx} value={gradeLabel}>
+                          {gradeLabel} — ₹{gradeRate.toLocaleString('en-IN')}/m³
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               </div>
 
               {/* Vehicle Number */}
-              <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl space-y-2">
+              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-1.5 text-[11px]">
+                  <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
                     <Truck className="w-4 h-4 text-amber-400" />
                     <span>Vehicle Number:</span>
                   </label>
-                  <span className="text-[10px] text-cyan-400 font-mono">From Transit Mixer Page</span>
+                  <span className="text-xs text-cyan-400 font-mono">From Transit Mixer Page</span>
                 </div>
 
                 <select
                   value={selectedVehicleNo}
                   onChange={(e) => handleVehicleChange(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none cursor-pointer text-xs"
+                  className="w-full px-4 py-3.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none cursor-pointer text-sm"
                 >
                   {transitTrucks.map((t, idx) => (
                     <option key={t.id || idx} value={t.vehicleNo}>
@@ -1784,11 +1785,12 @@ export const BillingRMC: React.FC = () => {
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Volume & Unit Rate */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-slate-300 font-bold uppercase tracking-wider">Volume (m³)</label>
-                    <span className={`text-[10px] font-bold ${remainingVolume > 0 && remainingVolume < currentMixerCapacity ? 'text-amber-400' : 'text-cyan-400'}`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-slate-300 font-bold uppercase tracking-wider text-xs">Volume (m³)</label>
+                    <span className={`text-xs font-bold ${remainingVolume > 0 && remainingVolume < currentMixerCapacity ? 'text-amber-400' : 'text-cyan-400'}`}>
                       {remainingVolume > 0 && remainingVolume < currentMixerCapacity
                         ? `Rem. Balance (${remainingVolume} m³)`
                         : `Capacity (${currentMixerCapacity} m³)`}
@@ -1802,22 +1804,22 @@ export const BillingRMC: React.FC = () => {
                       const val = e.target.value;
                       setVolumeM3(val === '' ? '' : Number(val));
                     }}
-                    className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-400 font-bold outline-none focus:border-blue-500 text-sm"
+                    className="w-full px-4 py-3.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-400 font-bold outline-none focus:border-blue-500 text-base"
                   />
                   {remainingVolume > 0 && numVolume > remainingVolume && (
-                    <p className="text-[10px] text-rose-400 mt-1 font-sans">
+                    <p className="text-xs text-rose-400 mt-1.5 font-sans">
                       ⚠️ Exceeds remaining site balance ({remainingVolume} m³)
                     </p>
                   )}
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-slate-300 font-bold uppercase tracking-wider">Unit Rate (₹ / m³)</label>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-slate-300 font-bold uppercase tracking-wider text-xs">Unit Rate (₹ / m³)</label>
                     <button
                       type="button"
                       onClick={() => syncUnitRateFromCatalog(mixGrade)}
-                      className="text-[10px] text-amber-400 hover:text-amber-300 underline cursor-pointer"
+                      className="text-xs text-amber-400 hover:text-amber-300 underline cursor-pointer"
                     >
                       Sync Rate
                     </button>
@@ -1829,148 +1831,148 @@ export const BillingRMC: React.FC = () => {
                       const val = e.target.value;
                       setUnitRate(val === '' ? '' : Number(val));
                     }}
-                    className="w-full px-4 py-3 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-sm font-mono"
+                    className="w-full px-4 py-3.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-base font-mono"
                   />
                 </div>
               </div>
 
-            {/* DISCOUNT SECTION */}
-            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-slate-300 font-bold uppercase tracking-wider text-[11px]">Apply Discount</label>
-                <div className="flex bg-[#0b1322] rounded-lg p-0.5 border border-[#1b273d] text-[10px]">
+              {/* DISCOUNT SECTION */}
+              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-slate-300 font-bold uppercase tracking-wider text-xs">Apply Discount</label>
+                  <div className="flex bg-[#0b1322] rounded-lg p-1 border border-[#1b273d] text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('flat')}
+                      className={`px-3 py-1.5 rounded-md transition-all font-bold cursor-pointer ${discountType === 'flat' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                    >
+                      Flat (₹)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('percentage')}
+                      className={`px-3 py-1.5 rounded-md transition-all font-bold cursor-pointer ${discountType === 'percentage' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                    >
+                      Percent (%)
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder={discountType === 'flat' ? 'Enter discount amount in ₹' : 'Enter discount percentage %'}
+                  value={discountValue}
+                  onChange={(e) => setDiscountValue(e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full px-4 py-3 bg-[#0b1322] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-emerald-500 text-sm font-mono"
+                />
+              </div>
+
+              {/* PUMPING EQUIPMENT SECTION */}
+              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-3">
+                <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
+                  <Wrench className="w-4 h-4 text-amber-400" />
+                  <span>Pump Equipment & Charges</span>
+                </label>
+                <div className="grid grid-cols-3 gap-3">
                   <button
                     type="button"
-                    onClick={() => setDiscountType('flat')}
-                    className={`px-2.5 py-1 rounded-md transition-all font-bold cursor-pointer ${discountType === 'flat' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                    onClick={() => setPumpType('none')}
+                    className={`py-3 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer ${pumpType === 'none' ? 'bg-slate-700 border-slate-500 text-white' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
                   >
-                    Flat (₹)
+                    No Pump
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDiscountType('percentage')}
-                    className={`px-2.5 py-1 rounded-md transition-all font-bold cursor-pointer ${discountType === 'percentage' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                    onClick={() => { setPumpType('static'); if (Number(pumpRate) <= 0) setPumpRate(10000); }}
+                    className={`py-3 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer ${pumpType === 'static' ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
                   >
-                    Percent (%)
+                    Static Pump
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPumpType('boom'); if (Number(pumpRate) <= 0) setPumpRate(15000); }}
+                    className={`py-3 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer ${pumpType === 'boom' ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
+                  >
+                    Boom Pump
                   </button>
                 </div>
-              </div>
-              <input
-                type="number"
-                step="any"
-                placeholder={discountType === 'flat' ? 'Enter discount amount in ₹' : 'Enter discount percentage %'}
-                value={discountValue}
-                onChange={(e) => setDiscountValue(e.target.value === '' ? '' : Number(e.target.value))}
-                className="w-full px-3 py-2.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-emerald-500 text-xs font-mono"
-              />
-            </div>
 
-            {/* PUMPING EQUIPMENT SECTION */}
-            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl space-y-3">
-              <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-1.5 text-[11px]">
-                <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                <span>Pump Equipment & Charges</span>
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPumpType('none')}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${pumpType === 'none' ? 'bg-slate-700 border-slate-500 text-white' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
-                >
-                  No Pump
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPumpType('static'); if (Number(pumpRate) <= 0) setPumpRate(10000); }}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${pumpType === 'static' ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
-                >
-                  Static Pump
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPumpType('boom'); if (Number(pumpRate) <= 0) setPumpRate(15000); }}
-                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${pumpType === 'boom' ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400' : 'bg-[#0b1322] border-[#1b273d] text-slate-400'}`}
-                >
-                  Boom Pump
-                </button>
+                {pumpType !== 'none' && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1.5 font-bold">
+                      {pumpType === 'static' ? 'Static Pump Charges (₹)' : 'Boom Pump Charges (₹)'}
+                    </label>
+                    <input
+                      type="number"
+                      value={pumpRate}
+                      onChange={(e) => setPumpRate(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full px-4 py-3 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-emerald-500 text-sm font-mono"
+                    />
+                  </div>
+                )}
               </div>
 
-              {pumpType !== 'none' && (
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1 font-bold">
-                    {pumpType === 'static' ? 'Static Pump Charges (₹)' : 'Boom Pump Charges (₹)'}
-                  </label>
-                  <input
-                    type="number"
-                    value={pumpRate}
-                    onChange={(e) => setPumpRate(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full px-3 py-2.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-emerald-500 text-xs font-mono"
-                  />
-                </div>
-              )}
-            </div>
-
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex items-center gap-3 pt-1">
                 <input
                   type="checkbox"
                   id="gstCheck"
                   checked={applyGst}
                   onChange={(e) => setApplyGst(e.target.checked)}
-                  className="w-4 h-4 rounded bg-[#070d1a] border-[#1b273d] text-blue-600 focus:ring-0 cursor-pointer"
+                  className="w-5 h-5 rounded bg-[#070d1a] border-[#1b273d] text-blue-600 focus:ring-0 cursor-pointer"
                 />
-                <label htmlFor="gstCheck" className="text-slate-300 font-bold cursor-pointer">
+                <label htmlFor="gstCheck" className="text-slate-300 font-bold cursor-pointer text-sm">
                   Apply GST (18%) on Concrete & Pumping Subtotal
                 </label>
               </div>
 
-              <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-2 text-xs">
+              <div className="bg-[#070d1a] border border-[#1b273d] p-5 rounded-2xl space-y-2.5 text-sm">
                 <div className="flex justify-between text-slate-400">
                   <span>Concrete Subtotal ({numVolume} m³ × ₹{numRate}):</span>
                   <span>₹{Math.round(concreteSubtotal).toLocaleString('en-IN')}</span>
                 </div>
-              {discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-400">
-                  <span>Discount ({discountType === 'percentage' ? `${discountValue}%` : 'Flat'}):</span>
-                  <span>-₹{Math.round(discountAmount).toLocaleString('en-IN')}</span>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-400">
+                    <span>Discount ({discountType === 'percentage' ? `${discountValue}%` : 'Flat'}):</span>
+                    <span>-₹{Math.round(discountAmount).toLocaleString('en-IN')}</span>
+                  </div>
+                )}
+                {pumpType !== 'none' && (
+                  <div className="flex justify-between text-amber-400">
+                    <span>{pumpType === 'static' ? 'Static Pump Charges' : 'Boom Pump Charges'}:</span>
+                    <span>+₹{Math.round(Number(pumpRate) || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-slate-300 border-t border-[#1b273d] pt-2">
+                  <span>Taxable Subtotal:</span>
+                  <span>₹{Math.round(taxableSubtotal).toLocaleString('en-IN')}</span>
                 </div>
-              )}
-              {pumpType !== 'none' && (
-                <div className="flex justify-between text-amber-400">
-                  <span>{pumpType === 'static' ? 'Static Pump Charges' : 'Boom Pump Charges'}:</span>
-                  <span>+₹{Math.round(Number(pumpRate) || 0).toLocaleString('en-IN')}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-slate-300 border-t border-[#1b273d] pt-1.5">
-                <span>Taxable Subtotal:</span>
-                <span>₹{Math.round(taxableSubtotal).toLocaleString('en-IN')}</span>
-              </div>
                 {applyGst && (
                   <div className="flex justify-between text-slate-400">
                     <span>GST (18%):</span>
                     <span>₹{Math.round(gstAmount).toLocaleString('en-IN')}</span>
                   </div>
                 )}
-                <div className="flex justify-between items-center pt-2 border-t border-[#1b273d] text-sm font-black text-emerald-400">
+                <div className="flex justify-between items-center pt-2.5 border-t border-[#1b273d] text-base sm:text-lg font-black text-emerald-400">
                   <span>Grand Total:</span>
-                  <span className="text-base">₹{Math.round(grandTotal).toLocaleString('en-IN')}</span>
+                  <span>₹{Math.round(grandTotal).toLocaleString('en-IN')}</span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#1b273d]">
+              <div className="flex items-center justify-end gap-3 pt-5 border-t border-[#1b273d]">
                 <button
                   type="button"
                   onClick={() => {
                     setIsModalOpen(false);
                     setEditingInvoiceId(null);
                   }}
-                  className="px-5 py-3 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer text-xs"
+                  className="px-6 py-3.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer text-sm"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   onClick={handleSaveInvoice}
-                  className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer text-xs transition"
+                  className="px-7 py-3.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 cursor-pointer text-sm transition"
                 >
                   {editingInvoiceId ? 'Update Tax Invoice' : 'Issue Tax Invoice'}
                 </button>
