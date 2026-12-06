@@ -444,7 +444,7 @@ export const OwnerViewPage: React.FC = () => {
     let totalClearedAmount = 0;
     let totalPendingAmount = 0;
     let vehicleRentTotal = 0;
-    let haulageTripTotal = 0;
+    let materialTripTotal = 0;
     let totalCementKg = 0;
     let totalGgbsKg = 0;
     let cementAmount = 0;
@@ -579,7 +579,7 @@ export const OwnerViewPage: React.FC = () => {
         isWithinDateFilter(tr.date, fromDate, toDate)
       );
       siteHaulageTrips.forEach((tr) => {
-        haulageTripTotal += tr.amount;
+        materialTripTotal += tr.amount;
         addToTimeBucket(tr.date, {
           expenses: tr.amount,
         });
@@ -603,18 +603,26 @@ export const OwnerViewPage: React.FC = () => {
     const dieselTotal = allManualExpenses
       .filter((e) => e.category === 'DIESEL')
       .reduce((sum, e) => sum + e.amount, 0);
-    const materialTotal =
-      allManualExpenses
-        .filter(
-          (e) =>
-            e.category === 'HAULAGE_MATERIAL' ||
-            e.category === 'MAINTENANCE' ||
-            e.category === 'OTHER'
-        )
-        .reduce((sum, e) => sum + e.amount, 0) + haulageTripTotal;
+    const otherManualExpensesTotal = allManualExpenses
+      .filter(
+        (e) =>
+          e.category === 'HAULAGE_MATERIAL' ||
+          e.category === 'MAINTENANCE' ||
+          e.category === 'OTHER'
+      )
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    // Material card comes strictly from trips; total expenses still include other expenses
+    const materialTotal = Math.round(materialTripTotal);
 
     const totalExpenses = Math.round(
-      labourTotal + dieselTotal + vehicleRentTotal + materialTotal + cementAmount + ggbsAmount
+      labourTotal +
+        dieselTotal +
+        vehicleRentTotal +
+        materialTotal +
+        otherManualExpensesTotal +
+        cementAmount +
+        ggbsAmount
     );
 
     const saleRounded = Math.round(totalSaleAmount);
@@ -639,7 +647,7 @@ export const OwnerViewPage: React.FC = () => {
       totalExpenses,
       labourTotal: Math.round(labourTotal),
       dieselTotal: Math.round(dieselTotal),
-      materialTotal: Math.round(materialTotal),
+      materialTotal,
       vehicleRentTotal: Math.round(vehicleRentTotal),
       cementKg: Math.round(totalCementKg),
       ggbsKg: Math.round(totalGgbsKg),
@@ -950,7 +958,7 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.materialTotal.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Haulage Trips & Material Expenses
+            Haulage Trips Only
           </span>
         </div>
 
