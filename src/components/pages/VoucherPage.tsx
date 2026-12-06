@@ -12,6 +12,8 @@ import {
   Users,
   Fuel,
   Wallet,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import type { ExpenseCategoryType, OwnerExpenseItem } from './OwnerViewPage';
@@ -38,6 +40,9 @@ export interface VoucherEntry {
   direction: VoucherDirectionType;
   category: VoucherCategoryType;
   partyName: string;
+  vehicleNo?: string;
+  litres?: number;
+  dieselRate?: number;
   allocations?: VoucherSiteAllocation[];
   amount: number;
   referenceNo?: string;
@@ -63,6 +68,17 @@ interface StaffLineDraft {
   id: string;
   workerName: string;
   amount: string;
+}
+
+interface TransitMixerOption {
+  vehicleNo: string;
+  capacityM3?: number;
+  equipmentType?: string;
+}
+
+interface DieselRateConfig {
+  rate: number;
+  locked: boolean;
 }
 
 const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
@@ -108,6 +124,91 @@ const persistSavedWorkers = (siteKey: string, names: string[]): string[] => {
     } catch {}
   });
   return cleaned;
+};
+
+const getDieselRateStorageKey = (siteKey: string): string =>
+  `concrete360_diesel_rate_config_${extractCleanSiteName(siteKey)}`;
+
+const loadDieselRateConfig = (siteKey: string): DieselRateConfig => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  try {
+    const raw = localStorage.getItem(getDieselRateStorageKey(cleanSite));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const r = Number(parsed?.rate);
+      if (Number.isFinite(r) && r > 0) {
+        return { rate: r, locked: parsed?.locked !== false };
+      }
+    }
+    const legacyRate = Number(localStorage.getItem(`concrete360_diesel_rate_${cleanSite}`));
+    if (Number.isFinite(legacyRate) && legacyRate > 0) {
+      return { rate: legacyRate, locked: true };
+    }
+  } catch {}
+  return { rate: 90, locked: false };
+};
+
+const persistDieselRateConfig = (siteKey: string, cfg: DieselRateConfig): DieselRateConfig => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const safeRate = Math.max(0, Number(cfg.rate) || 0);
+  const next: DieselRateConfig = { rate: safeRate, locked: Boolean(cfg.locked) };
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(getDieselRateStorageKey(cleanSite), JSON.stringify(next));
+      localStorage.setItem(`concrete360_diesel_rate_${cleanSite}`, String(safeRate));
+    } catch {}
+  });
+  return next;
+};
+
+const loadTransitMixerVehicles = (siteKey: string): TransitMixerOption[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const keys = [
+    `concrete360_transit_mixers_${cleanSite}`,
+    'concrete360_transit_mixers',
+    `concrete360_transit_mixer_fleet_${cleanSite}`,
+    'concrete360_transit_mixer_fleet',
+    `concrete360_site_transit_mixers_${cleanSite}`,
+    'concrete360_fleet_vehicles',
+    'pave_transit_mixers',
+  ];
+
+  const seen = new Map<string, TransitMixerOption>();
+
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+
+      parsed.forEach((v: any) => {
+        const vNo = String(
+          v?.vehicleNo ||
+            v?.vehicleNumber ||
+            v?.vNo ||
+            v?.truckNo ||
+            v?.regNo ||
+            v?.number ||
+            v?.name ||
+            ''
+        )
+          .trim()
+          .toUpperCase();
+        if (!vNo) return;
+        const cap = Number(v?.mixerCapacity || v?.capacityM3 || v?.capacity || 0);
+        if (!seen.has(vNo)) {
+          seen.set(vNo, {
+            vehicleNo: vNo,
+            capacityM3: Number.isFinite(cap) && cap > 0 ? cap : undefined,
+            equipmentType: String(v?.equipmentType || v?.type || 'Transit Mixer'),
+          });
+        }
+      });
+    } catch {}
+  }
+
+  return Array.from(seen.values());
 };
 
 const formatDateDMY = (dateStr: string) => {
@@ -197,6 +298,9 @@ const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
           (item.category as VoucherCategoryType) ||
           (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
         partyName: String(item.partyName || ''),
+        vehicleNo: item.vehicleNo ? String(item.vehicleNo) : undefined,
+        litres: item.litres !== undefined ? Number(item.litres) : undefined,
+        dieselRate: item.dieselRate !== undefined ? Number(item.dieselRate) : undefined,
         allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
         amount: Math.max(0, Number(item.amount) || 0),
         referenceNo: item.referenceNo ? String(item.referenceNo) : '',
@@ -324,6 +428,14 @@ export const VoucherPage: React.FC = () => {
   const [vDate, setVDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [vPartyName, setVPartyName] = useState<string>('');
   const [vAmount, setVAmount] = useState<string>('');
+
+  // Diesel Vehicle No, Litres, and Set & Lock Rate
+  const initialDieselCfg = loadDieselRateConfig(getActiveSiteKey());
+  const [selectedVehicleNo, setSelectedVehicleNo] = useState<string>('');
+  const [dieselLitres, setDieselLitres] = useState<string>('');
+  const [dieselRateInput, setDieselRateInput] = useState<string>(String(initialDieselCfg.rate));
+  const [isDieselRateLocked, setIsDieselRateLocked] = useState<boolean>(initialDieselCfg.locked);
+
   const [receivedRows, setReceivedRows] = useState<ReceivedLineDraft[]>([
     { id: 'ROW-1', partyName: '', amount: '' },
   ]);
@@ -340,6 +452,9 @@ export const VoucherPage: React.FC = () => {
 
   useEffect(() => {
     setSavedWorkers(loadSavedWorkers(currentSiteKey));
+    const cfg = loadDieselRateConfig(currentSiteKey);
+    setDieselRateInput(String(cfg.rate));
+    setIsDieselRateLocked(cfg.locked);
   }, [currentSiteKey, refreshTick]);
 
   useEffect(() => {
@@ -348,19 +463,76 @@ export const VoucherPage: React.FC = () => {
       const nextSite = getActiveSiteKey();
       setCurrentSiteKey(nextSite);
       setSavedWorkers(loadSavedWorkers(nextSite));
+      const cfg = loadDieselRateConfig(nextSite);
+      setDieselRateInput(String(cfg.rate));
+      setIsDieselRateLocked(cfg.locked);
       setRefreshTick((t) => t + 1);
     };
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_transit_mixer_updated', handleSync);
+    window.addEventListener('concrete360_fleet_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
+      window.removeEventListener('concrete360_fleet_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
   }, []);
+
+  const transitMixerList = useMemo(
+    () => loadTransitMixerVehicles(currentSiteKey),
+    [currentSiteKey, refreshTick]
+  );
+
+  const handleToggleSetAndLockDieselRate = () => {
+    if (!isDieselRateLocked) {
+      const numericRate = Math.max(0, Number(dieselRateInput) || 0);
+      if (numericRate <= 0) return;
+      const saved = persistDieselRateConfig(currentSiteKey, {
+        rate: numericRate,
+        locked: true,
+      });
+      setDieselRateInput(String(saved.rate));
+      setIsDieselRateLocked(true);
+
+      const litersNum = Number(dieselLitres);
+      if (Number.isFinite(litersNum) && litersNum > 0) {
+        setVAmount(String(Math.round(litersNum * saved.rate)));
+      }
+    } else {
+      const unlocked = persistDieselRateConfig(currentSiteKey, {
+        rate: Math.max(0, Number(dieselRateInput) || 0),
+        locked: false,
+      });
+      setIsDieselRateLocked(unlocked.locked);
+    }
+  };
+
+  const handleDieselLitresChange = (nextLitres: string) => {
+    setDieselLitres(nextLitres);
+    const lNum = Number(nextLitres);
+    const rNum = Number(dieselRateInput);
+    if (Number.isFinite(lNum) && lNum > 0 && Number.isFinite(rNum) && rNum > 0) {
+      setVAmount(String(Math.round(lNum * rNum)));
+    } else if (!nextLitres.trim()) {
+      setVAmount('');
+    }
+  };
+
+  const handleDieselRateChange = (nextRate: string) => {
+    if (isDieselRateLocked) return;
+    setDieselRateInput(nextRate);
+    const lNum = Number(dieselLitres);
+    const rNum = Number(nextRate);
+    if (Number.isFinite(lNum) && lNum > 0 && Number.isFinite(rNum) && rNum > 0) {
+      setVAmount(String(Math.round(lNum * rNum)));
+    }
+  };
 
   const workDoneClients = useMemo(
     () => loadWorkDoneClients(currentSiteKey),
@@ -542,6 +714,9 @@ export const VoucherPage: React.FC = () => {
     direction: VoucherDirectionType,
     presetCategory?: VoucherCategoryType
   ) => {
+    const vehicles = loadTransitMixerVehicles(currentSiteKey);
+    const dieselCfg = loadDieselRateConfig(currentSiteKey);
+
     setEditingVoucherId(null);
     setEditingVoucherSiteKey(null);
     setEditingWorkerIdx(null);
@@ -553,6 +728,10 @@ export const VoucherPage: React.FC = () => {
     setVDate(new Date().toISOString().split('T')[0]);
     setVRefNo('');
     setVNotes('');
+    setSelectedVehicleNo(vehicles[0]?.vehicleNo || '');
+    setDieselLitres('');
+    setDieselRateInput(String(dieselCfg.rate));
+    setIsDieselRateLocked(dieselCfg.locked);
     setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: '', amount: '' }]);
     setStaffRows([{ id: `STF-${Date.now()}`, workerName: '', amount: '' }]);
     setVPartyName('');
@@ -561,6 +740,7 @@ export const VoucherPage: React.FC = () => {
   };
 
   const openEditVoucherModal = (entry: VoucherEntry) => {
+    const dieselCfg = loadDieselRateConfig(entry.siteKey || currentSiteKey);
     setEditingVoucherId(entry.id);
     setEditingVoucherSiteKey(extractCleanSiteName(entry.siteKey || currentSiteKey));
     setEditingWorkerIdx(null);
@@ -570,6 +750,12 @@ export const VoucherPage: React.FC = () => {
     setVDate(entry.date || new Date().toISOString().split('T')[0]);
     setVPartyName(entry.partyName);
     setVAmount(String(entry.amount));
+    setSelectedVehicleNo(entry.vehicleNo || '');
+    setDieselLitres(entry.litres !== undefined && entry.litres > 0 ? String(entry.litres) : '');
+    setDieselRateInput(
+      String(entry.dieselRate !== undefined && entry.dieselRate > 0 ? entry.dieselRate : dieselCfg.rate)
+    );
+    setIsDieselRateLocked(dieselCfg.locked);
     if (entry.allocations && entry.allocations.length > 0) {
       setReceivedRows(
         entry.allocations.map((a, idx) => ({
@@ -724,6 +910,64 @@ export const VoucherPage: React.FC = () => {
           amount: Math.round(w.amount),
         })),
         amount: Math.round(totalStaffAmt),
+        referenceNo: vRefNo.trim(),
+        notes: vNotes.trim(),
+        linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
+      };
+
+      const nextList = editingVoucherId
+        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
+        : [record, ...currentList];
+
+      writeVouchersForSite(targetSite, nextList);
+      syncGivenVoucherToOwnerExpense(record, false);
+
+      setIsModalOpen(false);
+      setEditingVoucherId(null);
+      setEditingVoucherSiteKey(null);
+      return;
+    }
+
+    if (vCategory === 'DIESEL') {
+      const litersNum = Math.max(0, Number(dieselLitres) || 0);
+      const rateNum = Math.max(0, Number(dieselRateInput) || 0);
+      const computedFromRate = litersNum > 0 && rateNum > 0 ? litersNum * rateNum : 0;
+      const numericAmt = Number(vAmount) > 0 ? Number(vAmount) : computedFromRate;
+      if (!numericAmt || numericAmt <= 0) return;
+
+      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+      persistDieselRateConfig(targetSite, {
+        rate: rateNum > 0 ? rateNum : loadDieselRateConfig(targetSite).rate,
+        locked: isDieselRateLocked,
+      });
+
+      const currentList = readVouchersForSite(targetSite);
+      const existingItem = editingVoucherId
+        ? currentList.find((row) => row.id === editingVoucherId)
+        : undefined;
+
+      const cleanVNo = selectedVehicleNo.trim().toUpperCase();
+      const labelParts = [
+        cleanVNo ? `V.No: ${cleanVNo}` : '',
+        litersNum > 0 ? `${litersNum} L @ ₹${rateNum}/L` : '',
+        vPartyName.trim(),
+      ].filter(Boolean);
+
+      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
+      const record: VoucherEntry = {
+        id: voucherId,
+        voucherNo:
+          existingItem?.voucherNo ||
+          `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
+        date: vDate,
+        siteKey: targetSite,
+        direction: 'GIVEN',
+        category: 'DIESEL',
+        partyName: labelParts.join(' • ') || VOUCHER_CATEGORY_LABELS.DIESEL,
+        vehicleNo: cleanVNo || undefined,
+        litres: litersNum > 0 ? litersNum : undefined,
+        dieselRate: rateNum > 0 ? rateNum : undefined,
+        amount: Math.round(numericAmt),
         referenceNo: vRefNo.trim(),
         notes: vNotes.trim(),
         linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
@@ -1580,22 +1824,116 @@ export const VoucherPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+              ) : vCategory === 'DIESEL' ? (
+                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Vehicle No (V.NO) *
+                      </label>
+                      <select
+                        required
+                        value={selectedVehicleNo}
+                        onChange={(e) => setSelectedVehicleNo(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
+                      >
+                        <option value="">-- Select Vehicle No from Transit Mixer --</option>
+                        {transitMixerList.map((t) => (
+                          <option key={t.vehicleNo} value={t.vehicleNo}>
+                            {t.vehicleNo}
+                            {t.capacityM3 ? ` (${t.capacityM3} m³)` : ''}
+                          </option>
+                        ))}
+                        <option value="PUMP / PLANT">PUMP / PLANT</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Diesel Litres (L)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="e.g. 50"
+                        value={dieselLitres}
+                        onChange={(e) => handleDieselLitresChange(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono font-bold outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-slate-300 font-bold text-xs">
+                          Diesel Rate (₹ / L) *
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleToggleSetAndLockDieselRate}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                            isDieselRateLocked
+                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
+                              : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                          }`}
+                        >
+                          {isDieselRateLocked ? (
+                            <>
+                              <Unlock className="w-3 h-3" />
+                              <span>Edit Rate</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="w-3 h-3" />
+                              <span>Set Rate & Lock</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        disabled={isDieselRateLocked}
+                        value={dieselRateInput}
+                        onChange={(e) => handleDieselRateChange(e.target.value)}
+                        className={`w-full border rounded-2xl px-4 py-3 font-mono font-bold outline-none ${
+                          isDieselRateLocked
+                            ? 'bg-[#121824] border-amber-500/40 text-amber-300 cursor-not-allowed'
+                            : 'bg-[#0b0f17] border-[#2a374a] text-white focus:border-cyan-500'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                        Amount (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        placeholder="0"
+                        value={vAmount}
+                        onChange={(e) => setVAmount(e.target.value)}
+                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                  </div>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                      {vCategory === 'DIESEL'
-                        ? 'Pump / Vehicle / Diesel Details *'
-                        : 'Payee / Expense Name *'}
+                      Payee / Expense Name *
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder={
-                        vCategory === 'DIESEL'
-                          ? 'e.g. TM / pump diesel filling'
-                          : 'e.g. Site / material expense'
-                      }
+                      placeholder="e.g. Site / material expense"
                       value={vPartyName}
                       onChange={(e) => setVPartyName(e.target.value)}
                       className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
