@@ -16,7 +16,8 @@ import {
   Trash2,
   Sliders,
   ArrowUpRight,
-  FileText
+  FileText,
+  MapPin
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -152,6 +153,7 @@ interface OngoingSiteItem {
   name: string;
   clientName: string;
   location?: string;
+  locations?: string[];
 }
 
 interface TransitMixerItem {
@@ -165,6 +167,7 @@ interface ManualBatchInput {
   invoiceNo: string;
   date: string;
   siteName?: string;
+  siteLocation?: string;
   clientName: string;
   vehicleNo: string;
   mixGrade: string;
@@ -182,6 +185,7 @@ interface BatchRecord {
   invoiceNo: string;
   date: string;
   siteName: string;
+  siteLocation: string;
   clientName: string;
   transporterName: string;
   plantModel: string;
@@ -230,6 +234,86 @@ const extractCleanSiteName = (name: string): string => {
   let clean = String(name).trim();
   if (clean.includes('(')) clean = clean.split('(')[0].trim();
   return clean.toUpperCase();
+};
+
+const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
+  const collected: string[] = [];
+  const addUnique = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
+  if (typeof rawLoc === 'string' && rawLoc.trim()) {
+    rawLoc.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
+  }
+  if (Array.isArray(extraList)) {
+    extraList.forEach(addUnique);
+  } else if (typeof extraList === 'string' && extraList.trim()) {
+    extraList.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
+  }
+  return collected;
+};
+
+const resolveSiteLocationsList = (
+  siteKey: string,
+  clientName?: string,
+  fallbackLoc?: string
+): string[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const collected: string[] = [];
+  const addLoc = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
+  if (fallbackLoc) addLoc(fallbackLoc);
+
+  try {
+    const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+    if (regRaw) {
+      const regMap = JSON.parse(regRaw) || {};
+      if (Array.isArray(regMap[cleanSite])) {
+        regMap[cleanSite].forEach(addLoc);
+      }
+    }
+  } catch {}
+
+  try {
+    const activeRaw = localStorage.getItem('concrete360_active_site');
+    if (activeRaw) {
+      const parsedActive = JSON.parse(activeRaw);
+      if (extractCleanSiteName(parsedActive?.name || parsedActive?.id) === cleanSite) {
+        parseLocationsList(parsedActive?.location, parsedActive?.locations).forEach(addLoc);
+      }
+    }
+  } catch {}
+
+  try {
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') ||
+      localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        const clientUpper = String(clientName || '').trim().toUpperCase();
+        list.forEach((s: any) => {
+          const sKey = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+          const sClient = String(s?.clientName || '').trim().toUpperCase();
+          if (sKey === cleanSite || (clientUpper && sClient === clientUpper)) {
+            parseLocationsList(s?.location, s?.locations).forEach(addLoc);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  return collected;
 };
 
 const saveManualBatchReports = (siteKey: string, list: ManualBatchInput[]) => {
@@ -346,15 +430,20 @@ const getDefaultTimingForIndex = (idx: number, volumeM3 = 8): BatchTiming => {
 const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] => {
   const map = new Map<string, OngoingSiteItem>();
 
-  const addSite = (rawName: any, rawClient?: any, rawLoc?: any) => {
+  const addSite = (rawName: any, rawClient?: any, rawLoc?: any, rawLocs?: any) => {
     const cleanName = extractCleanSiteName(String(rawName || ''));
     if (!cleanName) return;
     const existing = map.get(cleanName);
     const cleanClient = String(rawClient || existing?.clientName || cleanName).trim().toUpperCase();
+    const locs = resolveSiteLocationsList(cleanName, cleanClient, rawLoc || existing?.location);
+    parseLocationsList(rawLoc, rawLocs).forEach((l) => {
+      if (!locs.some((x) => x.toLowerCase() === l.toLowerCase())) locs.push(l);
+    });
     map.set(cleanName, {
       name: cleanName,
       clientName: cleanClient,
-      location: rawLoc || existing?.location
+      location: locs[0] || rawLoc || existing?.location,
+      locations: locs
     });
   };
 
@@ -363,7 +452,7 @@ const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] 
     if (activeRaw) {
       try {
         const p = JSON.parse(activeRaw);
-        addSite(p.name || p.siteName || p.id, p.clientName || p.client || p.name, p.location);
+        addSite(p.name || p.siteName || p.id, p.clientName || p.client || p.name, p.location, p.locations);
       } catch {
         addSite(activeRaw, activeRaw);
       }
@@ -385,7 +474,12 @@ const loadOngoingSitesFromStorage = (activeSiteName: string): OngoingSiteItem[] 
         parsed.forEach((s: any) => {
           if (typeof s === 'string') addSite(s, s);
           else if (s && typeof s === 'object') {
-            addSite(s.name || s.siteName || s.title || s.id, s.clientName || s.client || s.customerName, s.location);
+            addSite(
+              s.name || s.siteName || s.title || s.id,
+              s.clientName || s.client || s.customerName,
+              s.location,
+              s.locations
+            );
           }
         });
       }
@@ -660,6 +754,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingBatch, setEditingBatch] = useState<{ sourceId: string; siteKey: string } | null>(null);
   const [newSiteName, setNewSiteName] = useState<string>(getActiveSite());
+  const [newSiteLocation, setNewSiteLocation] = useState<string>(() =>
+    resolveSiteLocationsList(getActiveSite())[0] || ''
+  );
   const [newClientName, setNewClientName] = useState<string>(getActiveSite());
   const [newVehicleNo, setNewVehicleNo] = useState<string>(() => loadTransitMixersFromStorage()[0]?.vehicleNo || '');
   const [newMixGrade, setNewMixGrade] = useState('M25');
@@ -678,6 +775,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [movingBatchId, setMovingBatchId] = useState<string | null>(null);
+
+  const modalLocationOptions = useMemo(() => {
+    const cleanSite = extractCleanSiteName(newSiteName || currentSite);
+    return resolveSiteLocationsList(cleanSite, newClientName, newSiteLocation);
+  }, [newSiteName, newClientName, newSiteLocation, currentSite, ongoingSites]);
 
   const getOwnMixRecipe = (mixMap: Record<string, BatchMixRecipe>, gradeStr: string) => {
     const gradeKey = (gradeStr || 'M25').substring(0, 3).toUpperCase();
@@ -874,6 +976,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
         const resolvedSite = extractCleanSiteName(inv.siteName || siteKey);
         const matchedSiteObj = sitesList.find(s => s.name === resolvedSite);
+        const resolvedLoc =
+          String(inv.siteLocation || '').trim() ||
+          resolveSiteLocationsList(resolvedSite, inv.clientName || matchedSiteObj?.clientName)[0] ||
+          matchedSiteObj?.location ||
+          '';
 
         return {
           id: uniqueRowId,
@@ -882,6 +989,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           invoiceNo,
           date: inv.date || new Date().toISOString().split('T')[0],
           siteName: resolvedSite,
+          siteLocation: resolvedLoc,
           clientName: inv.clientName || matchedSiteObj?.clientName || resolvedSite,
           transporterName: 'BILGI BUILDCON RMC',
           plantModel: 'CONMAT BATCHING PLANT (0.75 m³)',
@@ -929,6 +1037,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
     const activeSiteObj = sitesList.find(s => s.name === currentSite) || sitesList[0];
     const targetSite = activeSiteObj?.name || currentSite;
+    const resolvedClient = activeSiteObj?.clientName || targetSite;
+    const siteLocs = resolveSiteLocationsList(targetSite, resolvedClient, activeSiteObj?.location);
     const firstTm = fleetList[0];
     const initialVol = firstTm?.capacityM3 || 8;
     const initialOrderQty = getSavedOrderQtyForSite(targetSite, initialVol);
@@ -937,7 +1047,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
     setEditingBatch(null);
     setNewSiteName(targetSite);
-    setNewClientName(activeSiteObj?.clientName || targetSite);
+    setNewSiteLocation(siteLocs[0] || '');
+    setNewClientName(resolvedClient);
     setNewVehicleNo(firstTm?.vehicleNo || '');
     setNewMixGrade('M25');
     setNewVolumeM3(String(initialVol));
@@ -958,10 +1069,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     setTmFleet(fleetList);
 
     const cleanSite = extractCleanSiteName(b.siteName || currentSite);
+    const siteLocs = resolveSiteLocationsList(cleanSite, b.clientName, b.siteLocation);
     const endVal = computeEndTimeFromStart(b.startTime, b.batchQtyM3, b.date) || b.endTime;
 
     setEditingBatch({ sourceId: b.sourceId, siteKey: cleanSite });
     setNewSiteName(cleanSite);
+    setNewSiteLocation(b.siteLocation || siteLocs[0] || '');
     setNewClientName(b.clientName);
     setNewVehicleNo(b.vehicleNo);
     setNewMixGrade(b.mixGrade);
@@ -1021,17 +1134,22 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const concreteSubtotal = Number((b.batchQtyM3 * unitRate).toFixed(2));
     const gstAmount = Number((concreteSubtotal * 0.18).toFixed(2));
     const grandTotal = Math.round(concreteSubtotal + gstAmount);
+    const resolvedLoc =
+      b.siteLocation ||
+      resolveSiteLocationsList(targetSiteKey, b.clientName)[0] ||
+      'Vijayapura';
 
     return {
       id: `INV-BATCH-${b.sourceId}`,
       invoiceNo: b.invoiceNo || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
       indentNo: b.indentNo,
       clientName: b.clientName || targetSiteKey,
-      clientAddress: 'Vijayapura',
+      clientAddress: resolvedLoc,
       clientGstin: '',
       paymentTerms: 'Advance',
       projectSite: targetSiteKey,
-      siteAddress: 'Vijayapura',
+      siteAddress: resolvedLoc,
+      siteLocation: resolvedLoc,
       hsnCode: '38245010 (Ready-Mix Concrete)',
       mixGrade: b.mixGrade,
       vehicleNo: b.vehicleNo,
@@ -1196,9 +1314,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const clean = extractCleanSiteName(selectedName);
     setNewSiteName(clean);
     const found = ongoingSites.find(s => s.name === clean);
+    const resolvedClient = found?.clientName || clean;
     if (found?.clientName) {
       setNewClientName(found.clientName);
     }
+    const siteLocs = resolveSiteLocationsList(clean, resolvedClient, found?.location);
+    setNewSiteLocation(siteLocs[0] || '');
     setNewTotalOrderQtyM3(String(getSavedOrderQtyForSite(clean, parseFloat(newVolumeM3) || 8)));
   };
 
@@ -1238,12 +1359,18 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const dateVal = newDate || new Date().toISOString().split('T')[0];
     const computedEnd = computeEndTimeFromStart(newStartTime, vol, dateVal) || newEndTime.trim();
     const id = editingBatch ? editingBatch.sourceId : `MANUAL-${Date.now()}`;
+    const resolvedLocation =
+      newSiteLocation.trim() ||
+      resolveSiteLocationsList(targetSiteKey, newClientName)[0] ||
+      '';
+
     const entry: ManualBatchInput = {
       id,
       indentNo: newIndentNo.trim() || `IND-${targetSiteKey.slice(0, 3)}-${1001 + batches.length}`,
       invoiceNo: newInvoiceNo.trim() || `INV-2026-${Math.floor(100 + Math.random() * 899)}`,
       date: dateVal,
       siteName: targetSiteKey,
+      siteLocation: resolvedLocation,
       clientName: newClientName.trim() || targetSiteKey,
       vehicleNo: newVehicleNo.trim().toUpperCase(),
       mixGrade: newMixGrade.trim().toUpperCase() || 'M25',
@@ -1298,7 +1425,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           const parsed = JSON.parse(activeRaw);
           localStorage.setItem(
             'concrete360_active_site',
-            JSON.stringify({ ...parsed, name: targetSiteKey, siteName: targetSiteKey })
+            JSON.stringify({
+              ...parsed,
+              name: targetSiteKey,
+              siteName: targetSiteKey,
+              location: resolvedLocation || parsed.location
+            })
           );
         }
       } catch {}
@@ -1408,7 +1540,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         b.vehicleNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
         b.indentNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
         b.invoiceNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        b.mixGrade.toLowerCase().includes(searchTerm.toLowerCase());
+        b.mixGrade.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        b.siteLocation.toLowerCase().includes(searchTerm.toLowerCase());
       const matchDate = selectedDate ? b.date === selectedDate : true;
       return matchSearch && matchDate;
     });
@@ -1625,6 +1758,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const recpWater = b.unitRecipe.waterLtr;
     const recpAdd1 = b.unitRecipe.add1Gm;
 
+    const siteDisplayLabel =
+      b.siteLocation && b.siteLocation.toUpperCase() !== b.siteName.toUpperCase()
+        ? `${b.siteName} (${b.siteLocation})`
+        : b.siteName;
+
     printWindow.document.write(`
       <html>
         <head>
@@ -1775,7 +1913,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           <div class="meta-wrapper">
             <div class="meta-col">
               <div class="meta-line"><span class="meta-key">Customer Name</span><span class="meta-val">: ${b.clientName}</span></div>
-              <div class="meta-line"><span class="meta-key">Site Name</span><span class="meta-val">: ${b.siteName}</span></div>
+              <div class="meta-line"><span class="meta-key">Site Name</span><span class="meta-val">: ${siteDisplayLabel}</span></div>
               <div class="meta-line"><span class="meta-key">Vehicle No.</span><span class="meta-val">: ${b.vehicleNo}</span></div>
               <div class="meta-line"><span class="meta-key">Driver Name</span><span class="meta-val">: ${b.operator}</span></div>
               <div class="meta-line"><span class="meta-key">Start Time</span><span class="meta-val">: ${startTimeStr}</span></div>
@@ -2087,7 +2225,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
             <Search className="w-3.5 h-3.5 text-slate-400" />
             <input
               type="text"
-              placeholder="Search Mixer No, Indent, Invoice..."
+              placeholder="Search Mixer No, Indent, Location..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="bg-transparent text-white outline-none placeholder-slate-500 text-xs w-52"
@@ -2157,6 +2295,9 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                         <td className="py-4 px-4">
                           <div className="text-emerald-400 font-bold">{b.indentNo}</div>
                           <div className="text-[10px] text-slate-400">{b.invoiceNo} • {b.date}</div>
+                          {b.siteLocation && (
+                            <div className="text-[10px] text-cyan-300 mt-0.5">{b.siteLocation}</div>
+                          )}
                         </td>
                         <td className="py-4 px-4 text-amber-400 font-black">{b.vehicleNo}</td>
                         <td className="py-4 px-4 text-cyan-300 font-bold">{b.mixGrade}</td>
@@ -2315,15 +2456,15 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
       {/* MODAL: CREATE OR EDIT BATCH REPORT */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-lg p-6 shadow-2xl relative font-mono space-y-4 max-h-[94vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-2 border-b border-[#1b273d]">
-              <div className="flex items-center gap-2">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-2xl p-6 sm:p-7 shadow-2xl relative font-mono space-y-4 max-h-[94vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#1b273d]">
+              <div className="flex items-center gap-2.5">
                 {editingBatch ? (
                   <Pencil className="w-5 h-5 text-cyan-400" />
                 ) : (
                   <Plus className="w-5 h-5 text-emerald-400" />
                 )}
-                <h4 className="text-sm font-bold text-white uppercase font-sans">
+                <h4 className="text-base font-bold text-white uppercase font-sans">
                   {editingBatch ? 'Edit Batch Report' : 'Create Batch Report'} ({newSiteName || currentSite})
                 </h4>
               </div>
@@ -2333,20 +2474,20 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   setEditingBatch(null);
                   setIsCreateModalOpen(false);
                 }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg bg-[#121c2d] cursor-pointer"
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg bg-[#121c2d] cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateBatchReport} className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleCreateBatchReport} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Site Name (Ongoing Site)</label>
                   <select
                     value={newSiteName}
                     onChange={(e) => handleSelectOngoingSite(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {ongoingSites.map(s => (
                       <option key={s.name} value={s.name}>{s.name}</option>
@@ -2360,15 +2501,37 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-cyan-300 flex items-center gap-1.5 mb-1 font-bold uppercase text-[10px]">
+                    <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Site Location / Campus</span>
+                  </label>
+                  <select
+                    value={newSiteLocation}
+                    onChange={(e) => setNewSiteLocation(e.target.value)}
+                    aria-label="Select site location"
+                    className="w-full bg-[#070d1a] border border-cyan-500/40 rounded-xl px-3.5 py-2.5 text-cyan-200 font-bold outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    {modalLocationOptions.length === 0 ? (
+                      <option value="">Default Site Location</option>
+                    ) : (
+                      modalLocationOptions.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))
+                    )}
+                  </select>
                 </div>
                 <div>
                   <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No. (TM)</label>
                   <select
                     value={newVehicleNo}
                     onChange={(e) => handleSelectTmVehicle(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-amber-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {tmFleet.length === 0 ? (
                       <option value="">No TM found in Transit Mixer</option>
@@ -2390,7 +2553,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newVolumeM3}
                     onChange={(e) => handleVolumeModalChange(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -2403,12 +2566,12 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     value={newTotalOrderQtyM3}
                     onChange={(e) => setNewTotalOrderQtyM3(e.target.value)}
                     placeholder="e.g. 50"
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
                   <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Created (m³)</label>
-                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 flex items-center justify-between">
+                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 flex items-center justify-between">
                     <span className="text-emerald-300 font-bold">{modalCumulativeAfterLoadM3} m³</span>
                     <span className="text-[10px] text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
                   </div>
@@ -2418,7 +2581,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   <select
                     value={newMixGrade}
                     onChange={(e) => setNewMixGrade(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {Object.keys(ownMixDesigns).map(g => (
                       <option key={g} value={g}>{g}</option>
@@ -2431,7 +2594,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     type="number"
                     value={newSlumpMm}
                     onChange={(e) => setNewSlumpMm(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -2441,7 +2604,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newInvoiceNo}
                     onChange={(e) => setNewInvoiceNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -2450,7 +2613,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     type="text"
                     value={newIndentNo}
                     onChange={(e) => setNewIndentNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-emerald-300 outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
@@ -2460,7 +2623,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -2471,7 +2634,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                       value={newStartTime}
                       onChange={(e) => handleStartTimeModalChange(e.target.value)}
                       placeholder="e.g. 11:40:49 AM"
-                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2 text-cyan-200 outline-none focus:border-emerald-500"
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-cyan-200 outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
@@ -2480,7 +2643,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                       type="text"
                       readOnly
                       value={newEndTime}
-                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2 text-emerald-300 font-bold outline-none cursor-not-allowed"
+                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-emerald-300 font-bold outline-none cursor-not-allowed"
                     />
                   </div>
                 </div>
