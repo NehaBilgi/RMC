@@ -1,92 +1,47 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Receipt,
-  ArrowDownLeft,
-  ArrowUpRight,
+  Truck,
   Plus,
   Trash2,
   Edit2,
-  RotateCcw,
-  Printer,
-  X,
-  Users,
-  Fuel,
-  Wallet,
   Lock,
   Unlock,
+  Printer,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
-import type { ExpenseCategoryType, OwnerExpenseItem } from './OwnerViewPage';
 
-export type VoucherDirectionType = 'RECEIVED' | 'GIVEN';
-export type VoucherCategoryType =
-  | 'CLIENT_PAYMENT'
-  | 'STAFF_LABOUR'
-  | 'DIESEL'
-  | 'HAULAGE_MATERIAL'
-  | 'OTHER_EXPENSE';
+export type RentalBillingMode = 'PER_TRIP' | 'ENGAGE' | 'DAILY' | 'MONTHLY';
 
-export interface VoucherSiteAllocation {
+export interface RentedVehicleLog {
   id: string;
-  partyName: string;
-  amount: number;
-}
-
-export interface VoucherEntry {
-  id: string;
-  voucherNo: string;
+  rentalNo: string;
   date: string;
   siteKey: string;
-  direction: VoucherDirectionType;
-  category: VoucherCategoryType;
-  partyName: string;
-  vehicleNo?: string;
-  litres?: number;
-  dieselRate?: number;
-  allocations?: VoucherSiteAllocation[];
-  amount: number;
-  referenceNo?: string;
-  notes?: string;
-  linkedExpenseId?: string;
-}
-
-interface WorkDoneClientOption {
-  clientName: string;
-  siteKey: string;
-  totalBilled: number;
-  amountPaid: number;
-  balanceDue: number;
-}
-
-interface ReceivedLineDraft {
-  id: string;
-  partyName: string;
-  amount: string;
-}
-
-interface StaffLineDraft {
-  id: string;
-  workerName: string;
-  amount: string;
-}
-
-interface TransitMixerOption {
   vehicleNo: string;
-  capacityM3?: number;
-  equipmentType?: string;
+  lenderPartyName: string;
+  billingMode: RentalBillingMode;
+  quantity: number;
+  rate: number;
+  totalAmount: number;
+  notes?: string;
 }
 
-interface DieselRateConfig {
-  rate: number;
+interface DefaultRentalRateRule {
+  id: string;
+  vehicleNo: string;
+  lenderPartyName: string;
+  billingMode: RentalBillingMode;
+  defaultRate: number;
   locked: boolean;
 }
 
-const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
-  CLIENT_PAYMENT: 'Payment Received (Client)',
-  STAFF_LABOUR: 'Staff / Labour Payment',
-  DIESEL: 'Diesel',
-  HAULAGE_MATERIAL: 'Haulage / Material',
-  OTHER_EXPENSE: 'Other Expense',
+const BILLING_MODE_LABELS: Record<RentalBillingMode, string> = {
+  PER_TRIP: 'Per Trip',
+  ENGAGE: 'Engage / Shift',
+  DAILY: 'Daily',
+  MONTHLY: 'Monthly',
 };
 
 const extractCleanSiteName = (name: string): string => {
@@ -95,1015 +50,374 @@ const extractCleanSiteName = (name: string): string => {
   if (clean.includes('(')) {
     clean = clean.split('(')[0].trim();
   }
-  return clean.toUpperCase();
+  return clean.toUpperCase() || 'BILGI';
 };
 
-const getSavedWorkersStorageKey = (siteKey: string): string =>
-  `concrete360_saved_workers_${extractCleanSiteName(siteKey)}`;
-
-const loadSavedWorkers = (siteKey: string): string[] => {
-  try {
-    const raw = localStorage.getItem(getSavedWorkersStorageKey(siteKey));
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      return Array.from(
-        new Set(parsed.map((n: any) => String(n || '').trim()).filter(Boolean))
-      );
+const getActiveSiteKey = (): string => {
+  const keys = [
+    'concrete360_active_site',
+    'concrete360_selected_site',
+    'concrete360_current_site',
+    'selected_site',
+    'activeSite',
+  ];
+  for (const store of [localStorage, sessionStorage]) {
+    for (const k of keys) {
+      try {
+        const raw = store.getItem(k);
+        if (!raw) continue;
+        try {
+          const parsed = JSON.parse(raw);
+          const cleaned = extractCleanSiteName(
+            parsed?.name || parsed?.siteName || parsed?.site_name || parsed?.id || ''
+          );
+          if (cleaned) return cleaned;
+        } catch {
+          const cleaned = extractCleanSiteName(raw);
+          if (cleaned) return cleaned;
+        }
+      } catch {}
     }
+  }
+  return 'BILGI';
+};
+
+const getLogsStorageKey = (siteKey: string) =>
+  `concrete360_rented_vehicle_logs_${extractCleanSiteName(siteKey)}`;
+
+const getRateRulesStorageKey = (siteKey: string) =>
+  `concrete360_rented_vehicle_rates_${extractCleanSiteName(siteKey)}`;
+
+const loadRentalLogs = (siteKey: string): RentedVehicleLog[] => {
+  try {
+    const raw = localStorage.getItem(getLogsStorageKey(siteKey));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {}
   return [];
 };
 
-const persistSavedWorkers = (siteKey: string, names: string[]): string[] => {
-  const cleaned = Array.from(
-    new Set(names.map((n) => String(n || '').trim()).filter(Boolean))
-  );
+const persistRentalLogs = (siteKey: string, list: RentedVehicleLog[]) => {
   cloudStorage.runWithoutCloudQueue(() => {
     try {
-      localStorage.setItem(getSavedWorkersStorageKey(siteKey), JSON.stringify(cleaned));
+      localStorage.setItem(getLogsStorageKey(siteKey), JSON.stringify(list));
     } catch {}
   });
-  return cleaned;
 };
 
-const getDieselRateStorageKey = (siteKey: string): string =>
-  `concrete360_diesel_rate_config_${extractCleanSiteName(siteKey)}`;
-
-const loadDieselRateConfig = (siteKey: string): DieselRateConfig => {
-  const cleanSite = extractCleanSiteName(siteKey);
+const loadRateRules = (siteKey: string): DefaultRentalRateRule[] => {
   try {
-    const raw = localStorage.getItem(getDieselRateStorageKey(cleanSite));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const r = Number(parsed?.rate);
-      if (Number.isFinite(r) && r > 0) {
-        return { rate: r, locked: parsed?.locked !== false };
-      }
-    }
-    const legacyRate = Number(localStorage.getItem(`concrete360_diesel_rate_${cleanSite}`));
-    if (Number.isFinite(legacyRate) && legacyRate > 0) {
-      return { rate: legacyRate, locked: true };
-    }
+    const raw = localStorage.getItem(getRateRulesStorageKey(siteKey));
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
   } catch {}
-  return { rate: 90, locked: false };
+  return [
+    {
+      id: 'rule-default-trip',
+      vehicleNo: '',
+      lenderPartyName: '',
+      billingMode: 'PER_TRIP',
+      defaultRate: 1500,
+      locked: true,
+    },
+    {
+      id: 'rule-default-engage',
+      vehicleNo: '',
+      lenderPartyName: '',
+      billingMode: 'ENGAGE',
+      defaultRate: 6000,
+      locked: true,
+    },
+  ];
 };
 
-const persistDieselRateConfig = (siteKey: string, cfg: DieselRateConfig): DieselRateConfig => {
-  const cleanSite = extractCleanSiteName(siteKey);
-  const safeRate = Math.max(0, Number(cfg.rate) || 0);
-  const next: DieselRateConfig = { rate: safeRate, locked: Boolean(cfg.locked) };
+const persistRateRules = (siteKey: string, rules: DefaultRentalRateRule[]) => {
   cloudStorage.runWithoutCloudQueue(() => {
     try {
-      localStorage.setItem(getDieselRateStorageKey(cleanSite), JSON.stringify(next));
-      localStorage.setItem(`concrete360_diesel_rate_${cleanSite}`, String(safeRate));
+      localStorage.setItem(getRateRulesStorageKey(siteKey), JSON.stringify(rules));
     } catch {}
   });
-  return next;
-};
-
-const loadTransitMixerVehicles = (siteKey: string): TransitMixerOption[] => {
-  const cleanSite = extractCleanSiteName(siteKey);
-  const keys = [
-    `concrete360_transit_mixers_${cleanSite}`,
-    'concrete360_transit_mixers',
-    `concrete360_transit_mixer_fleet_${cleanSite}`,
-    'concrete360_transit_mixer_fleet',
-    `concrete360_site_transit_mixers_${cleanSite}`,
-    'concrete360_fleet_vehicles',
-    'pave_transit_mixers',
-  ];
-
-  const seen = new Map<string, TransitMixerOption>();
-
-  for (const key of keys) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) continue;
-
-      parsed.forEach((v: any) => {
-        const vNo = String(
-          v?.vehicleNo ||
-            v?.vehicleNumber ||
-            v?.vNo ||
-            v?.truckNo ||
-            v?.regNo ||
-            v?.number ||
-            v?.name ||
-            ''
-        )
-          .trim()
-          .toUpperCase();
-        if (!vNo) return;
-        const cap = Number(v?.mixerCapacity || v?.capacityM3 || v?.capacity || 0);
-        if (!seen.has(vNo)) {
-          seen.set(vNo, {
-            vehicleNo: vNo,
-            capacityM3: Number.isFinite(cap) && cap > 0 ? cap : undefined,
-            equipmentType: String(v?.equipmentType || v?.type || 'Transit Mixer'),
-          });
-        }
-      });
-    } catch {}
-  }
-
-  return Array.from(seen.values());
 };
 
 const formatDateDMY = (dateStr: string) => {
   if (!dateStr) return '';
-  const clean = String(dateStr).trim();
-  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
-  if (isoMatch) {
-    return `${Number(isoMatch[3])}-${Number(isoMatch[2])}-${isoMatch[1]}`;
-  }
-  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (dmyMatch) {
-    return `${Number(dmyMatch[1])}-${Number(dmyMatch[2])}-${dmyMatch[3]}`;
-  }
+  const m = String(dateStr).trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (m) return `${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}-${m[1]}`;
   return dateStr;
 };
 
-const parseComparableDate = (dateStr?: string): number => {
-  if (!dateStr) return 0;
-  const clean = String(dateStr).trim();
-  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
-  if (isoMatch) {
-    return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3])).getTime();
-  }
-  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (dmyMatch) {
-    return new Date(Number(dmyMatch[3]), Number(dmyMatch[2]) - 1, Number(dmyMatch[1])).getTime();
-  }
-  const parsed = Date.parse(clean);
-  return Number.isNaN(parsed) ? 0 : parsed;
-};
+export const RentedVehiclesPage: React.FC = () => {
+  const [currentSiteKey, setCurrentSiteKey] = useState<string>(() => getActiveSiteKey());
+  const [logs, setLogs] = useState<RentedVehicleLog[]>(() =>
+    loadRentalLogs(getActiveSiteKey())
+  );
+  const [rateRules, setRateRules] = useState<DefaultRentalRateRule[]>(() =>
+    loadRateRules(getActiveSiteKey())
+  );
 
-const isWithinDateFilter = (dateStr: string | undefined, fromStr: string, toStr: string): boolean => {
-  if (!fromStr && !toStr) return true;
-  const itemMs = parseComparableDate(dateStr);
-  if (!itemMs) return true;
-  if (fromStr) {
-    const fromMs = parseComparableDate(fromStr);
-    if (fromMs && itemMs < fromMs) return false;
-  }
-  if (toStr) {
-    const toMs = parseComparableDate(toStr);
-    if (toMs && itemMs > toMs) return false;
-  }
-  return true;
-};
-
-const mapVoucherCategoryToOwnerExpense = (cat: VoucherCategoryType): ExpenseCategoryType => {
-  if (cat === 'STAFF_LABOUR') return 'LABOUR_PAYMENT';
-  if (cat === 'DIESEL') return 'DIESEL';
-  if (cat === 'HAULAGE_MATERIAL') return 'HAULAGE_MATERIAL';
-  return 'OTHER';
-};
-
-const getAllVoucherSiteKeys = (fallbackSiteKey: string): string[] => {
-  const voucherPrefix = 'concrete360_site_vouchers_';
-  const invoicePrefix = 'concrete360_site_invoices_';
-  const siteSet = new Set<string>([extractCleanSiteName(fallbackSiteKey)]);
-
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key) continue;
-      if (key.startsWith(voucherPrefix)) {
-        siteSet.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-      } else if (key.startsWith(invoicePrefix)) {
-        siteSet.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-      }
-    }
-  } catch {}
-
-  return Array.from(siteSet).filter(Boolean);
-};
-
-const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
-  const cleanSite = extractCleanSiteName(siteKey);
-  try {
-    const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      return parsed.map((item: any, idx: number) => ({
-        id: String(item.id || `VCH-${cleanSite}-${idx}`),
-        voucherNo: String(item.voucherNo || `VCH-${1001 + idx}`),
-        date: String(item.date || ''),
-        siteKey: extractCleanSiteName(item.siteKey || cleanSite),
-        direction: item.direction === 'GIVEN' ? 'GIVEN' : 'RECEIVED',
-        category:
-          (item.category as VoucherCategoryType) ||
-          (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
-        partyName: String(item.partyName || ''),
-        vehicleNo: item.vehicleNo ? String(item.vehicleNo) : undefined,
-        litres: item.litres !== undefined ? Number(item.litres) : undefined,
-        dieselRate: item.dieselRate !== undefined ? Number(item.dieselRate) : undefined,
-        allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
-        amount: Math.max(0, Number(item.amount) || 0),
-        referenceNo: item.referenceNo ? String(item.referenceNo) : '',
-        notes: item.notes ? String(item.notes) : '',
-        linkedExpenseId: item.linkedExpenseId ? String(item.linkedExpenseId) : undefined,
-      }));
-    }
-  } catch {}
-  return [];
-};
-
-const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] => {
-  const siteKeys = getAllVoucherSiteKeys(fallbackSiteKey);
-  const map = new Map<string, WorkDoneClientOption>();
-
-  siteKeys.forEach((sKey) => {
-    if (!sKey) return;
-    let paymentMap: Record<string, { paidAmount?: number; status?: string }> = {};
-    try {
-      const pRaw = localStorage.getItem(`concrete360_site_payments_${sKey}`);
-      if (pRaw) paymentMap = JSON.parse(pRaw) || {};
-    } catch {}
-
-    let invList: any[] = [];
-    try {
-      const raw = localStorage.getItem(`concrete360_site_invoices_${sKey}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) invList = parsed;
-    } catch {}
-
-    invList.forEach((inv: any) => {
-      const cName = String(inv.clientName || sKey).trim().toUpperCase();
-      const total = Math.max(0, Number(inv.grandTotalINR || inv.grandTotal) || 0);
-      const savedPay = paymentMap[inv.id];
-      const paid =
-        savedPay?.status === 'CLEARED'
-          ? total
-          : Math.min(Math.max(0, Number(savedPay?.paidAmount) || 0), total);
-      const due = Math.max(0, total - paid);
-
-      const existing = map.get(cName) || {
-        clientName: cName,
-        siteKey: sKey,
-        totalBilled: 0,
-        amountPaid: 0,
-        balanceDue: 0,
-      };
-
-      existing.totalBilled += total;
-      existing.amountPaid += paid;
-      existing.balanceDue += due;
-      map.set(cName, existing);
-    });
-  });
-
-  // Subtract already-logged RECEIVED vouchers so completed/full-paid sites are not shown again
-  siteKeys.forEach((sKey) => {
-    const vouchers = readVouchersForSite(sKey);
-    vouchers.forEach((v) => {
-      if (v.direction !== 'RECEIVED') return;
-      const lines =
-        Array.isArray(v.allocations) && v.allocations.length > 0
-          ? v.allocations
-          : [{ partyName: v.partyName || sKey, amount: v.amount }];
-
-      lines.forEach((ln) => {
-        const amt = Math.max(0, Number(ln.amount) || 0);
-        if (amt <= 0) return;
-        const targetLabel = String(ln.partyName || v.partyName || sKey).trim().toUpperCase();
-        const matchKey = Array.from(map.keys()).find(
-          (k) =>
-            k === targetLabel ||
-            map.get(k)?.siteKey.toUpperCase() === targetLabel
-        );
-        if (matchKey) {
-          const item = map.get(matchKey)!;
-          item.amountPaid += amt;
-          item.balanceDue = Math.max(0, item.balanceDue - amt);
-        }
-      });
-    });
-  });
-
-  // Once full payment is done (balanceDue <= 0), do not show it again
-  return Array.from(map.values())
-    .filter((c) => c.balanceDue > 0)
-    .sort((a, b) => b.balanceDue - a.balanceDue);
-};
-
-export const VoucherPage: React.FC = () => {
-  const getActiveSiteKey = () => {
-    try {
-      const activeRaw = localStorage.getItem('concrete360_active_site');
-      if (activeRaw) {
-        try {
-          const parsed = JSON.parse(activeRaw);
-          if (parsed.name || parsed.siteName || parsed.id) {
-            return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
-          }
-        } catch {
-          return extractCleanSiteName(activeRaw);
-        }
-      }
-      const selected =
-        sessionStorage.getItem('concrete360_selected_site') ||
-        localStorage.getItem('concrete360_selected_site');
-      if (selected) return extractCleanSiteName(selected);
-    } catch {}
-    return 'BILGI';
-  };
-
-  const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
-  const [directionFilter, setDirectionFilter] = useState<'ALL' | VoucherDirectionType>('ALL');
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | VoucherCategoryType>('ALL');
+  // Filters
+  const [modeFilter, setModeFilter] = useState<'ALL' | RentalBillingMode>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
-  const [refreshTick, setRefreshTick] = useState<number>(0);
 
-  // Create / Edit Voucher Modal
+  // Log Modal State
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
-  const [editingVoucherSiteKey, setEditingVoucherSiteKey] = useState<string | null>(null);
-  const [vDirection, setVDirection] = useState<VoucherDirectionType>('RECEIVED');
-  const [vCategory, setVCategory] = useState<VoucherCategoryType>('CLIENT_PAYMENT');
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [vDate, setVDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [vPartyName, setVPartyName] = useState<string>('');
-  const [vAmount, setVAmount] = useState<string>('');
+  const [vehicleNo, setVehicleNo] = useState<string>('');
+  const [lenderPartyName, setLenderPartyName] = useState<string>('');
+  const [billingMode, setBillingMode] = useState<RentalBillingMode>('PER_TRIP');
+  const [quantity, setQuantity] = useState<string>('1');
+  const [rateInput, setRateInput] = useState<string>('1500');
+  const [notes, setNotes] = useState<string>('');
 
-  // Diesel Vehicle No, Litres, and Set & Lock Rate
-  const initialDieselCfg = loadDieselRateConfig(getActiveSiteKey());
-  const [selectedVehicleNo, setSelectedVehicleNo] = useState<string>('');
-  const [dieselLitres, setDieselLitres] = useState<string>('');
-  const [dieselRateInput, setDieselRateInput] = useState<string>(String(initialDieselCfg.rate));
-  const [isDieselRateLocked, setIsDieselRateLocked] = useState<boolean>(initialDieselCfg.locked);
-
-  const [receivedRows, setReceivedRows] = useState<ReceivedLineDraft[]>([
-    { id: 'ROW-1', partyName: '', amount: '' },
-  ]);
-  const [staffRows, setStaffRows] = useState<StaffLineDraft[]>([
-    { id: 'STF-1', workerName: '', amount: '' },
-  ]);
-  const [savedWorkers, setSavedWorkers] = useState<string[]>(() =>
-    loadSavedWorkers(getActiveSiteKey())
-  );
-  const [editingWorkerIdx, setEditingWorkerIdx] = useState<number | null>(null);
-  const [editingWorkerDraft, setEditingWorkerDraft] = useState<string>('');
-  const [vRefNo, setVRefNo] = useState<string>('');
-  const [vNotes, setVNotes] = useState<string>('');
+  // Default Rate Rule Editor State (locked until edited)
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [newRuleVehicleNo, setNewRuleVehicleNo] = useState<string>('');
+  const [newRuleParty, setNewRuleParty] = useState<string>('');
+  const [newRuleMode, setNewRuleMode] = useState<RentalBillingMode>('PER_TRIP');
+  const [newRuleRate, setNewRuleRate] = useState<string>('1500');
 
   useEffect(() => {
-    setSavedWorkers(loadSavedWorkers(currentSiteKey));
-    const cfg = loadDieselRateConfig(currentSiteKey);
-    setDieselRateInput(String(cfg.rate));
-    setIsDieselRateLocked(cfg.locked);
-  }, [currentSiteKey, refreshTick]);
-
-  useEffect(() => {
-    void cloudStorage.pullFromCloud();
-    const handleSync = () => {
-      const nextSite = getActiveSiteKey();
-      setCurrentSiteKey(nextSite);
-      setSavedWorkers(loadSavedWorkers(nextSite));
-      const cfg = loadDieselRateConfig(nextSite);
-      setDieselRateInput(String(cfg.rate));
-      setIsDieselRateLocked(cfg.locked);
-      setRefreshTick((t) => t + 1);
+    const syncSite = () => {
+      const site = getActiveSiteKey();
+      setCurrentSiteKey(site);
+      setLogs(loadRentalLogs(site));
+      setRateRules(loadRateRules(site));
     };
-    window.addEventListener('concrete360_site_switched', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
-    window.addEventListener('concrete360_transit_mixer_updated', handleSync);
-    window.addEventListener('concrete360_fleet_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
+
+    window.addEventListener('concrete360_site_switched', syncSite);
+    window.addEventListener('storage', syncSite);
+    window.addEventListener('focus', syncSite);
     return () => {
-      window.removeEventListener('concrete360_site_switched', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
-      window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
-      window.removeEventListener('concrete360_fleet_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
+      window.removeEventListener('concrete360_site_switched', syncSite);
+      window.removeEventListener('storage', syncSite);
+      window.removeEventListener('focus', syncSite);
     };
   }, []);
 
-  const transitMixerList = useMemo(
-    () => loadTransitMixerVehicles(currentSiteKey),
-    [currentSiteKey, refreshTick]
-  );
+  const findDefaultRateFor = (
+    vNo: string,
+    party: string,
+    mode: RentalBillingMode,
+    rulesList: DefaultRentalRateRule[] = rateRules
+  ): number => {
+    const cleanV = vNo.trim().toUpperCase();
+    const cleanP = party.trim().toUpperCase();
 
-  const handleToggleSetAndLockDieselRate = () => {
-    if (!isDieselRateLocked) {
-      const numericRate = Math.max(0, Number(dieselRateInput) || 0);
-      if (numericRate <= 0) return;
-      const saved = persistDieselRateConfig(currentSiteKey, {
-        rate: numericRate,
-        locked: true,
-      });
-      setDieselRateInput(String(saved.rate));
-      setIsDieselRateLocked(true);
-
-      const litersNum = Number(dieselLitres);
-      if (Number.isFinite(litersNum) && litersNum > 0) {
-        setVAmount(String(Math.round(litersNum * saved.rate)));
-      }
-    } else {
-      const unlocked = persistDieselRateConfig(currentSiteKey, {
-        rate: Math.max(0, Number(dieselRateInput) || 0),
-        locked: false,
-      });
-      setIsDieselRateLocked(unlocked.locked);
-    }
-  };
-
-  const handleDieselLitresChange = (nextLitres: string) => {
-    setDieselLitres(nextLitres);
-    const lNum = Number(nextLitres);
-    const rNum = Number(dieselRateInput);
-    if (Number.isFinite(lNum) && lNum > 0 && Number.isFinite(rNum) && rNum > 0) {
-      setVAmount(String(Math.round(lNum * rNum)));
-    } else if (!nextLitres.trim()) {
-      setVAmount('');
-    }
-  };
-
-  const handleDieselRateChange = (nextRate: string) => {
-    if (isDieselRateLocked) return;
-    setDieselRateInput(nextRate);
-    const lNum = Number(dieselLitres);
-    const rNum = Number(nextRate);
-    if (Number.isFinite(lNum) && lNum > 0 && Number.isFinite(rNum) && rNum > 0) {
-      setVAmount(String(Math.round(lNum * rNum)));
-    }
-  };
-
-  const workDoneClients = useMemo(
-    () => loadWorkDoneClients(currentSiteKey),
-    [currentSiteKey, refreshTick]
-  );
-
-  const resolveSiteKeyForParty = (partyName: string, fallbackSiteKey: string): string => {
-    const cleanParty = extractCleanSiteName(partyName);
-    const matched = workDoneClients.find(
-      (c) => c.clientName.toUpperCase() === cleanParty
-    );
-    if (matched?.siteKey) {
-      return extractCleanSiteName(matched.siteKey);
-    }
-    return cleanParty || extractCleanSiteName(fallbackSiteKey);
-  };
-
-  const getSuggestedAmountForClient = (name: string): string => {
-    const clean = name.trim().toLowerCase();
-    if (!clean) return '';
-    const found = workDoneClients.find((c) => c.clientName.toLowerCase() === clean);
-    if (!found) return '';
-    return found.balanceDue > 0 ? String(Math.round(found.balanceDue)) : '';
-  };
-
-  const handleReceivedRowPickClient = (rowId: string, chosenClient: string) => {
-    setReceivedRows((prev) =>
-      prev.map((r) => {
-        if (r.id !== rowId) return r;
-        const suggested = getSuggestedAmountForClient(chosenClient);
-        return {
-          ...r,
-          partyName: chosenClient,
-          amount: suggested || r.amount,
-        };
-      })
-    );
-  };
-
-  const handleAddReceivedSiteRow = () => {
-    setReceivedRows((prev) => [
-      ...prev,
-      {
-        id: `ROW-${Date.now()}-${prev.length + 1}`,
-        partyName: '',
-        amount: '',
-      },
-    ]);
-  };
-
-  const handleRemoveReceivedSiteRow = (rowId: string) => {
-    setReceivedRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
-  };
-
-  const handleAddStaffRow = () => {
-    setStaffRows((prev) => [
-      ...prev,
-      {
-        id: `STF-${Date.now()}-${prev.length + 1}`,
-        workerName: '',
-        amount: '',
-      },
-    ]);
-  };
-
-  const handleRemoveStaffRow = (rowId: string) => {
-    setStaffRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
-  };
-
-  const handleSaveWorkerName = (nameToSave: string) => {
-    const trimmed = String(nameToSave || '').trim();
-    if (!trimmed) return;
-    const nextList = persistSavedWorkers(currentSiteKey, [...savedWorkers, trimmed]);
-    setSavedWorkers(nextList);
-  };
-
-  const handleStartEditSavedWorker = (idx: number) => {
-    setEditingWorkerIdx(idx);
-    setEditingWorkerDraft(savedWorkers[idx] || '');
-  };
-
-  const handleCommitEditSavedWorker = (idx: number) => {
-    const trimmed = String(editingWorkerDraft || '').trim();
-    const oldName = savedWorkers[idx];
-    if (!trimmed) {
-      handleDeleteSavedWorker(idx);
-      return;
-    }
-    const nextList = persistSavedWorkers(
-      currentSiteKey,
-      savedWorkers.map((item, i) => (i === idx ? trimmed : item))
-    );
-    setSavedWorkers(nextList);
-    setStaffRows((prev) =>
-      prev.map((r) => (r.workerName === oldName ? { ...r, workerName: trimmed } : r))
-    );
-    setEditingWorkerIdx(null);
-    setEditingWorkerDraft('');
-  };
-
-  const handleDeleteSavedWorker = (idx: number) => {
-    const removedName = savedWorkers[idx];
-    const nextList = persistSavedWorkers(
-      currentSiteKey,
-      savedWorkers.filter((_, i) => i !== idx)
-    );
-    setSavedWorkers(nextList);
-    if (editingWorkerIdx === idx) {
-      setEditingWorkerIdx(null);
-      setEditingWorkerDraft('');
-    }
-    setStaffRows((prev) =>
-      prev.map((r) => (r.workerName === removedName ? { ...r, workerName: '' } : r))
-    );
-  };
-
-  const computedReceivedTotal = useMemo(
-    () =>
-      receivedRows.reduce((sum, r) => {
-        const n = Number(r.amount);
-        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
-      }, 0),
-    [receivedRows]
-  );
-
-  const computedStaffTotal = useMemo(
-    () =>
-      staffRows.reduce((sum, r) => {
-        const n = Number(r.amount);
-        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
-      }, 0),
-    [staffRows]
-  );
-
-  const writeVouchersForSite = (siteKey: string, list: VoucherEntry[]) => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem(`concrete360_site_vouchers_${cleanSite}`, JSON.stringify(list));
-      } catch {}
-    });
-    setRefreshTick((t) => t + 1);
-  };
-
-  const syncGivenVoucherToOwnerExpense = (voucher: VoucherEntry, removeOnly = false) => {
-    const cleanSite = extractCleanSiteName(voucher.siteKey || currentSiteKey);
-    const expKey = `concrete360_owner_expenses_${cleanSite}`;
-    try {
-      const raw = localStorage.getItem(expKey);
-      const list: OwnerExpenseItem[] = raw ? JSON.parse(raw) || [] : [];
-      const targetId = voucher.linkedExpenseId || `VCH-EXP-${voucher.id}`;
-      const filtered = list.filter((e) => e.id !== targetId);
-
-      if (removeOnly || voucher.direction !== 'GIVEN') {
-        cloudStorage.runWithoutCloudQueue(() => {
-          localStorage.setItem(expKey, JSON.stringify(filtered));
-        });
-        return;
-      }
-
-      const ownerEntry: OwnerExpenseItem = {
-        id: targetId,
-        date: voucher.date,
-        siteKey: cleanSite,
-        category: mapVoucherCategoryToOwnerExpense(voucher.category),
-        title: voucher.partyName || VOUCHER_CATEGORY_LABELS[voucher.category],
-        amount: Math.round(voucher.amount),
-        paymentMode: 'UPI',
-        notes: voucher.notes || voucher.referenceNo || `Voucher ${voucher.voucherNo}`,
-      };
-
-      cloudStorage.runWithoutCloudQueue(() => {
-        localStorage.setItem(expKey, JSON.stringify([ownerEntry, ...filtered]));
-      });
-    } catch {}
-  };
-
-  const openVoucherModal = (
-    direction: VoucherDirectionType,
-    presetCategory?: VoucherCategoryType
-  ) => {
-    const vehicles = loadTransitMixerVehicles(currentSiteKey);
-    const dieselCfg = loadDieselRateConfig(currentSiteKey);
-
-    setEditingVoucherId(null);
-    setEditingVoucherSiteKey(null);
-    setEditingWorkerIdx(null);
-    setEditingWorkerDraft('');
-    setVDirection(direction);
-    setVCategory(
-      presetCategory || (direction === 'RECEIVED' ? 'CLIENT_PAYMENT' : 'STAFF_LABOUR')
-    );
-    setVDate(new Date().toISOString().split('T')[0]);
-    setVRefNo('');
-    setVNotes('');
-    setSelectedVehicleNo(vehicles[0]?.vehicleNo || '');
-    setDieselLitres('');
-    setDieselRateInput(String(dieselCfg.rate));
-    setIsDieselRateLocked(dieselCfg.locked);
-    setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: '', amount: '' }]);
-    setStaffRows([{ id: `STF-${Date.now()}`, workerName: '', amount: '' }]);
-    setVPartyName('');
-    setVAmount('');
-    setIsModalOpen(true);
-  };
-
-  const openEditVoucherModal = (entry: VoucherEntry) => {
-    const dieselCfg = loadDieselRateConfig(entry.siteKey || currentSiteKey);
-    setEditingVoucherId(entry.id);
-    setEditingVoucherSiteKey(extractCleanSiteName(entry.siteKey || currentSiteKey));
-    setEditingWorkerIdx(null);
-    setEditingWorkerDraft('');
-    setVDirection(entry.direction);
-    setVCategory(entry.category);
-    setVDate(entry.date || new Date().toISOString().split('T')[0]);
-    setVPartyName(entry.partyName);
-    setVAmount(String(entry.amount));
-    setSelectedVehicleNo(entry.vehicleNo || '');
-    setDieselLitres(entry.litres !== undefined && entry.litres > 0 ? String(entry.litres) : '');
-    setDieselRateInput(
-      String(entry.dieselRate !== undefined && entry.dieselRate > 0 ? entry.dieselRate : dieselCfg.rate)
-    );
-    setIsDieselRateLocked(dieselCfg.locked);
-    if (entry.allocations && entry.allocations.length > 0) {
-      setReceivedRows(
-        entry.allocations.map((a, idx) => ({
-          id: a.id || `ROW-${idx}`,
-          partyName: a.partyName,
-          amount: String(a.amount),
-        }))
+    if (cleanV) {
+      const exactV = rulesList.find(
+        (r) => r.vehicleNo.trim().toUpperCase() === cleanV && r.billingMode === mode
       );
-      setStaffRows(
-        entry.allocations.map((a, idx) => ({
-          id: a.id || `STF-${idx}`,
-          workerName: a.partyName,
-          amount: String(a.amount),
-        }))
-      );
-    } else {
-      setReceivedRows([
-        {
-          id: `ROW-${Date.now()}`,
-          partyName: entry.partyName,
-          amount: String(entry.amount),
-        },
-      ]);
-      setStaffRows([
-        {
-          id: `STF-${Date.now()}`,
-          workerName: entry.partyName,
-          amount: String(entry.amount),
-        },
-      ]);
+      if (exactV && exactV.defaultRate > 0) return exactV.defaultRate;
+
+      const anyModeV = rulesList.find((r) => r.vehicleNo.trim().toUpperCase() === cleanV);
+      if (anyModeV && anyModeV.defaultRate > 0) return anyModeV.defaultRate;
     }
-    setVRefNo(entry.referenceNo || '');
-    setVNotes(entry.notes || '');
-    setIsModalOpen(true);
+
+    if (cleanP) {
+      const exactP = rulesList.find(
+        (r) => !r.vehicleNo.trim() && r.lenderPartyName.trim().toUpperCase() === cleanP && r.billingMode === mode
+      );
+      if (exactP && exactP.defaultRate > 0) return exactP.defaultRate;
+    }
+
+    const modeRule = rulesList.find(
+      (r) => !r.vehicleNo.trim() && !r.lenderPartyName.trim() && r.billingMode === mode
+    );
+    if (modeRule && modeRule.defaultRate > 0) return modeRule.defaultRate;
+
+    return mode === 'PER_TRIP' ? 1500 : mode === 'ENGAGE' ? 6000 : mode === 'DAILY' ? 8000 : 180000;
   };
 
-  const handleSaveVoucher = (e: React.FormEvent) => {
+  const handleVehicleOrModeChange = (nextVNo: string, nextParty: string, nextMode: RentalBillingMode) => {
+    setVehicleNo(nextVNo);
+    setLenderPartyName(nextParty);
+    setBillingMode(nextMode);
+    const resolvedRate = findDefaultRateFor(nextVNo, nextParty, nextMode);
+    setRateInput(String(resolvedRate));
+  };
+
+  const handleSaveOrUpdateRule = (e: React.FormEvent) => {
     e.preventDefault();
+    const numericRate = Math.max(0, Number(newRuleRate) || 0);
+    if (numericRate <= 0) return;
 
-    if (vDirection === 'RECEIVED') {
-      const validLines = receivedRows
-        .map((r) => ({
-          id: r.id,
-          partyName: r.partyName.trim().toUpperCase(),
-          amount: Math.max(0, Number(r.amount) || 0),
-        }))
-        .filter((r) => r.partyName && r.amount > 0);
+    const cleanV = newRuleVehicleNo.trim().toUpperCase();
+    const cleanP = newRuleParty.trim().toUpperCase();
 
-      if (validLines.length === 0) return;
-
-      const existingItem =
-        editingVoucherId && editingVoucherSiteKey
-          ? readVouchersForSite(editingVoucherSiteKey).find((row) => row.id === editingVoucherId)
-          : undefined;
-
-      if (editingVoucherId && editingVoucherSiteKey) {
-        const oldList = readVouchersForSite(editingVoucherSiteKey).filter(
-          (row) => row.id !== editingVoucherId
-        );
-        writeVouchersForSite(editingVoucherSiteKey, oldList);
-      }
-
-      const groupedBySite = new Map<
-        string,
-        Array<{ id: string; partyName: string; amount: number }>
-      >();
-      validLines.forEach((ln) => {
-        const sKey = resolveSiteKeyForParty(ln.partyName, currentSiteKey);
-        const arr = groupedBySite.get(sKey) || [];
-        arr.push(ln);
-        groupedBySite.set(sKey, arr);
-      });
-
-      let groupIdx = 0;
-      groupedBySite.forEach((lines, sKey) => {
-        const siteList = readVouchersForSite(sKey);
-        const totalForSite = lines.reduce((sum, l) => sum + l.amount, 0);
-        const namesForSite = lines.map((l) => l.partyName).join(' + ');
-        const voucherId =
-          editingVoucherId && groupIdx === 0
-            ? editingVoucherId
-            : `VCH-${Date.now()}-${groupIdx}`;
-        groupIdx += 1;
-
-        const record: VoucherEntry = {
-          id: voucherId,
-          voucherNo:
-            existingItem?.voucherNo ||
-            `RCV-${Math.floor(1000 + Math.random() * 9000)}`,
-          date: vDate,
-          siteKey: sKey,
-          direction: 'RECEIVED',
-          category: 'CLIENT_PAYMENT',
-          partyName: namesForSite,
-          allocations: lines.map((l) => ({
-            id: l.id,
-            partyName: l.partyName,
-            amount: Math.round(l.amount),
-          })),
-          amount: Math.round(totalForSite),
-          referenceNo: vRefNo.trim(),
-          notes: vNotes.trim(),
-        };
-
-        writeVouchersForSite(sKey, [record, ...siteList]);
-      });
-
-      setIsModalOpen(false);
-      setEditingVoucherId(null);
-      setEditingVoucherSiteKey(null);
-      return;
-    }
-
-    if (vCategory === 'STAFF_LABOUR') {
-      const validStaffLines = staffRows
-        .map((r) => ({
-          id: r.id,
-          workerName: r.workerName.trim(),
-          amount: Math.max(0, Number(r.amount) || 0),
-        }))
-        .filter((r) => r.workerName && r.amount > 0);
-
-      if (validStaffLines.length === 0) return;
-
-      const nextWorkers = persistSavedWorkers(currentSiteKey, [
-        ...savedWorkers,
-        ...validStaffLines.map((w) => w.workerName),
-      ]);
-      setSavedWorkers(nextWorkers);
-
-      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
-      const currentList = readVouchersForSite(targetSite);
-      const existingItem = editingVoucherId
-        ? currentList.find((row) => row.id === editingVoucherId)
-        : undefined;
-
-      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
-      const totalStaffAmt = validStaffLines.reduce((sum, w) => sum + w.amount, 0);
-      const record: VoucherEntry = {
-        id: voucherId,
-        voucherNo:
-          existingItem?.voucherNo ||
-          `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-        date: vDate,
-        siteKey: targetSite,
-        direction: 'GIVEN',
-        category: 'STAFF_LABOUR',
-        partyName: validStaffLines.map((w) => w.workerName).join(', '),
-        allocations: validStaffLines.map((w) => ({
-          id: w.id,
-          partyName: w.workerName,
-          amount: Math.round(w.amount),
-        })),
-        amount: Math.round(totalStaffAmt),
-        referenceNo: vRefNo.trim(),
-        notes: vNotes.trim(),
-        linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
-      };
-
-      const nextList = editingVoucherId
-        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
-        : [record, ...currentList];
-
-      writeVouchersForSite(targetSite, nextList);
-      syncGivenVoucherToOwnerExpense(record, false);
-
-      setIsModalOpen(false);
-      setEditingVoucherId(null);
-      setEditingVoucherSiteKey(null);
-      return;
-    }
-
-    if (vCategory === 'DIESEL') {
-      const litersNum = Math.max(0, Number(dieselLitres) || 0);
-      const rateNum = Math.max(0, Number(dieselRateInput) || 0);
-      const computedFromRate = litersNum > 0 && rateNum > 0 ? litersNum * rateNum : 0;
-      const numericAmt = Number(vAmount) > 0 ? Number(vAmount) : computedFromRate;
-      if (!numericAmt || numericAmt <= 0) return;
-
-      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
-      persistDieselRateConfig(targetSite, {
-        rate: rateNum > 0 ? rateNum : loadDieselRateConfig(targetSite).rate,
-        locked: isDieselRateLocked,
-      });
-
-      const currentList = readVouchersForSite(targetSite);
-      const existingItem = editingVoucherId
-        ? currentList.find((row) => row.id === editingVoucherId)
-        : undefined;
-
-      const cleanVNo = selectedVehicleNo.trim().toUpperCase();
-      const labelParts = [
-        cleanVNo ? `V.No: ${cleanVNo}` : '',
-        litersNum > 0 ? `${litersNum} L @ ₹${rateNum}/L` : '',
-        vPartyName.trim(),
-      ].filter(Boolean);
-
-      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
-      const record: VoucherEntry = {
-        id: voucherId,
-        voucherNo:
-          existingItem?.voucherNo ||
-          `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-        date: vDate,
-        siteKey: targetSite,
-        direction: 'GIVEN',
-        category: 'DIESEL',
-        partyName: labelParts.join(' • ') || VOUCHER_CATEGORY_LABELS.DIESEL,
-        vehicleNo: cleanVNo || undefined,
-        litres: litersNum > 0 ? litersNum : undefined,
-        dieselRate: rateNum > 0 ? rateNum : undefined,
-        amount: Math.round(numericAmt),
-        referenceNo: vRefNo.trim(),
-        notes: vNotes.trim(),
-        linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
-      };
-
-      const nextList = editingVoucherId
-        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
-        : [record, ...currentList];
-
-      writeVouchersForSite(targetSite, nextList);
-      syncGivenVoucherToOwnerExpense(record, false);
-
-      setIsModalOpen(false);
-      setEditingVoucherId(null);
-      setEditingVoucherSiteKey(null);
-      return;
-    }
-
-    const numericAmt = Number(vAmount);
-    if (!numericAmt || numericAmt <= 0) return;
-
-    const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
-    const currentList = readVouchersForSite(targetSite);
-    const existingItem = editingVoucherId
-      ? currentList.find((row) => row.id === editingVoucherId)
-      : undefined;
-
-    const voucherId = editingVoucherId || `VCH-${Date.now()}`;
-    const record: VoucherEntry = {
-      id: voucherId,
-      voucherNo:
-        existingItem?.voucherNo ||
-        `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-      date: vDate,
-      siteKey: targetSite,
-      direction: 'GIVEN',
-      category: vCategory,
-      partyName: vPartyName.trim() || VOUCHER_CATEGORY_LABELS[vCategory],
-      amount: Math.round(numericAmt),
-      referenceNo: vRefNo.trim(),
-      notes: vNotes.trim(),
-      linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
-    };
-
-    const nextList = editingVoucherId
-      ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
-      : [record, ...currentList];
-
-    writeVouchersForSite(targetSite, nextList);
-    syncGivenVoucherToOwnerExpense(record, false);
-
-    setIsModalOpen(false);
-    setEditingVoucherId(null);
-    setEditingVoucherSiteKey(null);
-  };
-
-  const handleDeleteVoucher = (entry: VoucherEntry) => {
-    if (
-      !window.confirm(
-        `Delete voucher ${entry.voucherNo} (${entry.partyName} • ₹${entry.amount.toLocaleString('en-IN')})?`
-      )
-    ) {
-      return;
-    }
-    const targetSite = extractCleanSiteName(entry.siteKey || currentSiteKey);
-    const currentList = readVouchersForSite(targetSite);
-    const nextList = currentList.filter((row) => row.id !== entry.id);
-    writeVouchersForSite(targetSite, nextList);
-
-    if (entry.direction === 'GIVEN') {
-      syncGivenVoucherToOwnerExpense(entry, true);
-    }
-  };
-
-  const voucherSummary = useMemo(() => {
-    const allSites = getAllVoucherSiteKeys(currentSiteKey);
-    const collected: VoucherEntry[] = [];
-
-    allSites.forEach((sKey) => {
-      const siteEntries = readVouchersForSite(sKey).filter((v) =>
-        isWithinDateFilter(v.date, fromDate, toDate)
+    let nextRules: DefaultRentalRateRule[];
+    if (editingRuleId) {
+      nextRules = rateRules.map((r) =>
+        r.id === editingRuleId
+          ? {
+              ...r,
+              vehicleNo: cleanV,
+              lenderPartyName: cleanP,
+              billingMode: newRuleMode,
+              defaultRate: numericRate,
+              locked: true,
+            }
+          : r
       );
-      collected.push(...siteEntries);
-    });
+    } else {
+      const created: DefaultRentalRateRule = {
+        id: `rule-${Date.now()}`,
+        vehicleNo: cleanV,
+        lenderPartyName: cleanP,
+        billingMode: newRuleMode,
+        defaultRate: numericRate,
+        locked: true,
+      };
+      nextRules = [created, ...rateRules];
+    }
 
-    const totalReceived = collected
-      .filter((v) => v.direction === 'RECEIVED')
-      .reduce((sum, v) => sum + v.amount, 0);
+    setRateRules(nextRules);
+    persistRateRules(currentSiteKey, nextRules);
+    setEditingRuleId(null);
+    setNewRuleVehicleNo('');
+    setNewRuleParty('');
+    setNewRuleMode('PER_TRIP');
+    setNewRuleRate('1500');
+  };
 
-    const givenList = collected.filter((v) => v.direction === 'GIVEN');
-    const totalGiven = givenList.reduce((sum, v) => sum + v.amount, 0);
-    const staffGiven = givenList
-      .filter((v) => v.category === 'STAFF_LABOUR')
-      .reduce((sum, v) => sum + v.amount, 0);
-    const dieselGiven = givenList
-      .filter((v) => v.category === 'DIESEL')
-      .reduce((sum, v) => sum + v.amount, 0);
-    const otherGiven = givenList
-      .filter((v) => v.category !== 'STAFF_LABOUR' && v.category !== 'DIESEL')
-      .reduce((sum, v) => sum + v.amount, 0);
+  const handleUnlockRuleForEdit = (rule: DefaultRentalRateRule) => {
+    const unlocked = rateRules.map((r) =>
+      r.id === rule.id ? { ...r, locked: false } : r
+    );
+    setRateRules(unlocked);
+    persistRateRules(currentSiteKey, unlocked);
+    setEditingRuleId(rule.id);
+    setNewRuleVehicleNo(rule.vehicleNo);
+    setNewRuleParty(rule.lenderPartyName);
+    setNewRuleMode(rule.billingMode);
+    setNewRuleRate(String(rule.defaultRate));
+  };
 
-    const filteredRows = collected
-      .filter((v) => {
-        if (directionFilter !== 'ALL' && v.direction !== directionFilter) return false;
-        if (categoryFilter !== 'ALL' && v.category !== categoryFilter) return false;
-        return true;
-      })
-      .sort((a, b) => parseComparableDate(b.date) - parseComparableDate(a.date));
+  const handleDeleteRule = (ruleId: string) => {
+    const nextRules = rateRules.filter((r) => r.id !== ruleId);
+    setRateRules(nextRules);
+    persistRateRules(currentSiteKey, nextRules);
+    if (editingRuleId === ruleId) {
+      setEditingRuleId(null);
+    }
+  };
 
-    return {
-      totalReceived: Math.round(totalReceived),
-      totalGiven: Math.round(totalGiven),
-      staffGiven: Math.round(staffGiven),
-      dieselGiven: Math.round(dieselGiven),
-      otherGiven: Math.round(otherGiven),
-      netBalance: Math.round(totalReceived - totalGiven),
-      filteredRows,
+  const openAddModal = () => {
+    const defaultMode: RentalBillingMode = 'PER_TRIP';
+    const defaultRate = findDefaultRateFor('', '', defaultMode);
+    setEditingLogId(null);
+    setVDate(new Date().toISOString().split('T')[0]);
+    setVehicleNo('');
+    setLenderPartyName('');
+    setBillingMode(defaultMode);
+    setQuantity('1');
+    setRateInput(String(defaultRate));
+    setNotes('');
+    setIsModalOpen(true);
+  };
+
+  const openEditLogModal = (entry: RentedVehicleLog) => {
+    setEditingLogId(entry.id);
+    setVDate(entry.date || new Date().toISOString().split('T')[0]);
+    setVehicleNo(entry.vehicleNo);
+    setLenderPartyName(entry.lenderPartyName);
+    setBillingMode(entry.billingMode);
+    setQuantity(String(entry.quantity));
+    setRateInput(String(entry.rate));
+    setNotes(entry.notes || '');
+    setIsModalOpen(true);
+  };
+
+  const computedTotal = useMemo(() => {
+    const q = Math.max(0, Number(quantity) || 0);
+    const r = Math.max(0, Number(rateInput) || 0);
+    return Math.round(q * r);
+  }, [quantity, rateInput]);
+
+  const handleSaveLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanV = vehicleNo.trim().toUpperCase();
+    const cleanParty = lenderPartyName.trim().toUpperCase();
+    const q = Math.max(0, Number(quantity) || 0);
+    const r = Math.max(0, Number(rateInput) || 0);
+    if (!cleanV || !cleanParty || q <= 0 || r <= 0) return;
+
+    const existing = editingLogId ? logs.find((l) => l.id === editingLogId) : undefined;
+    const record: RentedVehicleLog = {
+      id: editingLogId || `RNT-${Date.now()}`,
+      rentalNo: existing?.rentalNo || `RNT-${Math.floor(1000 + Math.random() * 9000)}`,
+      date: vDate,
+      siteKey: currentSiteKey,
+      vehicleNo: cleanV,
+      lenderPartyName: cleanParty,
+      billingMode,
+      quantity: q,
+      rate: r,
+      totalAmount: Math.round(q * r),
+      notes: notes.trim(),
     };
-  }, [currentSiteKey, directionFilter, categoryFilter, fromDate, toDate, refreshTick]);
 
-  const handlePrintVouchers = () => {
+    const nextLogs = editingLogId
+      ? logs.map((l) => (l.id === editingLogId ? record : l))
+      : [record, ...logs];
+
+    setLogs(nextLogs);
+    persistRentalLogs(currentSiteKey, nextLogs);
+    setIsModalOpen(false);
+    setEditingLogId(null);
+  };
+
+  const handleDeleteLog = (id: string) => {
+    const nextLogs = logs.filter((l) => l.id !== id);
+    setLogs(nextLogs);
+    persistRentalLogs(currentSiteKey, nextLogs);
+  };
+
+  const filteredLogs = useMemo(() => {
+    return logs.filter((l) => {
+      if (modeFilter !== 'ALL' && l.billingMode !== modeFilter) return false;
+      if (fromDate && l.date < fromDate) return false;
+      if (toDate && l.date > toDate) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const hitV = l.vehicleNo.toLowerCase().includes(q);
+        const hitP = l.lenderPartyName.toLowerCase().includes(q);
+        if (!hitV && !hitP) return false;
+      }
+      return true;
+    });
+  }, [logs, modeFilter, fromDate, toDate, searchQuery]);
+
+  const summary = useMemo(() => {
+    const totalAmount = filteredLogs.reduce((s, l) => s + l.totalAmount, 0);
+    const totalTrips = filteredLogs
+      .filter((l) => l.billingMode === 'PER_TRIP')
+      .reduce((s, l) => s + l.quantity, 0);
+    const totalEngagements = filteredLogs
+      .filter((l) => l.billingMode === 'ENGAGE')
+      .reduce((s, l) => s + l.quantity, 0);
+    const uniqueVehicles = new Set(filteredLogs.map((l) => l.vehicleNo)).size;
+    return { totalAmount, totalTrips, totalEngagements, uniqueVehicles };
+  }, [filteredLogs]);
+
+  const handlePrint = () => {
     const win = window.open('', '_blank');
     if (!win) return;
-
-    const rowsHtml = voucherSummary.filteredRows
+    const rowsHtml = filteredLogs
       .map(
-        (v, idx) => `
+        (l, idx) => `
           <tr>
             <td>${idx + 1}</td>
-            <td><strong>${v.voucherNo}</strong></td>
-            <td>${formatDateDMY(v.date)}</td>
-            <td>${v.siteKey}</td>
-            <td>${v.direction === 'RECEIVED' ? 'Payment Received' : 'Payment Given'}</td>
-            <td>${VOUCHER_CATEGORY_LABELS[v.category]}</td>
-            <td><strong>${v.partyName}</strong>${v.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${v.notes}</span>` : ''}</td>
-            <td class="right"><strong>₹${v.amount.toLocaleString('en-IN')}</strong></td>
+            <td>${l.rentalNo}</td>
+            <td>${formatDateDMY(l.date)}</td>
+            <td><strong>${l.vehicleNo}</strong></td>
+            <td><strong>${l.lenderPartyName}</strong></td>
+            <td>${BILLING_MODE_LABELS[l.billingMode]}</td>
+            <td class="right">${l.quantity}</td>
+            <td class="right">₹${l.rate.toLocaleString('en-IN')}</td>
+            <td class="right"><strong>₹${l.totalAmount.toLocaleString('en-IN')}</strong></td>
           </tr>
         `
       )
@@ -1112,11 +426,11 @@ export const VoucherPage: React.FC = () => {
     win.document.write(`
       <html>
         <head>
-          <title>Voucher Register (All Sites) - BILGI BUILDCON RMC</title>
+          <title>Rented Vehicles Ledger (${currentSiteKey})</title>
           <style>
             @page { size: A4; margin: 12mm; }
             body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
-            h1 { margin: 0; font-size: 17px; font-weight: 900; }
+            h1 { margin: 0; font-size: 16px; font-weight: 900; }
             table { width: 100%; border-collapse: collapse; margin-top: 12px; }
             th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
@@ -1124,22 +438,23 @@ export const VoucherPage: React.FC = () => {
           </style>
         </head>
         <body>
-          <h1>BILGI BUILDCON RMC — PAYMENT VOUCHER REGISTER (ALL SITES)</h1>
-          <div>Received: ₹${voucherSummary.totalReceived.toLocaleString('en-IN')} | Given: ₹${voucherSummary.totalGiven.toLocaleString('en-IN')} (Staff: ₹${voucherSummary.staffGiven.toLocaleString('en-IN')}, Diesel: ₹${voucherSummary.dieselGiven.toLocaleString('en-IN')}, Other: ₹${voucherSummary.otherGiven.toLocaleString('en-IN')}) | Net: ₹${voucherSummary.netBalance.toLocaleString('en-IN')}</div>
+          <h1>RENTED / HIRED VEHICLES LEDGER (${currentSiteKey})</h1>
+          <div>Total Rental Cost: ₹${summary.totalAmount.toLocaleString('en-IN')} • Trips: ${summary.totalTrips} • Engaged: ${summary.totalEngagements}</div>
           <table>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Voucher No</th>
+                <th>Ref #</th>
                 <th>Date</th>
-                <th>Site</th>
-                <th>Type</th>
-                <th>Category</th>
-                <th>Party / Details</th>
-                <th class="right">Amount (₹)</th>
+                <th>Vehicle No</th>
+                <th>Lender Party</th>
+                <th>Mode</th>
+                <th class="right">Qty</th>
+                <th class="right">Rate (₹)</th>
+                <th class="right">Total (₹)</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
+            <tbody>${rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:12px;">No entries found.</td></tr>'}</tbody>
           </table>
           <script>window.print();</script>
         </body>
@@ -1150,175 +465,256 @@ export const VoucherPage: React.FC = () => {
 
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-      {/* Top Banner Card */}
+      {/* Header */}
       <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1">
-              <Receipt className="w-3 h-3" />
-              <span>All Sites Vouchers</span>
-            </span>
-          </div>
-          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Payment Vouchers</h2>
+          <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5">
+            <Truck className="w-3.5 h-3.5" />
+            <span>RENTED / HIRED VEHICLES ({currentSiteKey})</span>
+          </span>
+          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">
+            Rented & Third-Party Vehicles
+          </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            All sites payments received and payments given to staff, diesel, or other expenses.
+            Track vehicles taken from other parties by Vehicle No, lender party name, and per-trip or engage default rates.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => openVoucherModal('RECEIVED', 'CLIENT_PAYMENT')}
-            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
-          >
-            <ArrowDownLeft className="w-4 h-4" />
-            <span>+ Payment Received</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openVoucherModal('GIVEN', 'STAFF_LABOUR')}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-blue-600/25 transition cursor-pointer"
-          >
-            <Users className="w-4 h-4" />
-            <span>+ Pay Staff</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openVoucherModal('GIVEN', 'DIESEL')}
-            className="px-4 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Fuel className="w-4 h-4 text-amber-400" />
-            <span>+ Diesel / Expense</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrintVouchers}
-            className="px-3.5 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-slate-200 font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
+            onClick={handlePrint}
+            className="px-3.5 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-slate-200 font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition"
           >
             <Printer className="w-4 h-4 text-cyan-400" />
             <span>Print</span>
           </button>
+
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-blue-600/25 cursor-pointer transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>+ Log Rented Vehicle</span>
+          </button>
         </div>
       </div>
 
-      {/* Main 3 KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Payment Received
-            </span>
-            <ArrowDownLeft className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-black text-emerald-400 mt-2">
-            ₹{voucherSummary.totalReceived.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            All Sites Receipts Logged
-          </span>
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl shadow-xl">
+          <span className="text-[10px] text-slate-400 uppercase font-bold block">Total Rental Payable</span>
+          <strong className="text-xl font-black text-rose-400 mt-1 block">
+            ₹{summary.totalAmount.toLocaleString('en-IN')}
+          </strong>
         </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Payment Given
-            </span>
-            <ArrowUpRight className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-2xl font-black text-rose-400 mt-2">
-            ₹{voucherSummary.totalGiven.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block truncate">
-            Staff: ₹{voucherSummary.staffGiven.toLocaleString('en-IN')} • Diesel: ₹{voucherSummary.dieselGiven.toLocaleString('en-IN')} • Other: ₹{voucherSummary.otherGiven.toLocaleString('en-IN')}
-          </span>
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl shadow-xl">
+          <span className="text-[10px] text-slate-400 uppercase font-bold block">Per-Trip Units</span>
+          <strong className="text-xl font-black text-cyan-300 mt-1 block">{summary.totalTrips}</strong>
         </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Net Voucher Balance
-            </span>
-            <Wallet className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div
-            className={`text-2xl font-black mt-2 ${
-              voucherSummary.netBalance >= 0 ? 'text-cyan-300' : 'text-rose-400'
-            }`}
-          >
-            {voucherSummary.netBalance < 0 ? '-' : ''}₹{Math.abs(voucherSummary.netBalance).toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Received minus Given (All Sites)
-          </span>
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl shadow-xl">
+          <span className="text-[10px] text-slate-400 uppercase font-bold block">Engaged Units</span>
+          <strong className="text-xl font-black text-amber-300 mt-1 block">{summary.totalEngagements}</strong>
+        </div>
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl shadow-xl">
+          <span className="text-[10px] text-slate-400 uppercase font-bold block">Rented Vehicles</span>
+          <strong className="text-xl font-black text-emerald-400 mt-1 block">{summary.uniqueVehicles}</strong>
         </div>
       </div>
 
-      {/* Filter Strip */}
-      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-            {(['ALL', 'RECEIVED', 'GIVEN'] as const).map((dir) => (
-              <button
-                key={dir}
-                type="button"
-                onClick={() => setDirectionFilter(dir)}
-                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
-                  directionFilter === dir
-                    ? 'bg-cyan-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {dir === 'ALL' ? 'All' : dir === 'RECEIVED' ? 'Received' : 'Given'}
-              </button>
-            ))}
+      {/* Default Rate Rules (Locked Until Edited) */}
+      <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-4 font-mono">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1b273d] pb-3">
+          <div>
+            <h3 className="text-sm font-black text-white uppercase tracking-wider font-sans">
+              Default Rental Rates (Locked Until Edited)
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Set a default rate per trip, engage, or specific Vehicle No / Lender Party. Rates remain locked until you click Edit.
+            </p>
           </div>
-
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | VoucherCategoryType)}
-            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none cursor-pointer text-xs"
-          >
-            <option value="ALL">All Categories</option>
-            <option value="CLIENT_PAYMENT">Payment Received (Client)</option>
-            <option value="STAFF_LABOUR">Staff / Labour Payment</option>
-            <option value="DIESEL">Diesel</option>
-            <option value="HAULAGE_MATERIAL">Haulage / Material</option>
-            <option value="OTHER_EXPENSE">Other Expense</option>
-          </select>
-
-          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-            <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="bg-transparent text-white outline-none cursor-pointer text-xs"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-            <span className="text-slate-400 text-[10px] font-bold uppercase">To:</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="bg-transparent text-white outline-none cursor-pointer text-xs"
-            />
-          </div>
-
-          {(fromDate || toDate || directionFilter !== 'ALL' || categoryFilter !== 'ALL') && (
+          {editingRuleId && (
             <button
               type="button"
               onClick={() => {
+                setEditingRuleId(null);
+                setNewRuleVehicleNo('');
+                setNewRuleParty('');
+                setNewRuleMode('PER_TRIP');
+                setNewRuleRate('1500');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#121c2d] text-slate-300 hover:text-white text-xs cursor-pointer"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveOrUpdateRule} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end text-xs">
+          <div>
+            <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">
+              Vehicle No (Optional)
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. KA28..."
+              value={newRuleVehicleNo}
+              onChange={(e) => setNewRuleVehicleNo(e.target.value)}
+              className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2.5 text-amber-300 font-bold uppercase outline-none focus:border-cyan-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">
+              Lender Party (Optional)
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Party Name"
+              value={newRuleParty}
+              onChange={(e) => setNewRuleParty(e.target.value)}
+              className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2.5 text-white font-bold uppercase outline-none focus:border-cyan-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">
+              Billing Type
+            </label>
+            <select
+              value={newRuleMode}
+              onChange={(e) => setNewRuleMode(e.target.value as RentalBillingMode)}
+              className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2.5 text-cyan-300 font-bold outline-none cursor-pointer"
+            >
+              <option value="PER_TRIP">Per Trip</option>
+              <option value="ENGAGE">Engage / Shift</option>
+              <option value="DAILY">Daily</option>
+              <option value="MONTHLY">Monthly</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">
+              Default Rate (₹) *
+            </label>
+            <input
+              type="number"
+              min="1"
+              step="any"
+              required
+              value={newRuleRate}
+              onChange={(e) => setNewRuleRate(e.target.value)}
+              className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3 py-2.5 text-emerald-400 font-bold outline-none focus:border-cyan-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs cursor-pointer transition flex items-center justify-center gap-1.5"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>{editingRuleId ? 'Save & Lock Rate' : 'Set Rate & Lock'}</span>
+          </button>
+        </form>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+          {rateRules.map((rule) => (
+            <div
+              key={rule.id}
+              className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-amber-300 font-black truncate">
+                    {rule.vehicleNo || 'ALL VEHICLES'}
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                    {BILLING_MODE_LABELS[rule.billingMode]}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  {rule.lenderPartyName ? `Party: ${rule.lenderPartyName}` : 'Any Lender Party'}
+                </div>
+                <div className="text-sm font-black text-emerald-400 mt-1 flex items-center gap-1.5">
+                  <span>₹{rule.defaultRate.toLocaleString('en-IN')}</span>
+                  {rule.locked && (
+                    <span className="text-[10px] font-normal text-amber-300 inline-flex items-center gap-0.5">
+                      <Lock className="w-3 h-3" /> Locked
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleUnlockRuleForEdit(rule)}
+                  className="p-1.5 rounded-lg bg-[#121c2d] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
+                  title="Unlock & Edit Default Rate"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteRule(rule.id)}
+                  className="p-1.5 rounded-lg bg-[#121c2d] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
+                  title="Delete Rate Rule"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="text"
+            placeholder="Search Vehicle No or Party..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none focus:border-cyan-500 text-xs"
+          />
+
+          <select
+            value={modeFilter}
+            onChange={(e) => setModeFilter(e.target.value as 'ALL' | RentalBillingMode)}
+            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none cursor-pointer text-xs"
+          >
+            <option value="ALL">All Modes</option>
+            <option value="PER_TRIP">Per Trip</option>
+            <option value="ENGAGE">Engage / Shift</option>
+            <option value="DAILY">Daily</option>
+            <option value="MONTHLY">Monthly</option>
+          </select>
+
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none text-xs"
+          />
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl text-white outline-none text-xs"
+          />
+
+          {(searchQuery || modeFilter !== 'ALL' || fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setModeFilter('ALL');
                 setFromDate('');
                 setToDate('');
-                setDirectionFilter('ALL');
-                setCategoryFilter('ALL');
               }}
-              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1"
             >
               <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
               <span>Reset</span>
@@ -1327,114 +723,76 @@ export const VoucherPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400">
-          All Sites • Showing <strong className="text-white">{voucherSummary.filteredRows.length}</strong> voucher(s)
+          Showing <strong className="text-white">{filteredLogs.length}</strong> of {logs.length}
         </div>
       </div>
 
-      {/* Vouchers Table */}
+      {/* Ledger Table */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-        <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-white">
-            All Sites Voucher Log (Payments Received & Given)
-          </span>
-          <span className="text-[11px] text-slate-400">
-            {voucherSummary.filteredRows.length} Entry(ies)
-          </span>
-        </div>
-
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                <th className="py-3.5 px-5">Voucher #</th>
-                <th className="py-3.5 px-5">Date</th>
-                <th className="py-3.5 px-5">Site</th>
-                <th className="py-3.5 px-5">Type</th>
-                <th className="py-3.5 px-5">Category</th>
-                <th className="py-3.5 px-5">Party / Details</th>
-                <th className="py-3.5 px-5 text-right">Amount (₹)</th>
-                <th className="py-3.5 px-5 text-right">Actions</th>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
+                <th className="py-4 px-5">Ref #</th>
+                <th className="py-4 px-5">Date</th>
+                <th className="py-4 px-5">Vehicle No (V.NO)</th>
+                <th className="py-4 px-5">Lender Party</th>
+                <th className="py-4 px-5">Mode</th>
+                <th className="py-4 px-5 text-right">Qty</th>
+                <th className="py-4 px-5 text-right">Rate (₹)</th>
+                <th className="py-4 px-5 text-right">Total (₹)</th>
+                <th className="py-4 px-5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {voucherSummary.filteredRows.length === 0 ? (
+              {filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500 font-sans">
-                    No vouchers logged yet. Click “+ Payment Received”, “+ Pay Staff”, or “+ Diesel / Expense” to log one.
+                  <td colSpan={9} className="py-14 text-center text-slate-500 font-sans">
+                    No rented vehicle entries logged yet. Click “+ Log Rented Vehicle” to record a trip or engagement.
                   </td>
                 </tr>
               ) : (
-                voucherSummary.filteredRows.map((v) => {
-                  const isReceived = v.direction === 'RECEIVED';
-                  return (
-                    <tr key={v.id} className="hover:bg-[#0e1728] transition-colors">
-                      <td className="py-3.5 px-5 font-bold text-cyan-300">{v.voucherNo}</td>
-                      <td className="py-3.5 px-5 text-slate-300">{formatDateDMY(v.date)}</td>
-                      <td className="py-3.5 px-5 text-slate-300 font-bold">{v.siteKey}</td>
-                      <td className="py-3.5 px-5">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
-                            isReceived
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                          }`}
+                filteredLogs.map((l) => (
+                  <tr key={l.id} className="hover:bg-[#0e1728] transition-colors">
+                    <td className="py-3.5 px-5 text-cyan-300 font-bold">{l.rentalNo}</td>
+                    <td className="py-3.5 px-5 text-slate-300">{formatDateDMY(l.date)}</td>
+                    <td className="py-3.5 px-5 text-amber-300 font-black">{l.vehicleNo}</td>
+                    <td className="py-3.5 px-5 font-sans font-bold text-white">{l.lenderPartyName}</td>
+                    <td className="py-3.5 px-5 text-cyan-400">{BILLING_MODE_LABELS[l.billingMode]}</td>
+                    <td className="py-3.5 px-5 text-right font-bold">{l.quantity}</td>
+                    <td className="py-3.5 px-5 text-right">₹{l.rate.toLocaleString('en-IN')}</td>
+                    <td className="py-3.5 px-5 text-right font-black text-emerald-400">
+                      ₹{l.totalAmount.toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3.5 px-5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditLogModal(l)}
+                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
+                          title="Edit Entry"
                         >
-                          {isReceived ? 'RECEIVED' : 'GIVEN'}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-5 text-amber-300">{VOUCHER_CATEGORY_LABELS[v.category]}</td>
-                      <td className="py-3.5 px-5 font-sans">
-                        <div className="font-bold text-white">{v.partyName}</div>
-                        {v.allocations && v.allocations.length > 1 && (
-                          <div className="text-[11px] text-cyan-300 font-mono">
-                            {v.allocations
-                              .map((a) => `${a.partyName}: ₹${a.amount.toLocaleString('en-IN')}`)
-                              .join(' • ')}
-                          </div>
-                        )}
-                        {(v.referenceNo || v.notes) && (
-                          <div className="text-[11px] text-slate-400">
-                            {[v.referenceNo, v.notes].filter(Boolean).join(' • ')}
-                          </div>
-                        )}
-                      </td>
-                      <td
-                        className={`py-3.5 px-5 text-right font-black ${
-                          isReceived ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {isReceived ? '+' : '-'}₹{v.amount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditVoucherModal(v)}
-                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
-                            title="Edit Voucher"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteVoucher(v)}
-                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
-                            title="Delete Voucher"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLog(l.id)}
+                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
+                          title="Delete Entry"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Add / Edit Voucher Modal */}
+      {/* Add / Edit Rented Vehicle Modal */}
       {isModalOpen && (
         <div
           onClick={() => setIsModalOpen(false)}
@@ -1442,58 +800,27 @@ export const VoucherPage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
           >
             <div className="flex items-center justify-between px-7 py-5 border-b border-[#1e293b]">
               <div>
                 <h3 className="text-white font-bold text-lg">
-                  {editingVoucherId ? 'Edit Voucher' : `New Voucher (${currentSiteKey})`}
+                  {editingLogId ? 'Edit Rented Vehicle Entry' : `Log Rented Vehicle (${currentSiteKey})`}
                 </h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">
-                  Payment received or given (staff, diesel, other)
+                  Vehicle No, lender party name, and per-trip / engage rate
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1.5 rounded-xl bg-[#0b0f17] transition cursor-pointer"
+                className="text-slate-400 hover:text-white p-1.5 rounded-xl bg-[#0b0f17] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveVoucher} className="p-7 space-y-5 text-sm overflow-y-auto">
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVDirection('RECEIVED');
-                    setVCategory('CLIENT_PAYMENT');
-                  }}
-                  className={`py-3 px-4 rounded-2xl border font-bold cursor-pointer transition ${
-                    vDirection === 'RECEIVED'
-                      ? 'bg-emerald-600/20 border-emerald-400 text-emerald-300'
-                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Payment Received
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVDirection('GIVEN');
-                    if (vCategory === 'CLIENT_PAYMENT') setVCategory('STAFF_LABOUR');
-                  }}
-                  className={`py-3 px-4 rounded-2xl border font-bold cursor-pointer transition ${
-                    vDirection === 'GIVEN'
-                      ? 'bg-rose-600/20 border-rose-400 text-rose-300'
-                      : 'bg-[#0b0f17] border-[#2a374a] text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Payment Given
-                </button>
-              </div>
-
+            <form onSubmit={handleSaveLog} className="p-7 space-y-4 text-sm overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1.5 text-xs">Date *</label>
@@ -1507,477 +834,114 @@ export const VoucherPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Category *</label>
-                  {vDirection === 'RECEIVED' ? (
-                    <input
-                      type="text"
-                      readOnly
-                      value="Payment Received (Client)"
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-300 font-bold outline-none"
-                    />
-                  ) : (
-                    <select
-                      value={vCategory}
-                      onChange={(e) => setVCategory(e.target.value as VoucherCategoryType)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-bold outline-none focus:border-cyan-500"
-                    >
-                      <option value="STAFF_LABOUR">Staff / Labour Payment</option>
-                      <option value="DIESEL">Diesel</option>
-                      <option value="HAULAGE_MATERIAL">Haulage / Material</option>
-                      <option value="OTHER_EXPENSE">Other Expense</option>
-                    </select>
-                  )}
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                    Billing Basis (Per Trip / Engage) *
+                  </label>
+                  <select
+                    value={billingMode}
+                    onChange={(e) =>
+                      handleVehicleOrModeChange(
+                        vehicleNo,
+                        lenderPartyName,
+                        e.target.value as RentalBillingMode
+                      )
+                    }
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-bold outline-none focus:border-cyan-500"
+                  >
+                    <option value="PER_TRIP">Per Trip</option>
+                    <option value="ENGAGE">Engage / Shift</option>
+                    <option value="DAILY">Daily</option>
+                    <option value="MONTHLY">Monthly</option>
+                  </select>
                 </div>
               </div>
 
-              {vDirection === 'RECEIVED' ? (
-                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <label className="text-slate-200 font-bold text-xs">
-                        Received From (Client / Party) & Amount *
-                      </label>
-                      <span className="text-[11px] font-mono text-slate-400">
-                        {workDoneClients.length} pending site(s)
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddReceivedSiteRow}
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Site & Amount</span>
-                    </button>
-                  </div>
-
-                  {receivedRows.map((row, index) => (
-                    <div
-                      key={row.id}
-                      className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono uppercase text-cyan-400 font-bold">
-                          Site #{index + 1}
-                        </span>
-                        {receivedRows.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveReceivedSiteRow(row.id)}
-                            className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
-                            title="Remove site row"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                            Party / Site Name *
-                          </label>
-                          <select
-                            required
-                            value={row.partyName}
-                            onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
-                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
-                          >
-                            <option value="">-- Choose Client / Site from Total Work Done --</option>
-                            {workDoneClients.map((c) => (
-                              <option key={c.clientName} value={c.clientName}>
-                                {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                            Amount (₹) *
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            step="any"
-                            required
-                            placeholder="0"
-                            value={row.amount}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setReceivedRows((prev) =>
-                                prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
-                              );
-                            }}
-                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
-                    <span className="text-slate-300 text-xs">Total Received Amount:</span>
-                    <strong className="text-emerald-400 text-base">
-                      ₹{Math.round(computedReceivedTotal).toLocaleString('en-IN')}
-                    </strong>
-                  </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                    Vehicle No (V.NO) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. KA28AB1234"
+                    value={vehicleNo}
+                    onChange={(e) =>
+                      handleVehicleOrModeChange(e.target.value, lenderPartyName, billingMode)
+                    }
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-mono font-bold uppercase outline-none focus:border-cyan-500"
+                  />
                 </div>
-              ) : vCategory === 'STAFF_LABOUR' ? (
-                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <label className="text-slate-200 font-bold text-xs">
-                        Staff / Worker Name * & Amount (₹) *
-                      </label>
-                      <span className="text-[11px] font-mono text-slate-400">
-                        {savedWorkers.length} saved name(s)
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddStaffRow}
-                      className="px-3.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Worker</span>
-                    </button>
-                  </div>
 
-                  <datalist id="saved-staff-worker-names">
-                    {savedWorkers.map((name, idx) => (
-                      <option key={`${name}-${idx}`} value={name} />
-                    ))}
-                  </datalist>
-
-                  {staffRows.map((row, index) => (
-                    <div
-                      key={row.id}
-                      className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono uppercase text-amber-300 font-bold">
-                          Staff / Worker #{index + 1}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleSaveWorkerName(row.workerName)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold cursor-pointer transition"
-                            title="Save typed name to list"
-                          >
-                            Save Name
-                          </button>
-                          {staffRows.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveStaffRow(row.id)}
-                              className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
-                              title="Remove worker row"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                            Staff / Worker Name *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            list="saved-staff-worker-names"
-                            placeholder="e.g. Staff salary / labour wages"
-                            value={row.workerName}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setStaffRows((prev) =>
-                                prev.map((r) => (r.id === row.id ? { ...r, workerName: val } : r))
-                              );
-                            }}
-                            onBlur={(e) => handleSaveWorkerName(e.target.value)}
-                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                            Amount (₹) *
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            step="any"
-                            required
-                            placeholder="0"
-                            value={row.amount}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setStaffRows((prev) =>
-                                prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
-                              );
-                            }}
-                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
-                    <span className="text-slate-300 text-xs">Total Staff / Labour Amount:</span>
-                    <strong className="text-rose-400 text-base">
-                      ₹{Math.round(computedStaffTotal).toLocaleString('en-IN')}
-                    </strong>
-                  </div>
-
-                  {savedWorkers.length > 0 && (
-                    <div className="pt-2 border-t border-[#1e293b] space-y-2">
-                      <span className="block text-xs font-bold text-slate-400">
-                        Saved Staff / Worker Names ({currentSiteKey})
-                      </span>
-                      <div className="flex flex-wrap gap-2">
-                        {savedWorkers.map((wName, idx) => (
-                          <div
-                            key={`${wName}-${idx}`}
-                            className="flex items-center gap-1.5 bg-[#121824] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs"
-                          >
-                            {editingWorkerIdx === idx ? (
-                              <>
-                                <input
-                                  type="text"
-                                  value={editingWorkerDraft}
-                                  onChange={(e) => setEditingWorkerDraft(e.target.value)}
-                                  className="bg-[#0b0f17] border border-cyan-500 rounded-lg px-2 py-1 text-white text-xs outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleCommitEditSavedWorker(idx)}
-                                  className="text-emerald-400 hover:text-emerald-300 font-bold text-xs px-1 cursor-pointer"
-                                >
-                                  Save
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingWorkerIdx(null);
-                                    setEditingWorkerDraft('');
-                                  }}
-                                  className="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const blankIdx = staffRows.findIndex((r) => !r.workerName.trim());
-                                    if (blankIdx >= 0) {
-                                      const targetId = staffRows[blankIdx].id;
-                                      setStaffRows((prev) =>
-                                        prev.map((r) =>
-                                          r.id === targetId ? { ...r, workerName: wName } : r
-                                        )
-                                      );
-                                    } else {
-                                      setStaffRows((prev) => [
-                                        ...prev,
-                                        {
-                                          id: `STF-${Date.now()}-${prev.length + 1}`,
-                                          workerName: wName,
-                                          amount: '',
-                                        },
-                                      ]);
-                                    }
-                                  }}
-                                  className="text-cyan-300 hover:text-white font-semibold cursor-pointer"
-                                  title="Select worker name"
-                                >
-                                  {wName}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleStartEditSavedWorker(idx)}
-                                  className="p-1 text-blue-400 hover:text-blue-300 cursor-pointer"
-                                  title="Edit saved name"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteSavedWorker(idx)}
-                                  className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
-                                  title="Delete saved name"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                    Lender / Party Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Party / owner name"
+                    value={lenderPartyName}
+                    onChange={(e) =>
+                      handleVehicleOrModeChange(vehicleNo, e.target.value, billingMode)
+                    }
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white font-bold outline-none focus:border-cyan-500"
+                  />
                 </div>
-              ) : vCategory === 'DIESEL' ? (
-                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Vehicle No (V.NO) *
-                      </label>
-                      <select
-                        required
-                        value={selectedVehicleNo}
-                        onChange={(e) => setSelectedVehicleNo(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-amber-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
-                      >
-                        <option value="">-- Select Vehicle No from Transit Mixer --</option>
-                        {transitMixerList.map((t) => (
-                          <option key={t.vehicleNo} value={t.vehicleNo}>
-                            {t.vehicleNo}
-                            {t.capacityM3 ? ` (${t.capacityM3} m³)` : ''}
-                          </option>
-                        ))}
-                        <option value="PUMP / PLANT">PUMP / PLANT</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Diesel Litres (L)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="e.g. 50"
-                        value={dieselLitres}
-                        onChange={(e) => handleDieselLitresChange(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono font-bold outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-slate-300 font-bold text-xs">
-                          Diesel Rate (₹ / L) *
-                        </label>
-                        <button
-                          type="button"
-                          onClick={handleToggleSetAndLockDieselRate}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                            isDieselRateLocked
-                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
-                              : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
-                          }`}
-                        >
-                          {isDieselRateLocked ? (
-                            <>
-                              <Unlock className="w-3 h-3" />
-                              <span>Edit Rate</span>
-                            </>
-                          ) : (
-                            <>
-                              <Lock className="w-3 h-3" />
-                              <span>Set Rate & Lock</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        disabled={isDieselRateLocked}
-                        value={dieselRateInput}
-                        onChange={(e) => handleDieselRateChange(e.target.value)}
-                        className={`w-full border rounded-2xl px-4 py-3 font-mono font-bold outline-none ${
-                          isDieselRateLocked
-                            ? 'bg-[#121824] border-amber-500/40 text-amber-300 cursor-not-allowed'
-                            : 'bg-[#0b0f17] border-[#2a374a] text-white focus:border-cyan-500'
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                        Amount (₹) *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        step="any"
-                        required
-                        placeholder="0"
-                        value={vAmount}
-                        onChange={(e) => setVAmount(e.target.value)}
-                        className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                      Payee / Expense Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Site / material expense"
-                      value={vPartyName}
-                      onChange={(e) => setVPartyName(e.target.value)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1.5 text-xs">Amount (₹) *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="any"
-                      required
-                      placeholder="0"
-                      value={vAmount}
-                      onChange={(e) => setVAmount(e.target.value)}
-                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
-                    />
-                  </div>
-                </div>
-              )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Reference / Bill No</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                    {billingMode === 'PER_TRIP'
+                      ? 'Number of Trips *'
+                      : billingMode === 'ENGAGE'
+                        ? 'Number of Engagements *'
+                        : 'Quantity *'}
+                  </label>
                   <input
-                    type="text"
-                    placeholder="Optional"
-                    value={vRefNo}
-                    onChange={(e) => setVRefNo(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                    type="number"
+                    min="0.1"
+                    step="any"
+                    required
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono font-bold outline-none focus:border-cyan-500"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">Remarks</label>
+                  <label className="block text-slate-300 font-bold mb-1.5 text-xs">
+                    Rate ({BILLING_MODE_LABELS[billingMode]}) (₹) *
+                  </label>
                   <input
-                    type="text"
-                    placeholder="Optional"
-                    value={vNotes}
-                    onChange={(e) => setVNotes(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                    type="number"
+                    min="1"
+                    step="any"
+                    required
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value)}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1.5 text-xs">Remarks</label>
+                <input
+                  type="text"
+                  placeholder="Optional"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
+                <span className="text-slate-300 text-xs">Calculated Rental Total:</span>
+                <strong className="text-emerald-400 text-base">
+                  ₹{computedTotal.toLocaleString('en-IN')}
+                </strong>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#1e293b]">
@@ -1990,14 +954,10 @@ export const VoucherPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className={`px-6 py-2.5 rounded-xl text-xs font-bold text-white cursor-pointer transition flex items-center gap-1.5 ${
-                    vDirection === 'RECEIVED'
-                      ? 'bg-emerald-600 hover:bg-emerald-500'
-                      : 'bg-blue-600 hover:bg-blue-500'
-                  }`}
+                  className="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 cursor-pointer transition flex items-center gap-1.5"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>{editingVoucherId ? 'Update Voucher' : 'Save Voucher'}</span>
+                  <span>{editingLogId ? 'Update Entry' : 'Save Rental Entry'}</span>
                 </button>
               </div>
             </form>
@@ -2008,4 +968,4 @@ export const VoucherPage: React.FC = () => {
   );
 };
 
-export default VoucherPage;
+export default RentedVehiclesPage;
