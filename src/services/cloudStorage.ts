@@ -35,7 +35,13 @@ const isDedicatedPrefixKey = (key: string): boolean =>
   key.startsWith('concrete360_mix_designs_') ||
   key.startsWith('concrete360_mixes_') ||
   key.startsWith('concrete360_transit_mixers_') ||
-  key.startsWith('concrete360_transit_mixer_fleet_');
+  key.startsWith('concrete360_transit_mixer_fleet_') ||
+  key.startsWith('concrete360_site_vouchers_') ||
+  key.startsWith('concrete360_owner_expenses_') ||
+  key.startsWith('concrete360_site_payments_') ||
+  key.startsWith('concrete360_grades_') ||
+  key.startsWith('concrete360_material_categories_') ||
+  key.startsWith('concrete360_raw_materials_');
 
 class CloudStorageService {
   private status: SyncStatus = 'offline';
@@ -46,6 +52,8 @@ class CloudStorageService {
   private initialized = false;
   private isApplyingRemoteUpdate = false;
   private isPulling = false;
+  private lastPullAt = 0;
+  private lastLocalWriteAt = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -68,8 +76,12 @@ class CloudStorageService {
     this.listeners.forEach((fn) => fn(status, message));
   }
 
+  public markLocalWrite() {
+    this.lastLocalWriteAt = Date.now();
+  }
+
   public async setCompanyId(_companyId: string) {
-    await this.pullFromCloud();
+    await this.pullFromCloud({ force: true });
   }
 
   public async init() {
@@ -92,7 +104,7 @@ class CloudStorageService {
         .in('storage_key', ['concrete360_sites', 'concrete360_ongoing_sites', 'concrete360_selected_site']);
     } catch {}
 
-    await this.pullFromCloud();
+    await this.pullFromCloud({ force: true, silent: true });
     this.subscribeRealtime();
     this.startActivePolling();
   }
@@ -104,37 +116,64 @@ class CloudStorageService {
   private startActivePolling() {
     if (typeof window === 'undefined') return;
 
-    // Calm background poll every 30 seconds (Realtime WebSockets handle live updates)
+    // Gentle background safety poll every 60s only when tab is visible
     setInterval(() => {
-      void this.pullFromCloud();
-    }, 30000);
+      if (document.visibilityState === 'visible') {
+        void this.pullFromCloud({ silent: true });
+      }
+    }, 60000);
 
-    // Immediate sync when tab/window receives focus
+    // Sync quietly when tab/window receives focus
     window.addEventListener('focus', () => {
-      void this.pullFromCloud();
+      void this.pullFromCloud({ silent: true });
     });
 
     // Handle mobile screen wake / tab switching
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        void this.pullFromCloud();
+        void this.pullFromCloud({ silent: true });
       }
     });
 
     window.addEventListener('online', () => {
-      void this.pullFromCloud();
+      void this.pullFromCloud({ force: true, silent: true });
     });
   }
 
   /**
-   * Pulls all records from dedicated relational tables first (Sole Source of Truth)
+   * Pulls all records from dedicated relational tables first (Sole Source of Truth).
+   * Writes to localStorage & dispatches UI refresh events ONLY when values actually changed,
+   * eliminating unnecessary re-renders or sync flicker loops.
    */
-  public async pullFromCloud() {
+  public async pullFromCloud(options?: { force?: boolean; silent?: boolean }) {
     const client = supabase;
     if (!client || !isSupabaseConfigured) return;
     if (this.isPulling) return;
 
+    const force = Boolean(options?.force);
+    const silent = Boolean(options?.silent);
+    const now = Date.now();
+    if (!force && now - this.lastPullAt < 4000) {
+      return;
+    }
+
     this.isPulling = true;
+    this.lastPullAt = now;
+    const changedEvents = new Set<string>();
+
+    const writeIfChanged = (key: string, serialized: string, eventName?: string): boolean => {
+      try {
+        const prev = window.localStorage.getItem(key);
+        if (prev === serialized) return false;
+        window.localStorage.setItem(key, serialized);
+        if (eventName) changedEvents.add(eventName);
+        changedEvents.add('concrete360_cloud_synced');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     try {
       this.isApplyingRemoteUpdate = true;
 
@@ -169,9 +208,9 @@ class CloudStorageService {
           };
         });
 
-        // Write directly to both storage keys
-        window.localStorage.setItem('concrete360_sites', JSON.stringify(formattedSites));
-        window.localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(formattedSites));
+        // Write directly to both storage keys only when changed
+        writeIfChanged('concrete360_sites', JSON.stringify(formattedSites));
+        writeIfChanged('concrete360_ongoing_sites', JSON.stringify(formattedSites));
       }
 
       // Collect all local site names from existing storage keys
@@ -188,6 +227,12 @@ class CloudStorageService {
           allKnownSiteNames.add(k.replace('concrete360_advanced_measurements_', '').trim().toUpperCase());
         } else if (k.startsWith('concrete360_site_quotations_')) {
           allKnownSiteNames.add(k.replace('concrete360_site_quotations_', '').trim().toUpperCase());
+        } else if (k.startsWith('concrete360_site_vouchers_')) {
+          allKnownSiteNames.add(k.replace('concrete360_site_vouchers_', '').trim().toUpperCase());
+        } else if (k.startsWith('concrete360_owner_expenses_')) {
+          allKnownSiteNames.add(k.replace('concrete360_owner_expenses_', '').trim().toUpperCase());
+        } else if (k.startsWith('concrete360_site_payments_')) {
+          allKnownSiteNames.add(k.replace('concrete360_site_payments_', '').trim().toUpperCase());
         } else if (
           k.startsWith('concrete360_manual_batch_reports_') &&
           !k.startsWith('concrete360_manual_batch_reports_backup_')
@@ -231,7 +276,7 @@ class CloudStorageService {
         });
 
         Object.entries(invoicesBySite).forEach(([sName, list]) => {
-          window.localStorage.setItem(`concrete360_site_invoices_${sName}`, JSON.stringify(list));
+          writeIfChanged(`concrete360_site_invoices_${sName}`, JSON.stringify(list), 'concrete360_invoices_updated');
         });
       }
 
@@ -267,7 +312,7 @@ class CloudStorageService {
         });
 
         Object.entries(tripsBySite).forEach(([sName, list]) => {
-          window.localStorage.setItem(`concrete360_site_haulage_trips_${sName}`, JSON.stringify(list));
+          writeIfChanged(`concrete360_site_haulage_trips_${sName}`, JSON.stringify(list), 'concrete360_trips_updated');
         });
       }
 
@@ -289,7 +334,7 @@ class CloudStorageService {
             rentalRateType: v.rental_rate_type || 'per_trip',
             rentalAmount: Number(v.rental_amount || 0)
           }));
-          window.localStorage.setItem('CONSTRUCTION_PRO_FLEET_VEHICLES_V1', JSON.stringify(formattedVeh));
+          writeIfChanged('CONSTRUCTION_PRO_FLEET_VEHICLES_V1', JSON.stringify(formattedVeh), 'concrete360_fleet_updated');
         }
       } catch {}
 
@@ -324,7 +369,7 @@ class CloudStorageService {
         });
 
         Object.entries(testsBySite).forEach(([sName, list]) => {
-          window.localStorage.setItem(`concrete360_site_tests_${sName}`, JSON.stringify(list));
+          writeIfChanged(`concrete360_site_tests_${sName}`, JSON.stringify(list), 'concrete360_site_tests_updated');
         });
       }
 
@@ -357,10 +402,11 @@ class CloudStorageService {
           };
         });
 
-        window.localStorage.setItem('concrete360_transit_mixers', JSON.stringify(formattedMixers));
+        const serializedMixers = JSON.stringify(formattedMixers);
+        writeIfChanged('concrete360_transit_mixers', serializedMixers, 'concrete360_transit_mixer_updated');
         allKnownSiteNames.forEach(sName => {
-          window.localStorage.setItem(`concrete360_transit_mixers_${sName}`, JSON.stringify(formattedMixers));
-          window.localStorage.setItem(`concrete360_transit_mixer_fleet_${sName}`, JSON.stringify(formattedMixers));
+          writeIfChanged(`concrete360_transit_mixers_${sName}`, serializedMixers, 'concrete360_transit_mixer_updated');
+          writeIfChanged(`concrete360_transit_mixer_fleet_${sName}`, serializedMixers, 'concrete360_transit_mixer_updated');
         });
       }
 
@@ -380,7 +426,7 @@ class CloudStorageService {
         const nonGstIfscSwift = companyData.non_gst_ifsc_swift || '';
         const nonGstBranch = companyData.non_gst_branch || '';
 
-        window.localStorage.setItem(
+        writeIfChanged(
           'concrete360_company_profile',
           JSON.stringify({
             name: companyData.name,
@@ -399,13 +445,15 @@ class CloudStorageService {
             nonGstAccountNo,
             nonGstIfscSwift,
             nonGstBranch
-          })
+          }),
+          'concrete360_company_profile_updated'
         );
-        window.localStorage.setItem(
+        writeIfChanged(
           'concrete360_company_phones',
-          JSON.stringify({ phonePrimary, phoneSecondary })
+          JSON.stringify({ phonePrimary, phoneSecondary }),
+          'concrete360_company_profile_updated'
         );
-        window.localStorage.setItem(
+        writeIfChanged(
           'concrete360_non_gst_bank',
           JSON.stringify({
             nonGstBankName,
@@ -413,7 +461,8 @@ class CloudStorageService {
             nonGstAccountNo,
             nonGstIfscSwift,
             nonGstBranch
-          })
+          }),
+          'concrete360_company_profile_updated'
         );
       }
 
@@ -451,37 +500,95 @@ class CloudStorageService {
         });
 
         Object.entries(measurementsBySite).forEach(([sName, list]) => {
-          window.localStorage.setItem(`concrete360_advanced_measurements_${sName}`, JSON.stringify(list));
+          writeIfChanged(`concrete360_advanced_measurements_${sName}`, JSON.stringify(list), 'concrete360_measurement_updated');
         });
       }
 
-      // 8. PULL DEDICATED MATERIAL CATEGORIES TABLE
+      // 8. PULL DEDICATED MATERIAL CATEGORIES TABLE (Global + Per-Site)
       try {
         const { data: categoriesData, error: catErr } = await (client as any)
           .from('material_categories')
           .select('*');
 
         if (!catErr && Array.isArray(categoriesData)) {
-          const concreteGrades = categoriesData
-            .filter((c: any) => c.category_type === 'concrete')
-            .map((c: any) => ({
-              id: c.id,
+          const gradesBySite: Record<string, any[]> = {};
+          const rawBySite: Record<string, any[]> = {};
+
+          const mapConcreteRow = (c: any, sName: string) => {
+            const rawId = String(c.id || '');
+            const cleanId =
+              sName && rawId.toUpperCase().startsWith(`${sName}_`)
+                ? rawId.slice(sName.length + 1)
+                : rawId;
+            return {
+              id: cleanId,
               code: c.code,
               type: c.name || c.code,
-              targetStrength: c.target_strength || `${c.code.replace(/\D/g, '')} N/mm²`,
+              targetStrength: c.target_strength || `${String(c.code || '').replace(/\D/g, '')} N/mm²`,
               slump: c.slump || '120 ± 25 mm',
               ratePerM3: Number(c.rate || 0),
               status: c.status || 'Active'
-            }));
-          const rawMaterials = categoriesData
+            };
+          };
+
+          const mapRawRow = (c: any) => ({
+            id: c.id,
+            name: c.name || c.code,
+            ratePerBrass: Number(c.rate || 0)
+          });
+
+          categoriesData.forEach((c: any) => {
+            const sName = String(c.site_name || 'BILGI').trim().toUpperCase();
+            if (!gradesBySite[sName]) gradesBySite[sName] = [];
+            if (!rawBySite[sName]) rawBySite[sName] = [];
+
+            if (c.category_type === 'raw') {
+              rawBySite[sName].push(mapRawRow(c));
+            } else {
+              gradesBySite[sName].push(mapConcreteRow(c, sName));
+            }
+          });
+
+          const globalConcrete = categoriesData
+            .filter((c: any) => c.category_type !== 'raw')
+            .map((c: any) => mapConcreteRow(c, String(c.site_name || '').trim().toUpperCase()));
+          const globalRaw = categoriesData
             .filter((c: any) => c.category_type === 'raw')
-            .map((c: any) => ({
-              id: c.id,
-              name: c.name || c.code,
-              ratePerBrass: Number(c.rate || 0)
-            }));
-          window.localStorage.setItem('concrete360_grades', JSON.stringify(concreteGrades));
-          window.localStorage.setItem('concrete360_raw_materials', JSON.stringify(rawMaterials));
+            .map(mapRawRow);
+
+          if (globalConcrete.length > 0) {
+            writeIfChanged('concrete360_grades', JSON.stringify(globalConcrete), 'concrete360_material_categories_updated');
+          }
+          if (globalRaw.length > 0) {
+            writeIfChanged('concrete360_raw_materials', JSON.stringify(globalRaw), 'concrete360_material_categories_updated');
+          }
+
+          allKnownSiteNames.forEach((sName) => {
+            const siteGrades = gradesBySite[sName] || [];
+            if (siteGrades.length > 0 || window.localStorage.getItem(`concrete360_grades_${sName}`) !== null) {
+              if (siteGrades.length > 0) {
+                writeIfChanged(`concrete360_grades_${sName}`, JSON.stringify(siteGrades), 'concrete360_material_categories_updated');
+                writeIfChanged(
+                  `concrete360_material_categories_${sName}`,
+                  JSON.stringify(
+                    siteGrades.map((g: any) => ({
+                      id: g.id,
+                      grade: g.code,
+                      code: g.code,
+                      name: g.type,
+                      rate: g.ratePerM3,
+                      ratePerM3: g.ratePerM3
+                    }))
+                  ),
+                  'concrete360_material_categories_updated'
+                );
+              }
+            }
+            const siteRaw = rawBySite[sName] || [];
+            if (siteRaw.length > 0) {
+              writeIfChanged(`concrete360_raw_materials_${sName}`, JSON.stringify(siteRaw), 'concrete360_material_categories_updated');
+            }
+          });
         }
       } catch {}
 
@@ -517,7 +624,7 @@ class CloudStorageService {
             totalDensity: Number(m.total_density || 2400),
             mode: m.mode || 'GGBS'
           }));
-          window.localStorage.setItem('concrete360_mix_designs', JSON.stringify(arr));
+          writeIfChanged('concrete360_mix_designs', JSON.stringify(arr), 'concrete360_mix_designs_updated');
 
           const mixesBySite: Record<string, Record<string, any>> = {};
           arr.forEach((m: any) => {
@@ -539,9 +646,9 @@ class CloudStorageService {
           });
           Object.entries(mixesBySite).forEach(([sKey, map]) => {
             if (sKey === 'DEFAULT') {
-              window.localStorage.setItem('concrete360_mixes_GGBS', JSON.stringify(map));
+              writeIfChanged('concrete360_mixes_GGBS', JSON.stringify(map), 'concrete360_mix_designs_updated');
             } else {
-              window.localStorage.setItem(`concrete360_mixes_${sKey}_GGBS`, JSON.stringify(map));
+              writeIfChanged(`concrete360_mixes_${sKey}_GGBS`, JSON.stringify(map), 'concrete360_mix_designs_updated');
             }
           });
         }
@@ -565,7 +672,7 @@ class CloudStorageService {
             expires_at: u.expires_at,
             created_at: u.created_at
           }));
-          window.localStorage.setItem('concrete360_users', JSON.stringify(formattedUsers));
+          writeIfChanged('concrete360_users', JSON.stringify(formattedUsers), 'concrete360_user_updated');
         } else if (usersErr) {
           const { data: storeUserRow } = await (client as any)
             .from('app_data_store')
@@ -574,7 +681,7 @@ class CloudStorageService {
             .maybeSingle();
 
           if (storeUserRow?.data && Array.isArray(storeUserRow.data)) {
-            window.localStorage.setItem('concrete360_users', JSON.stringify(storeUserRow.data));
+            writeIfChanged('concrete360_users', JSON.stringify(storeUserRow.data), 'concrete360_user_updated');
           }
         }
       } catch (e) {
@@ -625,7 +732,7 @@ class CloudStorageService {
             }
           }
 
-          window.localStorage.setItem('concrete360_silo_inward_entries', JSON.stringify(formattedSilo));
+          writeIfChanged('concrete360_silo_inward_entries', JSON.stringify(formattedSilo), 'concrete360_silo_updated');
         }
       } catch (e) {
         console.warn('[CloudStorage] silo_inward_entries pull warning:', e);
@@ -673,7 +780,7 @@ class CloudStorageService {
           });
 
           Object.entries(quotesBySite).forEach(([sName, list]) => {
-            window.localStorage.setItem(`concrete360_site_quotations_${sName}`, JSON.stringify(list));
+            writeIfChanged(`concrete360_site_quotations_${sName}`, JSON.stringify(list), 'concrete360_quotations_updated');
           });
         }
       } catch (e) {
@@ -716,8 +823,8 @@ class CloudStorageService {
 
           Object.entries(batchesBySite).forEach(([sName, list]) => {
             const serialized = JSON.stringify(list);
-            window.localStorage.setItem(`concrete360_manual_batch_reports_${sName}`, serialized);
-            window.localStorage.setItem(`concrete360_manual_batch_reports_backup_${sName}`, serialized);
+            writeIfChanged(`concrete360_manual_batch_reports_${sName}`, serialized, 'concrete360_batch_reports_updated');
+            writeIfChanged(`concrete360_manual_batch_reports_backup_${sName}`, serialized, 'concrete360_batch_reports_updated');
           });
         }
       } catch (e) {
@@ -752,12 +859,120 @@ class CloudStorageService {
 
           Object.entries(mixBySite).forEach(([sName, map]) => {
             if (Object.keys(map).length > 0) {
-              window.localStorage.setItem(`concrete360_rmc_batch_mix_designs_${sName}`, JSON.stringify(map));
+              writeIfChanged(`concrete360_rmc_batch_mix_designs_${sName}`, JSON.stringify(map), 'concrete360_batch_mix_designs_updated');
             }
           });
         }
       } catch (e) {
         console.warn('[CloudStorage] batch_mix_designs pull warning:', e);
+      }
+
+      // 13c. PULL DEDICATED VOUCHERS TABLE (VoucherPage)
+      try {
+        const { data: voucherData, error: voucherErr } = await (client as any)
+          .from('vouchers')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!voucherErr && Array.isArray(voucherData)) {
+          const vouchersBySite: Record<string, any[]> = {};
+          allKnownSiteNames.forEach(s => { vouchersBySite[s] = []; });
+
+          voucherData.forEach((v: any) => {
+            const sName = String(v.site_name || '').trim().toUpperCase();
+            if (!sName) return;
+            if (!vouchersBySite[sName]) vouchersBySite[sName] = [];
+            const raw = v.raw_data && typeof v.raw_data === 'object' ? v.raw_data : {};
+            vouchersBySite[sName].push({
+              ...raw,
+              id: v.id,
+              voucherNo: raw.voucherNo || v.voucher_no,
+              date: raw.date || v.date,
+              siteKey: sName,
+              siteLocation: raw.siteLocation ?? (v.site_location || undefined),
+              direction: raw.direction || v.direction || 'GIVEN',
+              category: raw.category || v.category || 'OTHER',
+              partyName: raw.partyName ?? v.party_name ?? '',
+              amount: Number(raw.amount ?? v.amount ?? 0),
+              referenceNo: raw.referenceNo ?? v.reference_no ?? '',
+              notes: raw.notes ?? v.notes ?? '',
+              linkedExpenseId: raw.linkedExpenseId ?? (v.linked_expense_id || undefined)
+            });
+          });
+
+          Object.entries(vouchersBySite).forEach(([sName, list]) => {
+            writeIfChanged(`concrete360_site_vouchers_${sName}`, JSON.stringify(list), 'concrete360_vouchers_updated');
+          });
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] vouchers pull warning:', e);
+      }
+
+      // 13d. PULL DEDICATED OWNER EXPENSES TABLE (OwnerViewPage)
+      try {
+        const { data: expData, error: expErr } = await (client as any)
+          .from('owner_expenses')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!expErr && Array.isArray(expData)) {
+          const expBySite: Record<string, any[]> = {};
+          allKnownSiteNames.forEach(s => { expBySite[s] = []; });
+
+          expData.forEach((eRow: any) => {
+            const sName = String(eRow.site_name || '').trim().toUpperCase();
+            if (!sName) return;
+            if (!expBySite[sName]) expBySite[sName] = [];
+            const raw = eRow.raw_data && typeof eRow.raw_data === 'object' ? eRow.raw_data : {};
+            expBySite[sName].push({
+              ...raw,
+              id: eRow.id,
+              date: raw.date || eRow.date,
+              siteKey: sName,
+              category: raw.category || eRow.category || 'OTHER',
+              title: raw.title ?? eRow.title ?? '',
+              amount: Number(raw.amount ?? eRow.amount ?? 0),
+              paymentMode: raw.paymentMode || eRow.payment_mode || 'UPI',
+              notes: raw.notes ?? eRow.notes ?? ''
+            });
+          });
+
+          Object.entries(expBySite).forEach(([sName, list]) => {
+            writeIfChanged(`concrete360_owner_expenses_${sName}`, JSON.stringify(list), 'concrete360_owner_expenses_updated');
+          });
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] owner_expenses pull warning:', e);
+      }
+
+      // 13e. PULL DEDICATED SITE PAYMENTS TABLE (TotalBillPage & TotalWorkDonePage)
+      try {
+        const { data: payData, error: payErr } = await (client as any)
+          .from('site_payments')
+          .select('*');
+
+        if (!payErr && Array.isArray(payData)) {
+          const payBySite: Record<string, Record<string, any>> = {};
+          allKnownSiteNames.forEach(s => { payBySite[s] = {}; });
+
+          payData.forEach((p: any) => {
+            const sName = String(p.site_name || '').trim().toUpperCase();
+            const bId = String(p.bill_id || '').trim();
+            if (!sName || !bId) return;
+            if (!payBySite[sName]) payBySite[sName] = {};
+            payBySite[sName][bId] = {
+              paidAmount: Number(p.paid_amount ?? 0),
+              status: p.status || 'PENDING',
+              updatedAt: p.updated_at || new Date().toISOString()
+            };
+          });
+
+          Object.entries(payBySite).forEach(([sName, map]) => {
+            writeIfChanged(`concrete360_site_payments_${sName}`, JSON.stringify(map), 'concrete360_payments_updated');
+          });
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] site_payments pull warning:', e);
       }
 
       // 14. PULL APP DATA STORE (Auxiliary Keys ONLY, NEVER overwrite dedicated table keys)
@@ -770,35 +985,30 @@ class CloudStorageService {
           const k = row.storage_key;
           if (k && !isDedicatedPrefixKey(k)) {
             const serialized = typeof row.data === 'string' ? row.data : JSON.stringify(row.data);
-            window.localStorage.setItem(k, serialized);
+            writeIfChanged(k, serialized);
           }
         });
       }
 
       this.isApplyingRemoteUpdate = false;
 
-      // Broadcast synchronized state to all listening components
-      window.dispatchEvent(new CustomEvent('concrete360_cloud_synced'));
-      window.dispatchEvent(new CustomEvent('concrete360_silo_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_invoices_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_measurement_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_transit_mixer_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_trips_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_mix_designs_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_company_profile_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_batch_reports_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_batch_mix_designs_updated'));
-      window.dispatchEvent(new CustomEvent('concrete360_quotations_updated'));
-      const activeSite =
-        sessionStorage.getItem('concrete360_selected_site') ||
-        localStorage.getItem('concrete360_selected_site');
-      if (activeSite) {
-        window.dispatchEvent(new CustomEvent('concrete360_site_switched', { detail: activeSite }));
+      // Broadcast synchronized state ONLY for collections that actually changed
+      if (changedEvents.size > 0 || force) {
+        if (changedEvents.size === 0 && force) {
+          changedEvents.add('concrete360_cloud_synced');
+        }
+        changedEvents.forEach((evt) => {
+          if (evt === 'concrete360_user_updated') {
+            window.dispatchEvent(new Event('concrete360_user_updated'));
+          } else {
+            window.dispatchEvent(new CustomEvent(evt));
+          }
+        });
       }
-      window.dispatchEvent(new Event('concrete360_user_updated'));
 
-      this.setStatus('synced', 'Live synced with Supabase');
+      if (!silent || this.status !== 'synced') {
+        this.setStatus('synced', 'Live synced with Supabase');
+      }
     } catch (err: any) {
       this.isApplyingRemoteUpdate = false;
       console.error('[CloudStorage] Pull error:', err);
@@ -924,6 +1134,7 @@ class CloudStorageService {
 
     const items = Array.from(this.pendingUploads.entries());
     this.pendingUploads.clear();
+    this.lastLocalWriteAt = Date.now();
 
     const storePayload = items
       .filter(([key]) => !isDedicatedPrefixKey(key))
@@ -1421,6 +1632,79 @@ class CloudStorageService {
           }
         }
       }
+
+      // VOUCHERS TABLE
+      else if (key.startsWith('concrete360_site_vouchers_')) {
+        const siteName = key.replace('concrete360_site_vouchers_', '').trim().toUpperCase();
+        if (Array.isArray(data)) {
+          const voucherRows = data.map((v: any) => ({
+            id: String(v.id || `VCH-${Date.now()}`),
+            site_name: siteName,
+            voucher_no: String(v.voucherNo || v.id || ''),
+            date: v.date || new Date().toISOString().split('T')[0],
+            site_location: v.siteLocation || '',
+            direction: v.direction || 'GIVEN',
+            category: v.category || 'OTHER',
+            party_name: v.partyName || '',
+            amount: Number(v.amount || 0),
+            reference_no: v.referenceNo || '',
+            notes: v.notes || '',
+            linked_expense_id: v.linkedExpenseId || '',
+            raw_data: v,
+            updated_at: new Date().toISOString()
+          }));
+          if (voucherRows.length > 0) {
+            await (client as any)
+              .from('vouchers')
+              .upsert(voucherRows, { onConflict: 'id' });
+          }
+        }
+      }
+
+      // OWNER EXPENSES TABLE
+      else if (key.startsWith('concrete360_owner_expenses_')) {
+        const siteName = key.replace('concrete360_owner_expenses_', '').trim().toUpperCase();
+        if (Array.isArray(data)) {
+          const expRows = data.map((ex: any) => ({
+            id: String(ex.id || `EXP-${Date.now()}`),
+            site_name: siteName,
+            date: ex.date || new Date().toISOString().split('T')[0],
+            category: ex.category || 'OTHER',
+            title: ex.title || '',
+            amount: Number(ex.amount || 0),
+            payment_mode: ex.paymentMode || 'UPI',
+            notes: ex.notes || '',
+            source_voucher_id: String(ex.id || '').startsWith('VCH-EXP-') ? String(ex.id).replace('VCH-EXP-', '') : '',
+            raw_data: ex,
+            updated_at: new Date().toISOString()
+          }));
+          if (expRows.length > 0) {
+            await (client as any)
+              .from('owner_expenses')
+              .upsert(expRows, { onConflict: 'id' });
+          }
+        }
+      }
+
+      // SITE PAYMENTS TABLE
+      else if (key.startsWith('concrete360_site_payments_')) {
+        const siteName = key.replace('concrete360_site_payments_', '').trim().toUpperCase();
+        if (data && typeof data === 'object') {
+          const payRows = Object.entries(data).map(([billId, rec]: [string, any]) => ({
+            id: `${siteName}__${billId}`,
+            site_name: siteName,
+            bill_id: billId,
+            paid_amount: Number(rec?.paidAmount ?? 0),
+            status: rec?.status || 'PENDING',
+            updated_at: rec?.updatedAt || new Date().toISOString()
+          }));
+          if (payRows.length > 0) {
+            await (client as any)
+              .from('site_payments')
+              .upsert(payRows, { onConflict: 'id' });
+          }
+        }
+      }
     } catch (e) {
       console.warn('[CloudStorage] Relational sync warning:', e);
     }
@@ -1461,12 +1745,14 @@ class CloudStorageService {
   }
 
   /**
-   * Debounces realtime bursts so multiple table changes collapse into one clean pull
+   * Debounces realtime bursts so multiple table changes collapse into one clean pull,
+   * and suppresses echoes triggered right after our own local writes.
    */
-  public schedulePullFromCloud(delay = 600) {
+  public schedulePullFromCloud(delay = 800) {
+    if (Date.now() - this.lastLocalWriteAt < 2000) return;
     if (this.realtimeDebounceTimer) clearTimeout(this.realtimeDebounceTimer);
     this.realtimeDebounceTimer = setTimeout(() => {
-      void this.pullFromCloud();
+      void this.pullFromCloud({ silent: true });
     }, delay);
   }
 
@@ -1494,6 +1780,9 @@ class CloudStorageService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'quotations' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'batch_reports' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'batch_mix_designs' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'vouchers' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'owner_expenses' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'site_payments' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'app_data_store' }, () => this.schedulePullFromCloud())
         .subscribe();
