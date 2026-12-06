@@ -196,6 +196,7 @@ export const TotalWorkDonePage: React.FC = () => {
     const handleSync = () => setRefreshTick((t) => t + 1);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_payments_updated', handleSync);
+    window.addEventListener('concrete360_vouchers_updated', handleSync);
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
@@ -203,6 +204,7 @@ export const TotalWorkDonePage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_payments_updated', handleSync);
+      window.removeEventListener('concrete360_vouchers_updated', handleSync);
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -382,7 +384,7 @@ export const TotalWorkDonePage: React.FC = () => {
         if (!Array.isArray(vouchers)) continue;
 
         vouchers.forEach((v: any, vIdx: number) => {
-          if (v?.direction !== 'RECEIVED') return;
+          if (v?.direction !== 'RECEIVED' || v?.category === 'RENTED_VEHICLE') return;
           if (fromDate && v.date && v.date < fromDate) return;
           if (toDate && v.date && v.date > toDate) return;
 
