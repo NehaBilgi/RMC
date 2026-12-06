@@ -15,6 +15,10 @@ import {
   Wrench,
   Layers,
   CalendarRange,
+  Fuel,
+  Users,
+  Truck,
+  Package,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
@@ -362,7 +366,7 @@ export const OwnerViewPage: React.FC = () => {
     let totalSaleAmount = 0;
     let totalClearedAmount = 0;
     let totalPendingAmount = 0;
-    let haulageExpenseTotal = 0;
+    let vehicleRentTotal = 0;
     let totalCementKg = 0;
     let totalGgbsKg = 0;
     let cementAmount = 0;
@@ -429,7 +433,7 @@ export const OwnerViewPage: React.FC = () => {
       let sPending = 0;
       let sCementKg = 0;
       let sGgbsKg = 0;
-      let sHaulage = 0;
+      let sVehicleRent = 0;
 
       try {
         const invRaw = localStorage.getItem(`${invoicePrefix}${sKey}`);
@@ -484,7 +488,7 @@ export const OwnerViewPage: React.FC = () => {
             const tDate = trip.tripDate || trip.date || '';
             if (!isWithinDateFilter(tDate, fromDate, toDate)) return;
             const hAmt = Number(trip.totalAmount ?? trip.rentAmount ?? trip.rent) || 0;
-            sHaulage += hAmt;
+            sVehicleRent += hAmt;
 
             addToTimeBucket(tDate, {
               expenses: hAmt,
@@ -504,17 +508,13 @@ export const OwnerViewPage: React.FC = () => {
         });
       });
 
-      const sManualHaulage = siteExpenses
-        .filter((e) => e.category === 'HAULAGE_MATERIAL')
-        .reduce((sum, e) => sum + e.amount, 0);
-
       const sCementAmt = Math.round(sCementKg * cementRate);
       const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
 
       totalSaleAmount += Math.round(sSale);
       totalClearedAmount += Math.round(sCleared);
       totalPendingAmount += Math.round(sPending);
-      haulageExpenseTotal += sHaulage + sManualHaulage;
+      vehicleRentTotal += sVehicleRent;
       totalCementKg += sCementKg;
       totalGgbsKg += sGgbsKg;
       cementAmount += sCementAmt;
@@ -527,18 +527,17 @@ export const OwnerViewPage: React.FC = () => {
     const dieselTotal = allManualExpenses
       .filter((e) => e.category === 'DIESEL')
       .reduce((sum, e) => sum + e.amount, 0);
-    const otherManualTotal = allManualExpenses
+    const materialTotal = allManualExpenses
       .filter(
         (e) =>
-          e.category !== 'LABOUR_PAYMENT' &&
-          e.category !== 'DIESEL' &&
-          e.category !== 'HAULAGE_MATERIAL'
+          e.category === 'HAULAGE_MATERIAL' ||
+          e.category === 'MAINTENANCE' ||
+          e.category === 'OTHER'
       )
       .reduce((sum, e) => sum + e.amount, 0);
 
-    const combinedHaulageExpense = Math.round(haulageExpenseTotal);
     const totalExpenses = Math.round(
-      labourTotal + dieselTotal + combinedHaulageExpense + otherManualTotal + cementAmount + ggbsAmount
+      labourTotal + dieselTotal + vehicleRentTotal + materialTotal + cementAmount + ggbsAmount
     );
 
     const saleRounded = Math.round(totalSaleAmount);
@@ -563,8 +562,8 @@ export const OwnerViewPage: React.FC = () => {
       totalExpenses,
       labourTotal: Math.round(labourTotal),
       dieselTotal: Math.round(dieselTotal),
-      combinedHaulageExpense,
-      otherManualTotal: Math.round(otherManualTotal),
+      materialTotal: Math.round(materialTotal),
+      vehicleRentTotal: Math.round(vehicleRentTotal),
       cementKg: Math.round(totalCementKg),
       ggbsKg: Math.round(totalGgbsKg),
       cementAmount,
@@ -801,6 +800,99 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Separate Cost Cards: Cement, GGBS, Labour Payment, Diesel, Material, Vehicle Rent */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-mono">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Cement
+            </span>
+            <Layers className="w-4 h-4 text-cyan-400" />
+          </div>
+          <div className="text-2xl font-black text-cyan-300 mt-2">
+            ₹{summaryData.cementAmount.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            {(summaryData.cementKg / 1000).toFixed(2)} MT Cement Cost
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              GGBS
+            </span>
+            <Layers className="w-4 h-4 text-purple-400" />
+          </div>
+          <div className="text-2xl font-black text-purple-300 mt-2">
+            ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            {(summaryData.ggbsKg / 1000).toFixed(2)} MT GGBS Cost
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Labour Payment
+            </span>
+            <Users className="w-4 h-4 text-blue-400" />
+          </div>
+          <div className="text-2xl font-black text-blue-400 mt-2">
+            ₹{summaryData.labourTotal.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Staff & Labour Wages
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Diesel
+            </span>
+            <Fuel className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="text-2xl font-black text-amber-400 mt-2">
+            ₹{summaryData.dieselTotal.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Fuel Expenses
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Material
+            </span>
+            <Package className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div className="text-2xl font-black text-emerald-400 mt-2">
+            ₹{summaryData.materialTotal.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Material & Other Expenses
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Vehicle Rent
+            </span>
+            <Truck className="w-4 h-4 text-rose-400" />
+          </div>
+          <div className="text-2xl font-black text-rose-400 mt-2">
+            ₹{summaryData.vehicleRentTotal.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Haulage & Vehicle Rental
+          </span>
+        </div>
+      </div>
+
       {/* Month-Wise & Year-Wise Profit / Loss Boxes */}
       <div className="space-y-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl text-xs flex flex-wrap items-center justify-between gap-3">
@@ -943,122 +1035,6 @@ export const OwnerViewPage: React.FC = () => {
             })}
           </div>
         )}
-      </div>
-
-      {/* Bottom Two Dashboard Panels: Cement, GGBS & Profit/Loss + Expenses */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-3">
-          <div className="flex items-center justify-between border-b border-[#1b273d] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
-                  isOverallProfit
-                    ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-                    : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-                }`}
-              >
-                {isOverallProfit ? (
-                  <TrendingUp className="w-4 h-4" />
-                ) : (
-                  <TrendingDown className="w-4 h-4" />
-                )}
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  Cement, GGBS & Net {isOverallProfit ? 'Profit' : 'Loss'}
-                </h3>
-                <p className="text-[11px] text-slate-400 font-sans">
-                  Material cost & profit/loss summary
-                </p>
-              </div>
-            </div>
-            <span
-              className={`text-sm font-black ${
-                isOverallProfit ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {summaryData.netProfit < 0 ? '-' : ''}₹
-              {Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
-              <span className="text-[10px] text-cyan-400 uppercase block font-bold">
-                Cement Amount
-              </span>
-              <strong className="text-base text-white block mt-0.5">
-                ₹{summaryData.cementAmount.toLocaleString('en-IN')}
-              </strong>
-              <span className="text-[10px] text-slate-500">
-                {(summaryData.cementKg / 1000).toFixed(2)} MT
-              </span>
-            </div>
-            <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
-              <span className="text-[10px] text-purple-400 uppercase block font-bold">
-                GGBS Amount
-              </span>
-              <strong className="text-base text-cyan-300 block mt-0.5">
-                ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
-              </strong>
-              <span className="text-[10px] text-slate-500">
-                {(summaryData.ggbsKg / 1000).toFixed(2)} MT
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between bg-[#070d1a] border border-[#1b273d] px-4 py-3 rounded-2xl text-xs">
-            <span className="text-slate-400">
-              Net {isOverallProfit ? 'Profit' : 'Loss'} ({summaryData.profitMarginPct}% Margin):
-            </span>
-            <strong className={isOverallProfit ? 'text-emerald-400' : 'text-rose-400'}>
-              {summaryData.netProfit < 0 ? '-' : ''}₹
-              {Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
-            </strong>
-          </div>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl space-y-3">
-          <div className="flex items-center justify-between border-b border-[#1b273d] pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
-                <Layers className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  Labour, Diesel & Haulage
-                </h3>
-                <p className="text-[11px] text-slate-400 font-sans">
-                  Operating expense breakdown
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 text-xs">
-            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-              <span className="text-slate-300 font-bold">Labour Payment</span>
-              <strong className="text-cyan-300">
-                ₹{summaryData.labourTotal.toLocaleString('en-IN')}
-              </strong>
-            </div>
-            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-              <span className="text-slate-300 font-bold">Diesel</span>
-              <strong className="text-amber-300">
-                ₹{summaryData.dieselTotal.toLocaleString('en-IN')}
-              </strong>
-            </div>
-            <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-              <span className="text-slate-300 font-bold">Haulage / Other</span>
-              <strong className="text-rose-400">
-                ₹
-                {(
-                  summaryData.combinedHaulageExpense + summaryData.otherManualTotal
-                ).toLocaleString('en-IN')}
-              </strong>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Date Filter Strip */}
