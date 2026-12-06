@@ -15,6 +15,7 @@ import {
   Wallet,
   X,
   Check,
+  MapPin,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 
@@ -32,6 +33,7 @@ interface BillDispatchItem {
   invoiceNo: string;
   date: string;
   siteName: string;
+  siteLocation: string;
   clientName: string;
   vehicleNo: string;
   mixGrade: string;
@@ -52,6 +54,7 @@ interface ClientLedgerAccount {
   ledgerKey: string;
   clientName: string;
   sites: string[];
+  locations: string[];
   totalLoads: number;
   totalVolumeM3: number;
   totalBilledAmount: number;
@@ -61,6 +64,36 @@ interface ClientLedgerAccount {
   lastDispatchDate: string;
   bills: BillDispatchItem[];
 }
+
+const extractCleanSiteName = (name: string): string => {
+  if (!name) return '';
+  let clean = String(name).trim();
+  if (clean.includes('(')) {
+    clean = clean.split('(')[0].trim();
+  }
+  return clean.toUpperCase();
+};
+
+const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
+  const collected: string[] = [];
+  const addUnique = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
+  if (typeof rawLoc === 'string' && rawLoc.trim()) {
+    rawLoc.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
+  }
+  if (Array.isArray(extraList)) {
+    extraList.forEach(addUnique);
+  } else if (typeof extraList === 'string' && extraList.trim()) {
+    extraList.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
+  }
+  return collected;
+};
 
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
@@ -147,6 +180,8 @@ export const TotalWorkDonePage: React.FC = () => {
   const [toDate, setToDate] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedLedgerKey, setSelectedLedgerKey] = useState<string>('ALL');
+  const [selectedLocationFilter, setSelectedLocationFilter] = useState<string>('ALL');
+  const [accountLocationChoice, setAccountLocationChoice] = useState<Record<string, string>>({});
   const [expandedAccountKey, setExpandedAccountKey] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -159,11 +194,13 @@ export const TotalWorkDonePage: React.FC = () => {
     void cloudStorage.pullFromCloud();
     const handleSync = () => setRefreshTick((t) => t + 1);
     window.addEventListener('concrete360_invoices_updated', handleSync);
+    window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_invoices_updated', handleSync);
+      window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -175,6 +212,47 @@ export const TotalWorkDonePage: React.FC = () => {
     const allBills: BillDispatchItem[] = [];
     const seenBillKeys = new Set<string>();
     const receivedVoucherByKey: Record<string, number> = {};
+    const allLocationsSet = new Set<string>();
+
+    // Load registered site locations from Ongoing Sites & registry
+    let locationsRegistry: Record<string, string[]> = {};
+    let ongoingSitesList: any[] = [];
+    try {
+      const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+      if (regRaw) locationsRegistry = JSON.parse(regRaw) || {};
+      const ongoingRaw =
+        localStorage.getItem('concrete360_ongoing_sites') ||
+        localStorage.getItem('concrete360_sites');
+      if (ongoingRaw) {
+        const parsed = JSON.parse(ongoingRaw);
+        if (Array.isArray(parsed)) ongoingSitesList = parsed;
+      }
+    } catch {}
+
+    const getRegisteredLocationsForSite = (siteKey: string, clientName: string): string[] => {
+      const cleanSite = extractCleanSiteName(siteKey);
+      const clientUpper = String(clientName || '').trim().toUpperCase();
+      const gathered: string[] = [];
+      const addLoc = (val: any) => {
+        const s = String(val || '').trim();
+        if (!s) return;
+        if (!gathered.some((x) => x.toLowerCase() === s.toLowerCase())) {
+          gathered.push(s);
+        }
+      };
+
+      if (Array.isArray(locationsRegistry[cleanSite])) {
+        locationsRegistry[cleanSite].forEach(addLoc);
+      }
+      ongoingSitesList.forEach((s: any) => {
+        const sKey = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+        const sClient = String(s?.clientName || '').trim().toUpperCase();
+        if (sKey === cleanSite || (clientUpper && sClient === clientUpper)) {
+          parseLocationsList(s?.location, s?.locations).forEach(addLoc);
+        }
+      });
+      return gathered;
+    };
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -209,6 +287,15 @@ export const TotalWorkDonePage: React.FC = () => {
               const clientLabel = String(inv.clientName || siteKey).trim();
               const ledgerKey = clientLabel.toUpperCase();
               const grade = String(inv.mixGrade || 'M25').toUpperCase();
+              const registeredLocs = getRegisteredLocationsForSite(siteKey, clientLabel);
+              const resolvedSite = String(inv.projectSite || siteKey).trim();
+              const resolvedLocation = String(
+                inv.siteLocation || inv.siteAddress || registeredLocs[0] || resolvedSite
+              ).trim();
+
+              if (resolvedLocation) allLocationsSet.add(resolvedLocation);
+              registeredLocs.forEach((l) => allLocationsSet.add(l));
+
               const pay = resolvePaymentState(calc.total, paymentMap[billId]);
 
               const billItem: BillDispatchItem = {
@@ -216,7 +303,8 @@ export const TotalWorkDonePage: React.FC = () => {
                 siteKey,
                 invoiceNo: String(inv.invoiceNo || `INV-${idx + 1}`),
                 date: String(inv.date || ''),
-                siteName: String(inv.projectSite || siteKey).trim(),
+                siteName: resolvedSite,
+                siteLocation: resolvedLocation,
                 clientName: clientLabel,
                 vehicleNo: String(inv.vehicleNo || 'N/A').trim(),
                 mixGrade: grade,
@@ -240,6 +328,7 @@ export const TotalWorkDonePage: React.FC = () => {
                   ledgerKey,
                   clientName: clientLabel,
                   sites: [],
+                  locations: [...registeredLocs],
                   totalLoads: 0,
                   totalVolumeM3: 0,
                   totalBilledAmount: 0,
@@ -260,6 +349,14 @@ export const TotalWorkDonePage: React.FC = () => {
 
               if (billItem.siteName && !acc.sites.includes(billItem.siteName)) {
                 acc.sites.push(billItem.siteName);
+              }
+              if (
+                billItem.siteLocation &&
+                !acc.locations.some(
+                  (l) => l.toLowerCase() === billItem.siteLocation.toLowerCase()
+                )
+              ) {
+                acc.locations.push(billItem.siteLocation);
               }
               if (!acc.gradesUsed.includes(grade)) {
                 acc.gradesUsed.push(grade);
@@ -333,16 +430,29 @@ export const TotalWorkDonePage: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     const filteredAccounts = allAccounts.filter((acc) => {
       if (selectedLedgerKey !== 'ALL' && acc.ledgerKey !== selectedLedgerKey) return false;
+      if (selectedLocationFilter !== 'ALL') {
+        const targetLoc = selectedLocationFilter.toLowerCase();
+        const matchesLoc =
+          acc.locations.some((l) => l.toLowerCase() === targetLoc) ||
+          acc.bills.some(
+            (b) =>
+              b.siteLocation.toLowerCase() === targetLoc ||
+              b.siteName.toLowerCase() === targetLoc
+          );
+        if (!matchesLoc) return false;
+      }
       if (!q) return true;
       const inAccount =
         acc.clientName.toLowerCase().includes(q) ||
         acc.sites.some((s) => s.toLowerCase().includes(q)) ||
+        acc.locations.some((l) => l.toLowerCase().includes(q)) ||
         acc.gradesUsed.some((g) => g.toLowerCase().includes(q));
       const inBills = acc.bills.some(
         (b) =>
           b.invoiceNo.toLowerCase().includes(q) ||
           b.vehicleNo.toLowerCase().includes(q) ||
           b.siteName.toLowerCase().includes(q) ||
+          b.siteLocation.toLowerCase().includes(q) ||
           b.mixGrade.toLowerCase().includes(q)
       );
       return inAccount || inBills;
@@ -365,6 +475,7 @@ export const TotalWorkDonePage: React.FC = () => {
 
     return {
       allAccounts,
+      allLocations: Array.from(allLocationsSet).sort(),
       filteredAccounts,
       filteredBills,
       grandTotalVolumeM3,
@@ -374,7 +485,7 @@ export const TotalWorkDonePage: React.FC = () => {
       grandTotalBalance,
       totalAllBillsCount: allBills.length,
     };
-  }, [fromDate, toDate, searchQuery, selectedLedgerKey, refreshTick]);
+  }, [fromDate, toDate, searchQuery, selectedLedgerKey, selectedLocationFilter, refreshTick]);
 
   const handleOpenBillPaymentModal = (e: React.MouseEvent, bill: BillDispatchItem) => {
     e.stopPropagation();
@@ -431,7 +542,17 @@ export const TotalWorkDonePage: React.FC = () => {
 
     const sectionsHtml = ledgerData.filteredAccounts
       .map((acc, idx) => {
-        const billRows = acc.bills
+        const chosenLoc = accountLocationChoice[acc.ledgerKey] || 'ALL';
+        const visibleBills =
+          chosenLoc === 'ALL'
+            ? acc.bills
+            : acc.bills.filter(
+                (b) =>
+                  b.siteLocation.toLowerCase() === chosenLoc.toLowerCase() ||
+                  b.siteName.toLowerCase() === chosenLoc.toLowerCase()
+              );
+
+        const billRows = visibleBills
           .map((b, bIdx) => {
             const calc = computeBillBreakdown(b);
             return `
@@ -439,7 +560,7 @@ export const TotalWorkDonePage: React.FC = () => {
                 <td>${bIdx + 1}</td>
                 <td>${formatDateDDMMYYYY(b.date)}</td>
                 <td><strong>${b.invoiceNo}</strong></td>
-                <td>${b.siteName}</td>
+                <td>${b.siteLocation || b.siteName}</td>
                 <td>${b.vehicleNo}</td>
                 <td>${b.mixGrade}</td>
                 <td class="right">${b.volumeM3.toFixed(2)} m³</td>
@@ -454,8 +575,10 @@ export const TotalWorkDonePage: React.FC = () => {
         return `
           <div class="ledger-block">
             <div class="ledger-title">
-              <span>${idx + 1}. Ledger Account: <strong>${acc.clientName}</strong> (${acc.sites.join(', ')})</span>
-              <span>Bills: <strong>${acc.totalLoads}</strong> | Qty: <strong>${acc.totalVolumeM3.toFixed(2)} m³</strong></span>
+              <span>${idx + 1}. Ledger Account: <strong>${acc.clientName}</strong> (${
+          chosenLoc === 'ALL' ? acc.locations.join(', ') || acc.sites.join(', ') : chosenLoc
+        })</span>
+              <span>Bills: <strong>${visibleBills.length}</strong> | Qty: <strong>${acc.totalVolumeM3.toFixed(2)} m³</strong></span>
             </div>
             <table>
               <thead>
@@ -463,7 +586,7 @@ export const TotalWorkDonePage: React.FC = () => {
                   <th>#</th>
                   <th>Date</th>
                   <th>Bill / Inv No</th>
-                  <th>Site</th>
+                  <th>Location / Site</th>
                   <th>Vehicle No</th>
                   <th>Grade</th>
                   <th class="right">Qty</th>
@@ -529,6 +652,7 @@ export const TotalWorkDonePage: React.FC = () => {
             <div style="text-align:right;font-size:9.5px;">
               Printed: <strong>${formatDateDDMMYYYY(new Date().toISOString().split('T')[0])}</strong>
               ${searchQuery ? `<br/>Search: <strong>${searchQuery}</strong>` : ''}
+              ${selectedLocationFilter !== 'ALL' ? `<br/>Location: <strong>${selectedLocationFilter}</strong>` : ''}
               ${fromDate || toDate ? `<br/>Period: ${fromDate ? formatDateDDMMYYYY(fromDate) : 'Start'} to ${toDate ? formatDateDDMMYYYY(toDate) : 'Present'}` : ''}
             </div>
           </div>
@@ -572,16 +696,16 @@ export const TotalWorkDonePage: React.FC = () => {
         </button>
       </div>
 
-      {/* Ledger Search, Account Picker & Date Filter Bar */}
+      {/* Ledger Search, Account Picker, Location Dropdown & Date Filter Bar */}
       <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col lg:flex-row lg:items-center justify-between gap-3 font-mono text-xs shadow-xl">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl min-w-[230px]">
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl min-w-[220px]">
             <Search className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search client, site, bill no, vehicle..."
+              placeholder="Search client, site, location, bill..."
               aria-label="Search ledger by client or site name"
               className="bg-transparent text-white outline-none placeholder-slate-500 text-xs w-full"
             />
@@ -608,6 +732,24 @@ export const TotalWorkDonePage: React.FC = () => {
             </select>
           </div>
 
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-cyan-500/40 px-3 py-2 rounded-xl">
+            <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="text-slate-400 text-[10px] font-bold uppercase">Location:</span>
+            <select
+              value={selectedLocationFilter}
+              onChange={(e) => setSelectedLocationFilter(e.target.value)}
+              aria-label="Filter by site location"
+              className="bg-transparent text-cyan-200 font-bold outline-none cursor-pointer text-xs"
+            >
+              <option value="ALL" className="bg-[#0b1322] text-white">All Locations</option>
+              {ledgerData.allLocations.map((loc) => (
+                <option key={loc} value={loc} className="bg-[#0b1322] text-white">
+                  {loc}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
             <Calendar className="w-3.5 h-3.5 text-cyan-400" />
             <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
@@ -629,7 +771,7 @@ export const TotalWorkDonePage: React.FC = () => {
             />
           </div>
 
-          {(fromDate || toDate || searchQuery || selectedLedgerKey !== 'ALL') && (
+          {(fromDate || toDate || searchQuery || selectedLedgerKey !== 'ALL' || selectedLocationFilter !== 'ALL') && (
             <button
               type="button"
               onClick={() => {
@@ -637,6 +779,7 @@ export const TotalWorkDonePage: React.FC = () => {
                 setToDate('');
                 setSearchQuery('');
                 setSelectedLedgerKey('ALL');
+                setSelectedLocationFilter('ALL');
               }}
               className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 rounded-xl transition cursor-pointer flex items-center gap-1.5"
             >
@@ -699,13 +842,13 @@ export const TotalWorkDonePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Client Ledger Accounts Table with Expandable Bills */}
+      {/* Client Ledger Accounts Table with Expandable Bills & Location Dropdown */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
         <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-blue-400" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-              Client Ledger Accounts & Bill Details (Click a row to view bills)
+              Client Ledger Accounts & Bill Details (Click a row to view bills & switch location)
             </h3>
           </div>
         </div>
@@ -714,7 +857,7 @@ export const TotalWorkDonePage: React.FC = () => {
             <thead>
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
                 <th className="py-4 px-5">Client / Ledger Name</th>
-                <th className="py-4 px-5">Site(s)</th>
+                <th className="py-4 px-5">Site(s) & Locations</th>
                 <th className="py-4 px-5">Last Bill Date</th>
                 <th className="py-4 px-5">Volume</th>
                 <th className="py-4 px-5 text-right">Total Billed</th>
@@ -732,6 +875,19 @@ export const TotalWorkDonePage: React.FC = () => {
               ) : (
                 ledgerData.filteredAccounts.map((acc) => {
                   const isExpanded = expandedAccountKey === acc.ledgerKey || ledgerData.filteredAccounts.length === 1;
+                  const activeClientLoc = accountLocationChoice[acc.ledgerKey] || 'ALL';
+                  const locationChoices = Array.from(
+                    new Set([...acc.locations, ...acc.sites].filter(Boolean))
+                  );
+                  const visibleBills =
+                    activeClientLoc === 'ALL'
+                      ? acc.bills
+                      : acc.bills.filter(
+                          (b) =>
+                            b.siteLocation.toLowerCase() === activeClientLoc.toLowerCase() ||
+                            b.siteName.toLowerCase() === activeClientLoc.toLowerCase()
+                        );
+
                   return (
                     <React.Fragment key={acc.ledgerKey}>
                       <tr
@@ -750,7 +906,14 @@ export const TotalWorkDonePage: React.FC = () => {
                             <span>{acc.clientName}</span>
                           </div>
                         </td>
-                        <td className="py-4 px-5 font-bold text-white">{acc.sites.join(', ')}</td>
+                        <td className="py-4 px-5 font-bold text-white">
+                          <div>{acc.sites.join(', ')}</div>
+                          {acc.locations.length > 0 && (
+                            <div className="text-[10px] text-cyan-300 mt-0.5">
+                              Locations: {acc.locations.join(' • ')}
+                            </div>
+                          )}
+                        </td>
                         <td className="py-4 px-5 text-slate-400">{formatDateDDMMYYYY(acc.lastDispatchDate)}</td>
                         <td className="py-4 px-5 font-extrabold text-cyan-300">{acc.totalVolumeM3.toFixed(2)} m³</td>
                         <td className="py-4 px-5 text-right font-bold text-white">
@@ -768,10 +931,45 @@ export const TotalWorkDonePage: React.FC = () => {
                         <tr className="bg-[#070d1a]">
                           <td colSpan={7} className="p-4 border-t border-[#1b273d]">
                             <div className="bg-[#0b1322] border border-[#1e2d44] rounded-2xl overflow-hidden">
-                              <div className="px-4 py-2.5 bg-[#0e1728] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                <span className="font-bold text-cyan-300 uppercase">
-                                  Ledger Statement — {acc.clientName} ({acc.bills.length} Bill{acc.bills.length === 1 ? '' : 's'})
-                                </span>
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="px-4 py-3 bg-[#0e1728] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3 text-[11px]"
+                              >
+                                <div className="flex flex-wrap items-center gap-3">
+                                  <span className="font-bold text-cyan-300 uppercase">
+                                    Ledger Statement — {acc.clientName} ({visibleBills.length} of {acc.bills.length} Bill{acc.bills.length === 1 ? '' : 's'})
+                                  </span>
+
+                                  {locationChoices.length > 0 && (
+                                    <div className="flex items-center gap-2 bg-[#070d1a] border border-cyan-500/40 px-3 py-1.5 rounded-xl">
+                                      <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                                      <span className="text-[10px] font-bold uppercase text-slate-400">
+                                        Location:
+                                      </span>
+                                      <select
+                                        value={activeClientLoc}
+                                        onChange={(e) =>
+                                          setAccountLocationChoice((prev) => ({
+                                            ...prev,
+                                            [acc.ledgerKey]: e.target.value,
+                                          }))
+                                        }
+                                        aria-label={`Select location for ${acc.clientName}`}
+                                        className="bg-transparent text-cyan-200 font-bold outline-none cursor-pointer text-xs"
+                                      >
+                                        <option value="ALL" className="bg-[#0b1322] text-white">
+                                          All Locations ({acc.bills.length})
+                                        </option>
+                                        {locationChoices.map((loc) => (
+                                          <option key={loc} value={loc} className="bg-[#0b1322] text-white">
+                                            {loc}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  )}
+                                </div>
+
                                 <span className="text-slate-400">
                                   Total Qty: <strong className="text-white">{acc.totalVolumeM3.toFixed(2)} m³</strong>
                                 </span>
@@ -783,7 +981,7 @@ export const TotalWorkDonePage: React.FC = () => {
                                     <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase text-slate-400 bg-[#070d1a]">
                                       <th className="py-2.5 px-4">Date</th>
                                       <th className="py-2.5 px-4">Bill / Invoice No</th>
-                                      <th className="py-2.5 px-4">Site</th>
+                                      <th className="py-2.5 px-4">Location / Site</th>
                                       <th className="py-2.5 px-4">Vehicle / Grade</th>
                                       <th className="py-2.5 px-4 text-right">Volume</th>
                                       <th className="py-2.5 px-4 text-right">Bill Amount</th>
@@ -793,13 +991,18 @@ export const TotalWorkDonePage: React.FC = () => {
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[#121c2d]">
-                                    {acc.bills.map((bill) => {
+                                    {visibleBills.map((bill) => {
                                       const calc = computeBillBreakdown(bill);
                                       return (
                                         <tr key={bill.id} className="hover:bg-[#0e1728]/70">
                                           <td className="py-2.5 px-4 text-slate-300">{formatDateDDMMYYYY(bill.date)}</td>
                                           <td className="py-2.5 px-4 font-bold text-blue-300">{bill.invoiceNo}</td>
-                                          <td className="py-2.5 px-4 text-slate-200">{bill.siteName}</td>
+                                          <td className="py-2.5 px-4 text-slate-200">
+                                            <div className="font-bold text-cyan-200">{bill.siteLocation || bill.siteName}</div>
+                                            {bill.siteLocation && bill.siteName && bill.siteLocation !== bill.siteName && (
+                                              <div className="text-[10px] text-slate-400">{bill.siteName}</div>
+                                            )}
+                                          </td>
                                           <td className="py-2.5 px-4 text-amber-400 font-bold">
                                             {bill.vehicleNo} <span className="text-cyan-300">({bill.mixGrade})</span>
                                           </td>
@@ -894,7 +1097,7 @@ export const TotalWorkDonePage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl"
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl"
           >
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
               <div className="flex items-center gap-2.5">
@@ -902,7 +1105,7 @@ export const TotalWorkDonePage: React.FC = () => {
                 <div>
                   <h3 className="text-white font-bold text-base">Bill Payment & Balance</h3>
                   <p className="text-[11px] text-slate-400 font-mono">
-                    {editingBill.invoiceNo} • Bill Total: ₹{editingBill.grandTotal.toLocaleString('en-IN')}
+                    {editingBill.invoiceNo} • {editingBill.siteLocation || editingBill.siteName} • Bill Total: ₹{editingBill.grandTotal.toLocaleString('en-IN')}
                   </p>
                 </div>
               </div>
