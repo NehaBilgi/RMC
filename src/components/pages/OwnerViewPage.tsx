@@ -12,8 +12,6 @@ import {
   X,
   TrendingUp,
   TrendingDown,
-  Fuel,
-  Users,
   Wrench,
   Layers,
   CalendarRange,
@@ -272,7 +270,7 @@ export const OwnerViewPage: React.FC = () => {
   const [toDate, setToDate] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState<number>(0);
 
-  // Add / Edit Expense Modal
+  // Edit Expense Modal
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [expDate, setExpDate] = useState<string>(new Date().toISOString().split('T')[0]);
@@ -578,17 +576,6 @@ export const OwnerViewPage: React.FC = () => {
     };
   }, [currentSiteKey, scopeMode, breakdownMode, fromDate, toDate, refreshTick]);
 
-  const openAddModal = (presetCategory: ExpenseCategoryType = 'LABOUR_PAYMENT') => {
-    setEditingExpenseId(null);
-    setExpDate(new Date().toISOString().split('T')[0]);
-    setExpCategory(presetCategory);
-    setExpTitle('');
-    setExpAmount('');
-    setExpMode('UPI');
-    setExpNotes('');
-    setIsModalOpen(true);
-  };
-
   const openEditModal = (item: OwnerExpenseItem) => {
     setEditingExpenseId(item.id);
     setExpDate(item.date || new Date().toISOString().split('T')[0]);
@@ -740,24 +727,6 @@ export const OwnerViewPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => openAddModal('LABOUR_PAYMENT')}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-blue-600/30 transition cursor-pointer"
-          >
-            <Users className="w-4 h-4" />
-            <span>+ Labour</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAddModal('DIESEL')}
-            className="px-4 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Fuel className="w-4 h-4 text-amber-400" />
-            <span>+ Diesel / Expense</span>
-          </button>
-
           <button
             type="button"
             onClick={handlePrintOwnerReport}
@@ -1064,13 +1033,6 @@ export const OwnerViewPage: React.FC = () => {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => openAddModal('OTHER')}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold rounded-xl cursor-pointer transition"
-            >
-              + Add Expense
-            </button>
           </div>
 
           <div className="space-y-2 text-xs">
@@ -1205,7 +1167,7 @@ export const OwnerViewPage: React.FC = () => {
         </div>
       )}
 
-      {/* Add / Edit Expense Modal */}
+      {/* Edit Expense Modal */}
       {isModalOpen && (
         <div
           onClick={() => setIsModalOpen(false)}
@@ -1217,9 +1179,7 @@ export const OwnerViewPage: React.FC = () => {
           >
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
               <div>
-                <h3 className="text-white font-bold text-base">
-                  {editingExpenseId ? 'Edit Expense' : `Add Expense (${currentSiteKey})`}
-                </h3>
+                <h3 className="text-white font-bold text-base">Edit Expense</h3>
                 <p className="text-[11px] text-slate-400 font-mono">
                   Labour payment, diesel, or other expense
                 </p>
@@ -1319,7 +1279,7 @@ export const OwnerViewPage: React.FC = () => {
                   type="submit"
                   className="px-5 py-2 rounded-xl text-white font-bold bg-emerald-600 hover:bg-emerald-500 cursor-pointer transition"
                 >
-                  {editingExpenseId ? 'Update Expense' : 'Save Expense'}
+                  Update Expense
                 </button>
               </div>
             </form>
