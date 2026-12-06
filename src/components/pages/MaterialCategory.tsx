@@ -14,8 +14,103 @@ import {
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
+const DEFAULT_CONCRETE_GRADES = [
+  { id: 'c-1', code: 'M20', type: 'Standard (PCC & Footings)', targetStrength: '20 N/mm²', slump: '100 ± 25 mm', ratePerM3: 4200, status: 'Active' },
+  { id: 'c-2', code: 'M25', type: 'Standard (Beams & Slabs)', targetStrength: '25 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4500, status: 'Active' },
+  { id: 'c-3', code: 'M30', type: 'Structural RCC', targetStrength: '30 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4750, status: 'Active' },
+  { id: 'c-4', code: 'M35', type: 'High-Rise Columns & Slabs', targetStrength: '35 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5050, status: 'Active' },
+  { id: 'c-5', code: 'M40', type: 'Heavy Commercial Structure', targetStrength: '40 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5350, status: 'Active' },
+  { id: 'c-6', code: 'M45', type: 'High-Performance Bridge Piles', targetStrength: '45 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5700, status: 'Active' },
+  { id: 'c-7', code: 'M50', type: 'High-Strength Infrastructure', targetStrength: '50 N/mm²', slump: '175 ± 25 mm', ratePerM3: 6100, status: 'Active' },
+  { id: 'c-8', code: 'M55', type: 'Ultra High-Strength Piers', targetStrength: '55 N/mm²', slump: '175 ± 25 mm', ratePerM3: 6500, status: 'Active' },
+  { id: 'c-9', code: 'M60', type: 'Long-Span Girders', targetStrength: '60 N/mm²', slump: '175 ± 25 mm', ratePerM3: 7000, status: 'Active' },
+  { id: 'c-10', code: 'M65', type: 'Specialized Skyscraper Core', targetStrength: '65 N/mm²', slump: '175 ± 25 mm', ratePerM3: 7500, status: 'Active' },
+  { id: 'c-11', code: 'M70', type: 'Massive Structural Columns', targetStrength: '70 N/mm²', slump: '200 ± 25 mm', ratePerM3: 8100, status: 'Active' },
+  { id: 'c-12', code: 'M75', type: 'Extreme High-Performance RMC', targetStrength: '75 N/mm²', slump: '200 ± 25 mm', ratePerM3: 8800, status: 'Active' },
+];
+
+const DEFAULT_RAW_MATERIALS = [
+  { id: 'RM-01', name: 'Manufactured Sand (M-Sand)', ratePerBrass: 1150 },
+  { id: 'RM-02', name: 'Coarse Aggregate (20mm)', ratePerBrass: 1250 },
+  { id: 'RM-03', name: 'Coarse Aggregate (10mm)', ratePerBrass: 1350 },
+  { id: 'RM-04', name: 'GSB (Granular Sub-Base)', ratePerBrass: 1500 },
+  { id: 'RM-05', name: 'WMM (Wet Mix Macadam)', ratePerBrass: 1500 },
+  { id: 'RM-06', name: 'DBM (Dense Bituminous Macadam)', ratePerBrass: 5500 }
+];
+
+const extractCleanSiteName = (name: string): string => {
+  if (!name) return 'BILGI';
+  let clean = String(name).trim();
+  if (clean.includes('(')) {
+    clean = clean.split('(')[0].trim();
+  }
+  return clean.toUpperCase() || 'BILGI';
+};
+
+const getActiveSiteKey = (): string => {
+  try {
+    const activeRaw = localStorage.getItem('concrete360_active_site');
+    if (activeRaw) {
+      try {
+        const parsed = JSON.parse(activeRaw);
+        return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
+      } catch {
+        return extractCleanSiteName(activeRaw);
+      }
+    }
+    const selected =
+      sessionStorage.getItem('concrete360_selected_site') ||
+      localStorage.getItem('concrete360_selected_site');
+    if (selected) return extractCleanSiteName(selected);
+  } catch {}
+  return 'BILGI';
+};
+
+const buildSiteGrades = (siteKey: string): any[] => {
+  const defaults = DEFAULT_CONCRETE_GRADES.map(g => ({ ...g }));
+  try {
+    const saved = localStorage.getItem(`concrete360_grades_${siteKey}`);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const map = new Map<string, any>();
+        defaults.forEach(d => map.set(d.code.toUpperCase(), d));
+        parsed.forEach((item: any) => {
+          const codeKey = String(item.code || item.grade || '').trim().toUpperCase();
+          const base = map.get(codeKey);
+          const customRate = Number(item.ratePerM3 ?? item.rate);
+          map.set(codeKey || String(item.id), {
+            ...(base || {}),
+            ...item,
+            code: codeKey || item.code,
+            ratePerM3:
+              Number.isFinite(customRate) && customRate > 0
+                ? customRate
+                : (base ? base.ratePerM3 : 4500),
+          });
+        });
+        return Array.from(map.values());
+      }
+    }
+  } catch {}
+  return defaults;
+};
+
+const buildSiteRawMaterials = (siteKey: string): any[] => {
+  const defaults = DEFAULT_RAW_MATERIALS.map(r => ({ ...r }));
+  try {
+    const saved = localStorage.getItem(`concrete360_raw_materials_${siteKey}`);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return defaults;
+};
+
 export const MaterialCategory: React.FC = () => {
-  // Retrieve Active User Role
   const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
     try {
       const userRaw = sessionStorage.getItem('concrete360_user');
@@ -34,67 +129,75 @@ export const MaterialCategory: React.FC = () => {
   const canCreate = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
   const canEditOrDelete = userRole === 'ADMIN';
 
+  const [currentSiteKey, setCurrentSiteKey] = useState<string>(() => getActiveSiteKey());
   const [activeTab, setActiveTab] = useState<'concrete' | 'raw'>('concrete');
 
-  // Concrete Mix Grades (Per m³)
-  const [concreteGrades, setConcreteGrades] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('concrete360_grades');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [
-      { id: 'c-1', code: 'M20', type: 'Standard (PCC & Footings)', targetStrength: '20 N/mm²', slump: '100 ± 25 mm', ratePerM3: 4200, status: 'Active' },
-      { id: 'c-2', code: 'M25', type: 'Standard (Beams & Slabs)', targetStrength: '25 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4500, status: 'Active' },
-      { id: 'c-3', code: 'M30', type: 'Structural RCC', targetStrength: '30 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4750, status: 'Active' },
-      { id: 'c-4', code: 'M35', type: 'High-Rise Columns & Slabs', targetStrength: '35 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5050, status: 'Active' },
-      { id: 'c-5', code: 'M40', type: 'Heavy Commercial Structure', targetStrength: '40 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5350, status: 'Active' },
-      { id: 'c-6', code: 'M45', type: 'High-Performance Bridge Piles', targetStrength: '45 N/mm²', slump: '150 ± 25 mm', ratePerM3: 5700, status: 'Active' },
-      { id: 'c-7', code: 'M50', type: 'High-Strength Infrastructure', targetStrength: '50 N/mm²', slump: '175 ± 25 mm', ratePerM3: 6100, status: 'Active' },
-      { id: 'c-8', code: 'M55', type: 'Ultra High-Strength Piers', targetStrength: '55 N/mm²', slump: '175 ± 25 mm', ratePerM3: 6500, status: 'Active' },
-      { id: 'c-9', code: 'M60', type: 'Long-Span Girders', targetStrength: '60 N/mm²', slump: '175 ± 25 mm', ratePerM3: 7000, status: 'Active' },
-      { id: 'c-10', code: 'M65', type: 'Specialized Skyscraper Core', targetStrength: '65 N/mm²', slump: '175 ± 25 mm', ratePerM3: 7500, status: 'Active' },
-      { id: 'c-11', code: 'M70', type: 'Massive Structural Columns', targetStrength: '70 N/mm²', slump: '200 ± 25 mm', ratePerM3: 8100, status: 'Active' },
-      { id: 'c-12', code: 'M75', type: 'Extreme High-Performance RMC', targetStrength: '75 N/mm²', slump: '200 ± 25 mm', ratePerM3: 8800, status: 'Active' },
-    ];
-  });
+  const [concreteGrades, setConcreteGrades] = useState<any[]>(() =>
+    buildSiteGrades(getActiveSiteKey())
+  );
+  const [rawMaterials, setRawMaterials] = useState<any[]>(() =>
+    buildSiteRawMaterials(getActiveSiteKey())
+  );
 
-  // Raw Materials (Only Material Name and Rate per Brass)
-  const [rawMaterials, setRawMaterials] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('concrete360_raw_materials');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [
-      { id: 'RM-01', name: 'Manufactured Sand (M-Sand)', ratePerBrass: 1150 },
-      { id: 'RM-02', name: 'Coarse Aggregate (20mm)', ratePerBrass: 1250 },
-      { id: 'RM-03', name: 'Coarse Aggregate (10mm)', ratePerBrass: 1350 },
-      { id: 'RM-04', name: 'GSB (Granular Sub-Base)', ratePerBrass: 1500 },
-      { id: 'RM-05', name: 'WMM (Wet Mix Macadam)', ratePerBrass: 1500 },
-      { id: 'RM-06', name: 'DBM (Dense Bituminous Macadam)', ratePerBrass: 5500 }
-    ];
-  });
+  const reloadForSite = (targetSite?: string) => {
+    const siteKey = extractCleanSiteName(targetSite || getActiveSiteKey());
+    setCurrentSiteKey(siteKey);
+    setConcreteGrades(buildSiteGrades(siteKey));
+    setRawMaterials(buildSiteRawMaterials(siteKey));
+  };
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
+    reloadForSite();
 
     const handleSync = () => {
-      try {
-        const savedG = localStorage.getItem('concrete360_grades');
-        if (savedG !== null) setConcreteGrades(JSON.parse(savedG));
-        const savedR = localStorage.getItem('concrete360_raw_materials');
-        if (savedR !== null) setRawMaterials(JSON.parse(savedR));
-      } catch {}
+      reloadForSite();
     };
 
+    window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
+      window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
   }, []);
+
+  const persistSiteGrades = (siteKey: string, nextGrades: any[]) => {
+    const cleanSite = extractCleanSiteName(siteKey);
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_grades_${cleanSite}`, JSON.stringify(nextGrades));
+        localStorage.setItem(
+          `concrete360_material_categories_${cleanSite}`,
+          JSON.stringify(
+            nextGrades.map(g => ({
+              id: g.id,
+              grade: g.code,
+              code: g.code,
+              name: g.type,
+              rate: g.ratePerM3,
+              ratePerM3: g.ratePerM3,
+            }))
+          )
+        );
+      } catch {}
+    });
+    window.dispatchEvent(new Event('concrete360_material_categories_updated'));
+  };
+
+  const persistSiteRawMaterials = (siteKey: string, nextRaw: any[]) => {
+    const cleanSite = extractCleanSiteName(siteKey);
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_raw_materials_${cleanSite}`, JSON.stringify(nextRaw));
+      } catch {}
+    });
+    window.dispatchEvent(new Event('concrete360_material_categories_updated'));
+  };
 
   // Modal States
   const [isConcreteModalOpen, setIsConcreteModalOpen] = useState(false);
@@ -131,12 +234,15 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can edit concrete grades.');
       return;
     }
+    const defaultMatch = DEFAULT_CONCRETE_GRADES.find(
+      d => d.code.toUpperCase() === String(item.code || '').toUpperCase()
+    );
     setEditingConcrete(item);
     setCode(item.code);
     setType(item.type);
     setTargetStrength(item.targetStrength);
     setSlump(item.slump);
-    setRatePerM3(item.ratePerM3);
+    setRatePerM3(Number(item.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500));
     setIsConcreteModalOpen(true);
   };
 
@@ -144,6 +250,13 @@ export const MaterialCategory: React.FC = () => {
     e.preventDefault();
     if (!canCreate) return;
     if (!code.trim()) return;
+
+    const cleanCode = code.trim().toUpperCase();
+    const defaultMatch = DEFAULT_CONCRETE_GRADES.find(d => d.code.toUpperCase() === cleanCode);
+    const resolvedRate =
+      Number.isFinite(Number(ratePerM3)) && Number(ratePerM3) > 0
+        ? Number(ratePerM3)
+        : (editingConcrete?.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500);
 
     let targetItem: any;
     let updated: any[];
@@ -155,36 +268,33 @@ export const MaterialCategory: React.FC = () => {
       }
       targetItem = {
         ...editingConcrete,
-        code: code.toUpperCase(),
+        code: cleanCode,
         type,
         targetStrength,
         slump,
-        ratePerM3: Number(ratePerM3)
+        ratePerM3: resolvedRate
       };
       updated = concreteGrades.map(item => item.id === editingConcrete.id ? targetItem : item);
     } else {
       targetItem = {
-        id: `c-${code.trim().toUpperCase()}`,
-        code: code.toUpperCase(),
+        id: `c-${cleanCode}-${currentSiteKey}`,
+        code: cleanCode,
         type,
         targetStrength,
         slump,
-        ratePerM3: Number(ratePerM3),
+        ratePerM3: resolvedRate,
         status: 'Active'
       };
       updated = [...concreteGrades, targetItem];
     }
 
     setConcreteGrades(updated);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem('concrete360_grades', JSON.stringify(updated));
-      } catch {}
-    });
+    persistSiteGrades(currentSiteKey, updated);
 
     if (supabase) {
       await (supabase as any).from('material_categories').upsert({
-        id: targetItem.id,
+        id: `${currentSiteKey}_${targetItem.id}`,
+        site_name: currentSiteKey,
         category_type: 'concrete',
         code: targetItem.code,
         name: targetItem.type,
@@ -206,17 +316,13 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can delete concrete grades.');
       return;
     }
-    if (!window.confirm('Are you sure you want to delete this concrete grade?')) return;
+    if (!window.confirm(`Are you sure you want to delete this concrete grade for ${currentSiteKey}?`)) return;
     const updated = concreteGrades.filter(c => c.id !== id);
     setConcreteGrades(updated);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem('concrete360_grades', JSON.stringify(updated));
-      } catch {}
-    });
+    persistSiteGrades(currentSiteKey, updated);
 
     if (supabase) {
-      await (supabase as any).from('material_categories').delete().eq('id', id);
+      await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
       await cloudStorage.pullFromCloud();
     }
   };
@@ -237,22 +343,19 @@ export const MaterialCategory: React.FC = () => {
     if (!rawName.trim()) return;
 
     const newItem = {
-      id: `RM-${rawName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '_')}`,
+      id: `RM-${rawName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '_')}-${currentSiteKey}`,
       name: rawName.trim(),
       ratePerBrass: Number(ratePerBrass)
     };
 
     const updated = [newItem, ...rawMaterials.filter(r => r.id !== newItem.id)];
     setRawMaterials(updated);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
-      } catch {}
-    });
+    persistSiteRawMaterials(currentSiteKey, updated);
 
     if (supabase) {
       await (supabase as any).from('material_categories').upsert({
         id: newItem.id,
+        site_name: currentSiteKey,
         category_type: 'raw',
         code: newItem.id,
         name: newItem.name,
@@ -274,14 +377,10 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can delete raw material stocks.');
       return;
     }
-    if (!window.confirm('Are you sure you want to delete this raw material?')) return;
+    if (!window.confirm(`Are you sure you want to delete this raw material for ${currentSiteKey}?`)) return;
     const updated = rawMaterials.filter(r => r.id !== id);
     setRawMaterials(updated);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem('concrete360_raw_materials', JSON.stringify(updated));
-      } catch {}
-    });
+    persistSiteRawMaterials(currentSiteKey, updated);
 
     if (supabase) {
       await (supabase as any).from('material_categories').delete().eq('id', id);
@@ -299,10 +398,10 @@ export const MaterialCategory: React.FC = () => {
           </div>
           <div>
             <span className="px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
-              MATERIAL &amp; MIX SPECIFICATION CATALOG
+              MATERIAL & MIX SPECIFICATION CATALOG ({currentSiteKey})
             </span>
             <h2 className="text-xl font-black text-white mt-1 tracking-tight">
-              Ready-Mix Concrete Grades &amp; Raw Stock Inventory
+              Ready-Mix Concrete Grades & Raw Stock Inventory
             </h2>
           </div>
         </div>
@@ -405,7 +504,7 @@ export const MaterialCategory: React.FC = () => {
                   </div>
                   <div className="flex justify-between text-slate-300 pt-1 border-t border-[#17253e]">
                     <span className="text-slate-400">Rate per m³:</span>
-                    <strong className="text-blue-400 font-extrabold">₹{grade.ratePerM3.toLocaleString('en-IN')}</strong>
+                    <strong className="text-blue-400 font-extrabold">₹{Number(grade.ratePerM3 || 0).toLocaleString('en-IN')}</strong>
                   </div>
                 </div>
               </div>
@@ -478,7 +577,7 @@ export const MaterialCategory: React.FC = () => {
                   <Layers className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  {editingConcrete ? 'Edit Concrete Grade & Rate' : 'Add New Concrete Grade'}
+                  {editingConcrete ? `Edit Grade Rate (${currentSiteKey})` : `Add Concrete Grade (${currentSiteKey})`}
                 </h3>
               </div>
               <button
@@ -580,7 +679,7 @@ export const MaterialCategory: React.FC = () => {
                   <Package className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Add Raw Material (Per Brass Rate)
+                  Add Raw Material ({currentSiteKey})
                 </h3>
               </div>
               <button
