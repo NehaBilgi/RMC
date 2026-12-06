@@ -69,24 +69,6 @@ interface MaterialCategoryItem {
   price?: number | string;
 }
 
-// Bilgi Buildcon RMC Standard Mix Cards (aligned with Category of Material)
-const DEFAULT_RECIPES: Record<string, any> = {
-  'M10': { rate: 3600, cementKgPerM3: 168, ggbsKgPerM3: 42, waterLitresPerM3: 136, mSandKgPerM3: 1057, agg20mmKgPerM3: 597, agg10mmKgPerM3: 398 },
-  'M15': { rate: 3800, cementKgPerM3: 200, ggbsKgPerM3: 50, waterLitresPerM3: 140, mSandKgPerM3: 1034, agg20mmKgPerM3: 584, agg10mmKgPerM3: 390 },
-  'M20': { rate: 4200, cementKgPerM3: 240, ggbsKgPerM3: 60, waterLitresPerM3: 147, mSandKgPerM3: 1005, agg20mmKgPerM3: 567, agg10mmKgPerM3: 379 },
-  'M25': { rate: 4500, cementKgPerM3: 280, ggbsKgPerM3: 70, waterLitresPerM3: 158, mSandKgPerM3: 973, agg20mmKgPerM3: 550, agg10mmKgPerM3: 366 },
-  'M30': { rate: 4800, cementKgPerM3: 304, ggbsKgPerM3: 76, waterLitresPerM3: 160, mSandKgPerM3: 956, agg20mmKgPerM3: 541, agg10mmKgPerM3: 360 },
-  'M35': { rate: 5200, cementKgPerM3: 320, ggbsKgPerM3: 80, waterLitresPerM3: 160, mSandKgPerM3: 946, agg20mmKgPerM3: 535, agg10mmKgPerM3: 356 },
-  'M40': { rate: 5600, cementKgPerM3: 336, ggbsKgPerM3: 84, waterLitresPerM3: 160, mSandKgPerM3: 936, agg20mmKgPerM3: 529, agg10mmKgPerM3: 352 },
-  'M45': { rate: 6000, cementKgPerM3: 352, ggbsKgPerM3: 88, waterLitresPerM3: 158, mSandKgPerM3: 928, agg20mmKgPerM3: 524, agg10mmKgPerM3: 349 },
-  'M50': { rate: 6500, cementKgPerM3: 368, ggbsKgPerM3: 92, waterLitresPerM3: 156, mSandKgPerM3: 921, agg20mmKgPerM3: 520, agg10mmKgPerM3: 346 },
-  'M55': { rate: 6500 },
-  'M60': { rate: 7000 },
-  'M65': { rate: 7500 },
-  'M70': { rate: 8100 },
-  'M75': { rate: 8800 }
-};
-
 const extractCleanSiteName = (name: string): string => {
   if (!name) return '';
   let clean = String(name).trim();
@@ -346,10 +328,6 @@ export const BillingRMC: React.FC = () => {
 
     const gradeMap = new Map<string, MaterialCategoryItem>();
 
-    Object.entries(DEFAULT_RECIPES).forEach(([code, rec]) => {
-      gradeMap.set(code, { grade: code, name: code, rate: rec.rate });
-    });
-
     for (const k of keys) {
       try {
         const raw = localStorage.getItem(k);
@@ -364,13 +342,13 @@ export const BillingRMC: React.FC = () => {
           const code = extractGradeCode(item);
           if (!code) return;
           const rateVal = extractItemRate(item);
-          const prev = gradeMap.get(code) || { grade: code, name: code };
+          const prev = gradeMap.get(code);
           gradeMap.set(code, {
-            ...prev,
+            ...(prev || {}),
             ...item,
             grade: code,
-            name: item?.name || prev.name || code,
-            rate: rateVal > 0 ? rateVal : (prev.rate ?? DEFAULT_RECIPES[code]?.rate ?? 4500)
+            name: item?.name || prev?.name || code,
+            rate: rateVal > 0 ? rateVal : (prev?.rate ?? 4500)
           });
         });
       } catch {}
@@ -393,7 +371,7 @@ export const BillingRMC: React.FC = () => {
       const r = extractItemRate(found);
       if (r > 0) return r;
     }
-    return DEFAULT_RECIPES[code]?.rate || 4500;
+    return 4500;
   };
 
   const syncUnitRateFromCatalog = (targetGrade?: string) => {
@@ -1758,7 +1736,7 @@ export const BillingRMC: React.FC = () => {
                 >
                   {materialGrades.map((mat, idx) => {
                     const gradeLabel = extractGradeCode(mat) || mat.grade || mat.name || 'M25';
-                    const gradeRate = extractItemRate(mat) || DEFAULT_RECIPES[gradeLabel]?.rate || 4500;
+                    const gradeRate = extractItemRate(mat) || 4500;
                     return (
                       <option key={mat.id || idx} value={gradeLabel}>
                         {gradeLabel} — ₹{gradeRate.toLocaleString('en-IN')}/m³
