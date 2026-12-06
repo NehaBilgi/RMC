@@ -97,7 +97,9 @@ const formatDateDMY = (dateStr: string) => {
   return dateStr;
 };
 
-const parseDateParts = (dateStr?: string): { year: number; month: number; day: number; ms: number } | null => {
+const parseDateParts = (
+  dateStr?: string
+): { year: number; month: number; day: number; ms: number } | null => {
   if (!dateStr) return null;
   const clean = String(dateStr).trim();
 
@@ -200,7 +202,7 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
       const raw = localStorage.getItem(k);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : (parsed?.items || parsed?.materials || []);
+      const list = Array.isArray(parsed) ? parsed : parsed?.items || parsed?.materials || [];
       if (Array.isArray(list)) {
         list.forEach((m: any) => {
           const n = String(m.name || m.materialName || m.id || '').toUpperCase();
@@ -314,7 +316,9 @@ export const OwnerViewPage: React.FC = () => {
           date: String(item.date || ''),
           siteKey: extractCleanSiteName(item.siteKey || siteKey),
           category: (item.category as ExpenseCategoryType) || 'OTHER',
-          title: String(item.title || CATEGORY_LABELS[(item.category as ExpenseCategoryType) || 'OTHER']),
+          title: String(
+            item.title || CATEGORY_LABELS[(item.category as ExpenseCategoryType) || 'OTHER']
+          ),
           amount: Math.max(0, Number(item.amount) || 0),
           paymentMode: item.paymentMode || 'UPI',
           notes: item.notes ? String(item.notes) : '',
@@ -355,9 +359,7 @@ export const OwnerViewPage: React.FC = () => {
     } catch {}
 
     const targetSites =
-      scopeMode === 'ALL_SITES'
-        ? Array.from(allSiteKeys).filter(Boolean)
-        : [currentSiteKey];
+      scopeMode === 'ALL_SITES' ? Array.from(allSiteKeys).filter(Boolean) : [currentSiteKey];
 
     let totalSaleAmount = 0;
     let totalClearedAmount = 0;
@@ -383,9 +385,7 @@ export const OwnerViewPage: React.FC = () => {
       }
     ) => {
       const bucket =
-        breakdownMode === 'MONTH_WISE'
-          ? getMonthBucket(dateStr)
-          : getYearBucket(dateStr);
+        breakdownMode === 'MONTH_WISE' ? getMonthBucket(dateStr) : getYearBucket(dateStr);
 
       const existing = timeBuckets.get(bucket.key) || {
         key: bucket.key,
@@ -422,7 +422,8 @@ export const OwnerViewPage: React.FC = () => {
 
       let customMixes: Record<string, any> = {};
       try {
-        customMixes = JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}') || {};
+        customMixes =
+          JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}') || {};
       } catch {}
 
       let sSale = 0;
@@ -451,10 +452,14 @@ export const OwnerViewPage: React.FC = () => {
             const customMix = customMixes[gradeKey];
 
             const cementPerM3 = customMix ? Number(customMix.cementKg) : qaFallback.cementKg;
-            const ggbsPerM3 = customMix ? Number(customMix.mineralAdmixtureKg) : qaFallback.mineralAdmixtureKg;
+            const ggbsPerM3 = customMix
+              ? Number(customMix.mineralAdmixtureKg)
+              : qaFallback.mineralAdmixtureKg;
 
-            const invCementKg = vol * (Number.isFinite(cementPerM3) ? cementPerM3 : qaFallback.cementKg);
-            const invGgbsKg = vol * (Number.isFinite(ggbsPerM3) ? ggbsPerM3 : qaFallback.mineralAdmixtureKg);
+            const invCementKg =
+              vol * (Number.isFinite(cementPerM3) ? cementPerM3 : qaFallback.cementKg);
+            const invGgbsKg =
+              vol * (Number.isFinite(ggbsPerM3) ? ggbsPerM3 : qaFallback.mineralAdmixtureKg);
             const invCementAmt = Math.round(invCementKg * cementRate);
             const invGgbsAmt = Math.round(invGgbsKg * ggbsRate);
 
@@ -542,14 +547,15 @@ export const OwnerViewPage: React.FC = () => {
     const clearedRounded = Math.round(totalClearedAmount);
     const pendingRounded = Math.round(totalPendingAmount);
     const netProfit = saleRounded - totalExpenses;
-    const profitMarginPct = saleRounded > 0 ? Number(((netProfit / saleRounded) * 100).toFixed(1)) : 0;
+    const profitMarginPct =
+      saleRounded > 0 ? Number(((netProfit / saleRounded) * 100).toFixed(1)) : 0;
 
     const visibleRows: PnlBreakdownRow[] = Array.from(timeBuckets.values())
       .sort((a, b) => b.sortKey - a.sortKey)
       .map(({ sortKey: _sk, ...rest }) => rest);
 
-    const visibleExpenses = [...allManualExpenses].sort((a, b) =>
-      parseComparableDate(b.date) - parseComparableDate(a.date)
+    const visibleExpenses = [...allManualExpenses].sort(
+      (a, b) => parseComparableDate(b.date) - parseComparableDate(a.date)
     );
 
     return {
@@ -725,7 +731,9 @@ export const OwnerViewPage: React.FC = () => {
               </span>
             </span>
           </div>
-          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Owner Profit & Loss Dashboard</h2>
+          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">
+            Owner Profit & Loss Dashboard
+          </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             Total sales, cleared and pending payments, cement & GGBS cost, expenses, and monthly / yearly P&L.
           </p>
@@ -854,7 +862,9 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ALL_SITES')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ALL_SITES'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 All Sites
@@ -863,7 +873,9 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ACTIVE_SITE')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ACTIVE_SITE'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {currentSiteKey}
@@ -933,12 +945,22 @@ export const OwnerViewPage: React.FC = () => {
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
                       <div>
-                        Sale: <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> • Exp:{' '}
-                        <strong className="text-rose-400">₹{row.expenses.toLocaleString('en-IN')}</strong>
+                        Sale:{' '}
+                        <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> •
+                        Exp:{' '}
+                        <strong className="text-rose-400">
+                          ₹{row.expenses.toLocaleString('en-IN')}
+                        </strong>
                       </div>
                       <div>
-                        Cleared: <strong className="text-emerald-400">₹{row.cleared.toLocaleString('en-IN')}</strong> • Pend:{' '}
-                        <strong className="text-amber-400">₹{row.pending.toLocaleString('en-IN')}</strong>
+                        Cleared:{' '}
+                        <strong className="text-emerald-400">
+                          ₹{row.cleared.toLocaleString('en-IN')}
+                        </strong>{' '}
+                        • Pend:{' '}
+                        <strong className="text-amber-400">
+                          ₹{row.pending.toLocaleString('en-IN')}
+                        </strong>
                       </div>
                     </div>
                   </div>
@@ -981,25 +1003,38 @@ export const OwnerViewPage: React.FC = () => {
                 </p>
               </div>
             </div>
-            <span className={`text-sm font-black ${isOverallProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
+            <span
+              className={`text-sm font-black ${
+                isOverallProfit ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {summaryData.netProfit < 0 ? '-' : ''}₹
+              {Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
-              <span className="text-[10px] text-cyan-400 uppercase block font-bold">Cement Amount</span>
+              <span className="text-[10px] text-cyan-400 uppercase block font-bold">
+                Cement Amount
+              </span>
               <strong className="text-base text-white block mt-0.5">
                 ₹{summaryData.cementAmount.toLocaleString('en-IN')}
               </strong>
-              <span className="text-[10px] text-slate-500">{(summaryData.cementKg / 1000).toFixed(2)} MT</span>
+              <span className="text-[10px] text-slate-500">
+                {(summaryData.cementKg / 1000).toFixed(2)} MT
+              </span>
             </div>
             <div className="bg-[#070d1a] border border-[#1b273d] p-3.5 rounded-2xl">
-              <span className="text-[10px] text-purple-400 uppercase block font-bold">GGBS Amount</span>
+              <span className="text-[10px] text-purple-400 uppercase block font-bold">
+                GGBS Amount
+              </span>
               <strong className="text-base text-cyan-300 block mt-0.5">
                 ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
               </strong>
-              <span className="text-[10px] text-slate-500">{(summaryData.ggbsKg / 1000).toFixed(2)} MT</span>
+              <span className="text-[10px] text-slate-500">
+                {(summaryData.ggbsKg / 1000).toFixed(2)} MT
+              </span>
             </div>
           </div>
 
@@ -1008,7 +1043,8 @@ export const OwnerViewPage: React.FC = () => {
               Net {isOverallProfit ? 'Profit' : 'Loss'} ({summaryData.profitMarginPct}% Margin):
             </span>
             <strong className={isOverallProfit ? 'text-emerald-400' : 'text-rose-400'}>
-              {summaryData.netProfit < 0 ? '-' : ''}₹{Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
+              {summaryData.netProfit < 0 ? '-' : ''}₹
+              {Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
             </strong>
           </div>
         </div>
@@ -1040,16 +1076,23 @@ export const OwnerViewPage: React.FC = () => {
           <div className="space-y-2 text-xs">
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
               <span className="text-slate-300 font-bold">Labour Payment</span>
-              <strong className="text-cyan-300">₹{summaryData.labourTotal.toLocaleString('en-IN')}</strong>
+              <strong className="text-cyan-300">
+                ₹{summaryData.labourTotal.toLocaleString('en-IN')}
+              </strong>
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
               <span className="text-slate-300 font-bold">Diesel</span>
-              <strong className="text-amber-300">₹{summaryData.dieselTotal.toLocaleString('en-IN')}</strong>
+              <strong className="text-amber-300">
+                ₹{summaryData.dieselTotal.toLocaleString('en-IN')}
+              </strong>
             </div>
             <div className="flex items-center justify-between p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
               <span className="text-slate-300 font-bold">Haulage / Other</span>
               <strong className="text-rose-400">
-                ₹{(summaryData.combinedHaulageExpense + summaryData.otherManualTotal).toLocaleString('en-IN')}
+                ₹
+                {(
+                  summaryData.combinedHaulageExpense + summaryData.otherManualTotal
+                ).toLocaleString('en-IN')}
               </strong>
             </div>
           </div>
@@ -1105,7 +1148,9 @@ export const OwnerViewPage: React.FC = () => {
               <Wrench className="w-4 h-4 text-rose-400" />
               <span>Added Labour, Diesel & Other Expenses</span>
             </span>
-            <span className="text-[11px] text-slate-400">{summaryData.visibleExpenses.length} Entry(ies)</span>
+            <span className="text-[11px] text-slate-400">
+              {summaryData.visibleExpenses.length} Entry(ies)
+            </span>
           </div>
 
           <div className="overflow-x-auto">
@@ -1123,9 +1168,13 @@ export const OwnerViewPage: React.FC = () => {
               <tbody className="divide-y divide-[#121c2d] text-slate-200">
                 {summaryData.visibleExpenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-3.5 px-5 text-slate-300 font-bold">{formatDateDMY(exp.date)}</td>
+                    <td className="py-3.5 px-5 text-slate-300 font-bold">
+                      {formatDateDMY(exp.date)}
+                    </td>
                     <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
-                    <td className="py-3.5 px-5 text-amber-300">{CATEGORY_LABELS[exp.category]}</td>
+                    <td className="py-3.5 px-5 text-amber-300">
+                      {CATEGORY_LABELS[exp.category]}
+                    </td>
                     <td className="py-3.5 px-5 font-sans font-bold text-white">{exp.title}</td>
                     <td className="py-3.5 px-5 text-right font-extrabold text-rose-400">
                       ₹{exp.amount.toLocaleString('en-IN')}
