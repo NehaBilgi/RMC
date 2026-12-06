@@ -62,16 +62,17 @@ interface MaterialCategoryItem {
   code?: string;
   category?: string;
   description?: string;
-  rate?: number;
-  unitRate?: number;
-  ratePerM3?: number;
-  price?: number;
+  rate?: number | string;
+  unitRate?: number | string;
+  ratePerM3?: number | string;
+  rate_per_m3?: number | string;
+  price?: number | string;
 }
 
-// Bilgi Buildcon RMC Standard Mix Cards (Rev. 2)
+// Bilgi Buildcon RMC Standard Mix Cards (aligned with Category of Material)
 const DEFAULT_RECIPES: Record<string, any> = {
   'M10': { rate: 3600, cementKgPerM3: 168, ggbsKgPerM3: 42, waterLitresPerM3: 136, mSandKgPerM3: 1057, agg20mmKgPerM3: 597, agg10mmKgPerM3: 398 },
-  'M15': { rate: 3900, cementKgPerM3: 200, ggbsKgPerM3: 50, waterLitresPerM3: 140, mSandKgPerM3: 1034, agg20mmKgPerM3: 584, agg10mmKgPerM3: 390 },
+  'M15': { rate: 3800, cementKgPerM3: 200, ggbsKgPerM3: 50, waterLitresPerM3: 140, mSandKgPerM3: 1034, agg20mmKgPerM3: 584, agg10mmKgPerM3: 390 },
   'M20': { rate: 4200, cementKgPerM3: 240, ggbsKgPerM3: 60, waterLitresPerM3: 147, mSandKgPerM3: 1005, agg20mmKgPerM3: 567, agg10mmKgPerM3: 379 },
   'M25': { rate: 4500, cementKgPerM3: 280, ggbsKgPerM3: 70, waterLitresPerM3: 158, mSandKgPerM3: 973, agg20mmKgPerM3: 550, agg10mmKgPerM3: 366 },
   'M30': { rate: 4800, cementKgPerM3: 304, ggbsKgPerM3: 76, waterLitresPerM3: 160, mSandKgPerM3: 956, agg20mmKgPerM3: 541, agg10mmKgPerM3: 360 },
@@ -105,11 +106,43 @@ const extractGradeCode = (raw: any): string => {
   return match ? match[0] : txt.split(/\s+/)[0];
 };
 
+const parseNumericAmount = (rawVal: any): number => {
+  if (typeof rawVal === 'number') {
+    return Number.isFinite(rawVal) && rawVal > 0 ? rawVal : 0;
+  }
+  if (typeof rawVal === 'string') {
+    const cleaned = rawVal.replace(/,/g, '').replace(/[₹]/g, '').trim();
+    const num = Number(cleaned);
+    if (Number.isFinite(num) && num > 0) return num;
+    const match = cleaned.match(/(\d+(?:\.\d+)?)/);
+    if (match) {
+      const parsed = Number(match[1]);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+  }
+  return 0;
+};
+
 const extractItemRate = (item: any): number => {
-  const val = Number(
-    item?.ratePerM3 ?? item?.rate ?? item?.unitRate ?? item?.price ?? 0
-  );
-  return Number.isFinite(val) && val > 0 ? val : 0;
+  const directCandidates = [
+    item?.ratePerM3,
+    item?.rate_per_m3,
+    item?.rate,
+    item?.unitRate,
+    item?.price
+  ];
+  for (const cand of directCandidates) {
+    const num = parseNumericAmount(cand);
+    if (num > 0) return num;
+  }
+
+  const desc = String(item?.description || '');
+  const rateMatch = desc.match(/(?:rate\s*per\s*m³|rate|₹)\s*:?\s*₹?\s*([\d,]+(?:\.\d+)?)/i);
+  if (rateMatch) {
+    return parseNumericAmount(rateMatch[1]);
+  }
+
+  return 0;
 };
 
 const formatDateDDMMYYYY = (dateStr: string) => {
@@ -301,12 +334,10 @@ export const BillingRMC: React.FC = () => {
 
     const gradeMap = new Map<string, MaterialCategoryItem>();
 
-    // Seed standard defaults first
     Object.entries(DEFAULT_RECIPES).forEach(([code, rec]) => {
       gradeMap.set(code, { grade: code, name: code, rate: rec.rate });
     });
 
-    // Override with any catalog items saved in Category of Material
     for (const k of keys) {
       try {
         const raw = localStorage.getItem(k);
@@ -1674,7 +1705,7 @@ export const BillingRMC: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-slate-300 font-bold uppercase tracking-wider">Concrete Mix Grade (From Report)</label>
-                  <span className="text-[10px] text-cyan-400 font-bold">From Material Catalog</span>
+                  <span className="text-[10px] text-cyan-400 font-bold">From Category of Material</span>
                 </div>
                 <select
                   value={mixGrade}
@@ -1746,7 +1777,7 @@ export const BillingRMC: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-slate-300 font-bold uppercase tracking-wider">Unit Rate (₹ / m³)</label>
-                    <span className="text-[10px] text-amber-400">From Grade Catalog</span>
+                    <span className="text-[10px] text-amber-400">From Category of Material</span>
                   </div>
                   <input
                     type="number"
