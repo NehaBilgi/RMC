@@ -1364,9 +1364,49 @@ export const VoucherPage: React.FC = () => {
     };
   }, [currentSiteKey, directionFilter, viewCategoryFilter, fromDate, toDate, refreshTick]);
 
+  const getCompanyProfileForVoucherPrint = (): Record<string, any> => {
+    let compProfile: Record<string, any> = {
+      name: 'BILGI BUILDCON RMC',
+      unitSubtitle: 'Unit of M/S MOHAMMED JAFAR BASHEER AHMED BILGI',
+      plantMake: 'CONMAT BATCHING PLANT (0.75 m³)',
+      gstin: '29ABWFM2721J1ZA',
+      address: 'SY NO 118/13 AINAPUR GRAM BURNAPUR ROAD, VIJAYAPURA-586104',
+      division: 'Commercial Ready-Mix Concrete Batching & Supply Division',
+      phonePrimary: '9931175133',
+      phoneSecondary: '9591055133',
+    };
+
+    try {
+      const savedProf = localStorage.getItem('concrete360_company_profile');
+      if (savedProf) {
+        const parsedP = JSON.parse(savedProf);
+        compProfile = {
+          ...compProfile,
+          ...parsedP,
+          name: parsedP.name || compProfile.name,
+          unitSubtitle: parsedP.unitSubtitle ?? compProfile.unitSubtitle,
+          plantMake: parsedP.plantMake ?? compProfile.plantMake,
+          gstin: parsedP.gstin ?? compProfile.gstin,
+          address: parsedP.address ?? compProfile.address,
+          division: parsedP.division ?? compProfile.division,
+          phonePrimary: parsedP.phonePrimary ?? parsedP.phone_primary ?? compProfile.phonePrimary,
+          phoneSecondary: parsedP.phoneSecondary ?? parsedP.phone_secondary ?? compProfile.phoneSecondary,
+        };
+      }
+    } catch {}
+
+    return compProfile;
+  };
+
   const handlePrintVouchers = () => {
     const win = window.open('', '_blank');
     if (!win) return;
+
+    const compProfile = getCompanyProfileForVoucherPrint();
+    const contacts = [compProfile.phonePrimary, compProfile.phoneSecondary]
+      .map((n) => String(n || '').trim())
+      .filter(Boolean)
+      .join(' / ');
 
     const rowsHtml = voucherSummary.filteredRows
       .map(
@@ -1376,7 +1416,6 @@ export const VoucherPage: React.FC = () => {
             <td><strong>${v.voucherNo}</strong></td>
             <td>${formatDateDMY(v.date)}</td>
             <td>${v.siteKey}</td>
-            <td>${v.direction === 'RECEIVED' ? 'Payment Received' : 'Payment Given'}</td>
             <td>${VOUCHER_CATEGORY_LABELS[v.category]}</td>
             <td><strong>${v.partyName}</strong>${v.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${v.notes}</span>` : ''}</td>
             <td class="right"><strong>₹${v.amount.toLocaleString('en-IN')}</strong></td>
@@ -1388,20 +1427,31 @@ export const VoucherPage: React.FC = () => {
     win.document.write(`
       <html>
         <head>
-          <title>Voucher Register (All Sites) - BILGI BUILDCON RMC</title>
+          <title>Payment Vouchers - ${compProfile.name}</title>
           <style>
             @page { size: A4; margin: 12mm; }
             body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
+            .header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
             h1 { margin: 0; font-size: 17px; font-weight: 900; }
-            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+            .sub { font-size: 10.5px; color: #1e293b; margin-top: 2px; }
+            .meta { font-size: 9px; color: #475569; margin-top: 3px; line-height: 1.35; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
             th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
             td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
             .right { text-align: right; }
           </style>
         </head>
         <body>
-          <h1>BILGI BUILDCON RMC — PAYMENT VOUCHER REGISTER (ALL SITES)</h1>
-          <div>Received: ₹${voucherSummary.totalReceived.toLocaleString('en-IN')} (Rented Vehicle: ₹${voucherSummary.rentedReceived.toLocaleString('en-IN')}) | Given: ₹${voucherSummary.totalGiven.toLocaleString('en-IN')} (Staff: ₹${voucherSummary.staffGiven.toLocaleString('en-IN')}, Diesel: ₹${voucherSummary.dieselGiven.toLocaleString('en-IN')}, Other: ₹${voucherSummary.otherGiven.toLocaleString('en-IN')}) | Net: ₹${voucherSummary.netBalance.toLocaleString('en-IN')}</div>
+          <div class="header">
+            <h1>${compProfile.name}</h1>
+            ${compProfile.unitSubtitle ? `<div class="sub">${compProfile.unitSubtitle}</div>` : ''}
+            <div class="meta">
+              ${[compProfile.division, compProfile.plantMake].filter(Boolean).join(' • ')}<br/>
+              ${compProfile.address ? `Address: ${compProfile.address}` : ''}
+              ${compProfile.gstin ? ` | GSTIN: <strong>${compProfile.gstin}</strong>` : ''}
+              ${contacts ? ` | Contact: <strong>${contacts}</strong>` : ''}
+            </div>
+          </div>
           <table>
             <thead>
               <tr>
@@ -1409,13 +1459,12 @@ export const VoucherPage: React.FC = () => {
                 <th>Voucher No</th>
                 <th>Date</th>
                 <th>Site</th>
-                <th>Type</th>
                 <th>Category</th>
                 <th>Party / Details</th>
                 <th class="right">Amount (₹)</th>
               </tr>
             </thead>
-            <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
+            <tbody>${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:12px;">No vouchers found.</td></tr>'}</tbody>
           </table>
           <script>window.print();</script>
         </body>
