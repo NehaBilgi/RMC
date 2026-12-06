@@ -1751,10 +1751,9 @@ export const BillingRMC: React.FC = () => {
                   >
                     {materialGrades.map((mat, idx) => {
                       const gradeLabel = extractGradeCode(mat) || mat.grade || mat.name || 'M25';
-                      const gradeRate = extractItemRate(mat) || 4500;
                       return (
                         <option key={mat.id || idx} value={gradeLabel}>
-                          {gradeLabel} — ₹{gradeRate.toLocaleString('en-IN')}/m³
+                          {gradeLabel}
                         </option>
                       );
                     })}
