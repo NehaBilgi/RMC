@@ -293,6 +293,7 @@ export const OwnerViewPage: React.FC = () => {
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
+    window.addEventListener('concrete360_trips_updated', handleSync);
     window.addEventListener('concrete360_silo_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
@@ -300,6 +301,7 @@ export const OwnerViewPage: React.FC = () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
+      window.removeEventListener('concrete360_trips_updated', handleSync);
       window.removeEventListener('concrete360_silo_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
@@ -363,6 +365,45 @@ export const OwnerViewPage: React.FC = () => {
     return [];
   };
 
+  const readHaulageTripsForSite = (siteKey: string): Array<{ date: string; amount: number }> => {
+    const cleanSite = extractCleanSiteName(siteKey);
+    try {
+      const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+
+      return parsed
+        .filter(
+          (t: any) => extractCleanSiteName(t?.siteName || t?.site_name || cleanSite) === cleanSite
+        )
+        .map((t: any) => {
+          const dateStr = String(t?.tripDate || t?.trip_date || t?.date || '');
+          const tripsCount = Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0;
+          const brass = Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0;
+          const rate = Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0;
+          const explicitTotal = Number(t?.totalAmount ?? t?.total_amount);
+          const isDailyOrMix =
+            String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN') ||
+            String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
+            String(t?.id || '').startsWith('DAY-');
+
+          const computed =
+            Number.isFinite(explicitTotal) && explicitTotal > 0
+              ? explicitTotal
+              : isDailyOrMix
+                ? brass * rate
+                : tripsCount * brass * rate;
+
+          return {
+            date: dateStr,
+            amount: Math.max(0, Math.round(computed || 0)),
+          };
+        });
+    } catch {}
+    return [];
+  };
+
   const writeExpensesForSite = (siteKey: string, list: OwnerExpenseItem[]) => {
     const cleanSite = extractCleanSiteName(siteKey);
     cloudStorage.runWithoutCloudQueue(() => {
@@ -378,6 +419,7 @@ export const OwnerViewPage: React.FC = () => {
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
+    const haulagePrefix = 'concrete360_site_haulage_trips_';
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -389,6 +431,8 @@ export const OwnerViewPage: React.FC = () => {
           allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
         } else if (key.startsWith(voucherPrefix)) {
           allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+        } else if (key.startsWith(haulagePrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
         }
       }
     } catch {}
@@ -400,6 +444,7 @@ export const OwnerViewPage: React.FC = () => {
     let totalClearedAmount = 0;
     let totalPendingAmount = 0;
     let vehicleRentTotal = 0;
+    let haulageTripTotal = 0;
     let totalCementKg = 0;
     let totalGgbsKg = 0;
     let cementAmount = 0;
@@ -530,6 +575,16 @@ export const OwnerViewPage: React.FC = () => {
         });
       });
 
+      const siteHaulageTrips = readHaulageTripsForSite(sKey).filter((tr) =>
+        isWithinDateFilter(tr.date, fromDate, toDate)
+      );
+      siteHaulageTrips.forEach((tr) => {
+        haulageTripTotal += tr.amount;
+        addToTimeBucket(tr.date, {
+          expenses: tr.amount,
+        });
+      });
+
       const sCementAmt = Math.round(sCementKg * cementRate);
       const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
 
@@ -548,14 +603,15 @@ export const OwnerViewPage: React.FC = () => {
     const dieselTotal = allManualExpenses
       .filter((e) => e.category === 'DIESEL')
       .reduce((sum, e) => sum + e.amount, 0);
-    const materialTotal = allManualExpenses
-      .filter(
-        (e) =>
-          e.category === 'HAULAGE_MATERIAL' ||
-          e.category === 'MAINTENANCE' ||
-          e.category === 'OTHER'
-      )
-      .reduce((sum, e) => sum + e.amount, 0);
+    const materialTotal =
+      allManualExpenses
+        .filter(
+          (e) =>
+            e.category === 'HAULAGE_MATERIAL' ||
+            e.category === 'MAINTENANCE' ||
+            e.category === 'OTHER'
+        )
+        .reduce((sum, e) => sum + e.amount, 0) + haulageTripTotal;
 
     const totalExpenses = Math.round(
       labourTotal + dieselTotal + vehicleRentTotal + materialTotal + cementAmount + ggbsAmount
@@ -894,7 +950,7 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.materialTotal.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Material & Other Expenses
+            Haulage Trips & Material Expenses
           </span>
         </div>
 
@@ -944,7 +1000,9 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ALL_SITES')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ALL_SITES'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 All Sites
@@ -953,7 +1011,9 @@ export const OwnerViewPage: React.FC = () => {
                 type="button"
                 onClick={() => setScopeMode('ACTIVE_SITE')}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                  scopeMode === 'ACTIVE_SITE'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {currentSiteKey}
@@ -1023,12 +1083,22 @@ export const OwnerViewPage: React.FC = () => {
                     </div>
                     <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
                       <div>
-                        Sale: <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> • Exp:{' '}
-                        <strong className="text-rose-400">₹{row.expenses.toLocaleString('en-IN')}</strong>
+                        Sale:{' '}
+                        <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> •
+                        Exp:{' '}
+                        <strong className="text-rose-400">
+                          ₹{row.expenses.toLocaleString('en-IN')}
+                        </strong>
                       </div>
                       <div>
-                        Cleared: <strong className="text-emerald-400">₹{row.cleared.toLocaleString('en-IN')}</strong> • Pend:{' '}
-                        <strong className="text-amber-400">₹{row.pending.toLocaleString('en-IN')}</strong>
+                        Cleared:{' '}
+                        <strong className="text-emerald-400">
+                          ₹{row.cleared.toLocaleString('en-IN')}
+                        </strong>{' '}
+                        • Pend:{' '}
+                        <strong className="text-amber-400">
+                          ₹{row.pending.toLocaleString('en-IN')}
+                        </strong>
                       </div>
                     </div>
                   </div>
@@ -1093,7 +1163,9 @@ export const OwnerViewPage: React.FC = () => {
               <Wrench className="w-4 h-4 text-rose-400" />
               <span>Added Labour, Diesel & Other Expenses</span>
             </span>
-            <span className="text-[11px] text-slate-400">{summaryData.visibleExpenses.length} Entry(ies)</span>
+            <span className="text-[11px] text-slate-400">
+              {summaryData.visibleExpenses.length} Entry(ies)
+            </span>
           </div>
 
           <div className="overflow-x-auto">
@@ -1111,9 +1183,13 @@ export const OwnerViewPage: React.FC = () => {
               <tbody className="divide-y divide-[#121c2d] text-slate-200">
                 {summaryData.visibleExpenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-3.5 px-5 text-slate-300 font-bold">{formatDateDMY(exp.date)}</td>
+                    <td className="py-3.5 px-5 text-slate-300 font-bold">
+                      {formatDateDMY(exp.date)}
+                    </td>
                     <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
-                    <td className="py-3.5 px-5 text-amber-300">{CATEGORY_LABELS[exp.category]}</td>
+                    <td className="py-3.5 px-5 text-amber-300">
+                      {CATEGORY_LABELS[exp.category]}
+                    </td>
                     <td className="py-3.5 px-5 font-sans font-bold text-white">{exp.title}</td>
                     <td className="py-3.5 px-5 text-right font-extrabold text-rose-400">
                       ₹{exp.amount.toLocaleString('en-IN')}
