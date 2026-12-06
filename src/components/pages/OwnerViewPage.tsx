@@ -18,16 +18,9 @@ import {
   Fuel,
   Users,
   Truck,
-  Package,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
-import {
-  computeDailyBrassTripsForSite,
-  readManualHaulageTrips,
-  extractCleanHaulageSiteName,
-  normalizeHaulageIsoDate,
-} from './MaterialHaulageTripsModule';
 
 export type ExpenseCategoryType =
   | 'LABOUR_PAYMENT'
@@ -81,6 +74,31 @@ const BREAKDOWN_LABELS: Record<PnlBreakdownMode, string> = {
 
 const DEFAULT_CEMENT_RATE_PER_KG = 6.8;
 const DEFAULT_GGBS_RATE_PER_KG = 4.2;
+const M3_PER_BRASS = 2.83168;
+const KG_PER_BRASS = 1600 * M3_PER_BRASS;
+
+const extractCleanSiteName = (name: string): string => {
+  if (!name) return 'BILGI';
+  let clean = String(name).trim();
+  if (clean.includes('(')) {
+    clean = clean.split('(')[0].trim();
+  }
+  return clean.toUpperCase();
+};
+
+const normalizeIsoDate = (raw?: string): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return s;
+};
 
 const formatDateDMY = (dateStr: string) => {
   if (!dateStr) return '';
@@ -189,7 +207,7 @@ const resolveInvoicePayment = (
 };
 
 const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsRate: number } => {
-  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  const cleanSite = extractCleanSiteName(siteKey);
   let cementRate = DEFAULT_CEMENT_RATE_PER_KG;
   let ggbsRate = DEFAULT_GGBS_RATE_PER_KG;
 
@@ -245,6 +263,34 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
   return { cementRate, ggbsRate };
 };
 
+const computeSiteHaulageTripCost = (siteKey: string, fromStr: string, toStr: string): number => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  try {
+    const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return 0;
+
+    return parsed
+      .filter(
+        (t: any) => extractCleanSiteName(t?.siteName || t?.site_name || cleanSite) === cleanSite
+      )
+      .filter((t: any) => isWithinDateFilter(t?.tripDate || t?.trip_date || t?.date, fromStr, toStr))
+      .reduce((sum: number, t: any) => {
+        const tripsCount = Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0;
+        const brass = Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0;
+        const rate = Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0;
+        const isAggregated =
+          String(t?.id || '').startsWith('DAY-') ||
+          String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
+          String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN');
+        const amt = isAggregated ? brass * rate : tripsCount * brass * rate;
+        return sum + Math.round(amt || 0);
+      }, 0);
+  } catch {}
+  return 0;
+};
+
 export const OwnerViewPage: React.FC = () => {
   const getActiveSiteKey = () => {
     try {
@@ -253,14 +299,14 @@ export const OwnerViewPage: React.FC = () => {
         try {
           const parsed = JSON.parse(activeRaw);
           if (parsed.name || parsed.siteName || parsed.id) {
-            return extractCleanHaulageSiteName(parsed.name || parsed.siteName || parsed.id);
+            return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
           }
         } catch {
-          return extractCleanHaulageSiteName(activeRaw);
+          return extractCleanSiteName(activeRaw);
         }
       }
       const selected = sessionStorage.getItem('concrete360_selected_site');
-      if (selected) return extractCleanHaulageSiteName(selected);
+      if (selected) return extractCleanSiteName(selected);
     } catch {}
     return 'BILGI';
   };
@@ -311,7 +357,7 @@ export const OwnerViewPage: React.FC = () => {
   }, []);
 
   const readExpensesForSite = (siteKey: string): OwnerExpenseItem[] => {
-    const cleanSite = extractCleanHaulageSiteName(siteKey);
+    const cleanSite = extractCleanSiteName(siteKey);
     try {
       const raw = localStorage.getItem(`concrete360_owner_expenses_${cleanSite}`);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -319,7 +365,7 @@ export const OwnerViewPage: React.FC = () => {
         return parsed.map((item: any, idx: number) => ({
           id: String(item.id || `EXP-${cleanSite}-${idx}`),
           date: String(item.date || ''),
-          siteKey: extractCleanHaulageSiteName(item.siteKey || cleanSite),
+          siteKey: extractCleanSiteName(item.siteKey || cleanSite),
           category: (item.category as ExpenseCategoryType) || 'OTHER',
           title: String(
             item.title || CATEGORY_LABELS[(item.category as ExpenseCategoryType) || 'OTHER']
@@ -334,7 +380,7 @@ export const OwnerViewPage: React.FC = () => {
   };
 
   const readVoucherExpensesForSite = (siteKey: string): OwnerExpenseItem[] => {
-    const cleanSite = extractCleanHaulageSiteName(siteKey);
+    const cleanSite = extractCleanSiteName(siteKey);
     try {
       const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -356,7 +402,7 @@ export const OwnerViewPage: React.FC = () => {
           return {
             id: String(v?.id || `VCH-EXP-${cleanSite}-${idx}`),
             date: String(v?.date || ''),
-            siteKey: extractCleanHaulageSiteName(v?.siteKey || cleanSite),
+            siteKey: extractCleanSiteName(v?.siteKey || cleanSite),
             category: mappedCat,
             title: String(v?.partyName || CATEGORY_LABELS[mappedCat]),
             amount: Math.max(0, Number(v?.amount) || 0),
@@ -369,7 +415,7 @@ export const OwnerViewPage: React.FC = () => {
   };
 
   const writeExpensesForSite = (siteKey: string, list: OwnerExpenseItem[]) => {
-    const cleanSite = extractCleanHaulageSiteName(siteKey);
+    const cleanSite = extractCleanSiteName(siteKey);
     cloudStorage.runWithoutCloudQueue(() => {
       try {
         localStorage.setItem(`concrete360_owner_expenses_${cleanSite}`, JSON.stringify(list));
@@ -383,20 +429,17 @@ export const OwnerViewPage: React.FC = () => {
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
-    const haulagePrefix = 'concrete360_site_haulage_trips_';
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key) continue;
         if (key.startsWith(invoicePrefix)) {
-          allSiteKeys.add(extractCleanHaulageSiteName(key.slice(invoicePrefix.length)));
+          allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
         } else if (key.startsWith(expensePrefix)) {
-          allSiteKeys.add(extractCleanHaulageSiteName(key.slice(expensePrefix.length)));
+          allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
         } else if (key.startsWith(voucherPrefix)) {
-          allSiteKeys.add(extractCleanHaulageSiteName(key.slice(voucherPrefix.length)));
-        } else if (key.startsWith(haulagePrefix)) {
-          allSiteKeys.add(extractCleanHaulageSiteName(key.slice(haulagePrefix.length)));
+          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
         }
       }
     } catch {}
@@ -408,8 +451,7 @@ export const OwnerViewPage: React.FC = () => {
     let totalClearedAmount = 0;
     let totalPendingAmount = 0;
     const vehicleRentTotal = 0;
-    let materialTripTotal = 0;
-    let totalTripBrass = 0;
+    let haulageTotal = 0;
     let totalCementKg = 0;
     let totalGgbsKg = 0;
     let cementAmount = 0;
@@ -457,7 +499,7 @@ export const OwnerViewPage: React.FC = () => {
     };
 
     targetSites.forEach((sKey) => {
-      const cleanSite = extractCleanHaulageSiteName(sKey);
+      const cleanSite = extractCleanSiteName(sKey);
       const { cementRate, ggbsRate } = resolveCementAndGgbsRates(cleanSite);
 
       let paymentMap: Record<string, PaymentRecord> = {};
@@ -491,7 +533,7 @@ export const OwnerViewPage: React.FC = () => {
             const mixForDate = resolveSiteMixForDate(
               cleanSite,
               gradeKey,
-              normalizeHaulageIsoDate(inv.date)
+              normalizeIsoDate(inv.date)
             );
 
             const cementPerM3 = Number(mixForDate?.cementKg ?? qaFallback.cementKg);
@@ -539,21 +581,7 @@ export const OwnerViewPage: React.FC = () => {
         });
       });
 
-      const siteTrips = computeDailyBrassTripsForSite(
-        cleanSite,
-        readManualHaulageTrips(cleanSite)
-      ).filter((tr) => isWithinDateFilter(tr.tripDate, fromDate, toDate));
-
-      siteTrips.forEach((tr) => {
-        const brassVal = Number(tr.brassPerTrip) || 0;
-        const rateVal = Number(tr.ratePerBrass) || 0;
-        const tripAmt = Math.round(brassVal * rateVal);
-        totalTripBrass += brassVal;
-        materialTripTotal += tripAmt;
-        addToTimeBucket(tr.tripDate, {
-          expenses: tripAmt,
-        });
-      });
+      haulageTotal += computeSiteHaulageTripCost(cleanSite, fromDate, toDate);
 
       const sCementAmt = Math.round(sCementKg * cementRate);
       const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
@@ -573,7 +601,7 @@ export const OwnerViewPage: React.FC = () => {
     const dieselTotal = allManualExpenses
       .filter((e) => e.category === 'DIESEL')
       .reduce((sum, e) => sum + e.amount, 0);
-    const otherManualExpensesTotal = allManualExpenses
+    const otherExpensesTotal = allManualExpenses
       .filter(
         (e) =>
           e.category === 'HAULAGE_MATERIAL' ||
@@ -582,15 +610,12 @@ export const OwnerViewPage: React.FC = () => {
       )
       .reduce((sum, e) => sum + e.amount, 0);
 
-    // Material comes strictly from trips; total expenses include all operating/material costs
-    const materialTotal = Math.round(materialTripTotal);
-
     const totalExpenses = Math.round(
       labourTotal +
         dieselTotal +
         vehicleRentTotal +
-        materialTotal +
-        otherManualExpensesTotal +
+        otherExpensesTotal +
+        haulageTotal +
         cementAmount +
         ggbsAmount
     );
@@ -617,8 +642,6 @@ export const OwnerViewPage: React.FC = () => {
       totalExpenses,
       labourTotal: Math.round(labourTotal),
       dieselTotal: Math.round(dieselTotal),
-      materialTotal,
-      totalTripBrass: Number(totalTripBrass.toFixed(2)),
       vehicleRentTotal: Math.round(vehicleRentTotal),
       cementKg: Math.round(totalCementKg),
       ggbsKg: Math.round(totalGgbsKg),
@@ -673,7 +696,7 @@ export const OwnerViewPage: React.FC = () => {
     if (!window.confirm(`Delete "${item.title}" (₹${item.amount.toLocaleString('en-IN')})?`)) {
       return;
     }
-    const targetSite = extractCleanHaulageSiteName(item.siteKey || currentSiteKey);
+    const targetSite = extractCleanSiteName(item.siteKey || currentSiteKey);
     const currentList = readExpensesForSite(targetSite);
     const nextList = currentList.filter((row) => row.id !== item.id);
     writeExpensesForSite(targetSite, nextList);
@@ -851,13 +874,13 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.totalExpenses.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Cement, GGBS, Labour & Material
+            Cement, GGBS, Labour & Expenses
           </span>
         </div>
       </div>
 
-      {/* Separate Cost Cards: Cement, GGBS, Labour Payment, Diesel, Material, Vehicle Rent */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-mono">
+      {/* Cost Breakdown Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
@@ -918,22 +941,7 @@ export const OwnerViewPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Material
-            </span>
-            <Package className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-black text-emerald-400 mt-2">
-            ₹{summaryData.materialTotal.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            {summaryData.totalTripBrass.toFixed(2)} Brass (Haulage Trips Only)
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl sm:col-span-2 lg:col-span-4">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
               Vehicle Rent
