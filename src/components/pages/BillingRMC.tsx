@@ -363,13 +363,28 @@ export const BillingRMC: React.FC = () => {
     return list;
   };
 
+  const gradeRatesByCode = useMemo(() => {
+    const map: Record<string, number> = {};
+    materialGrades.forEach(item => {
+      const code = extractGradeCode(item);
+      const r = extractItemRate(item);
+      if (code && r > 0) {
+        map[code] = r;
+      }
+    });
+    return map;
+  }, [materialGrades]);
+
   const fetchRateForGrade = (gradeStr: string, catalogList?: MaterialCategoryItem[]) => {
     const code = extractGradeCode({ grade: gradeStr }) || 'M25';
-    const sourceList = catalogList && catalogList.length > 0 ? catalogList : materialGrades;
-    const found = sourceList.find(m => extractGradeCode(m) === code);
-    if (found) {
-      const r = extractItemRate(found);
-      if (r > 0) return r;
+    if (catalogList && catalogList.length > 0) {
+      const found = catalogList.find(m => extractGradeCode(m) === code);
+      if (found) {
+        const r = extractItemRate(found);
+        if (r > 0) return r;
+      }
+    } else if (gradeRatesByCode[code] > 0) {
+      return gradeRatesByCode[code];
     }
     return 4500;
   };
