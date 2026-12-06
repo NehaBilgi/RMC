@@ -59,6 +59,12 @@ interface ReceivedLineDraft {
   amount: string;
 }
 
+interface StaffLineDraft {
+  id: string;
+  workerName: string;
+  amount: string;
+}
+
 const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
   CLIENT_PAYMENT: 'Payment Received (Client)',
   STAFF_LABOUR: 'Staff / Labour Payment',
@@ -74,6 +80,34 @@ const extractCleanSiteName = (name: string): string => {
     clean = clean.split('(')[0].trim();
   }
   return clean.toUpperCase();
+};
+
+const getSavedWorkersStorageKey = (siteKey: string): string =>
+  `concrete360_saved_workers_${extractCleanSiteName(siteKey)}`;
+
+const loadSavedWorkers = (siteKey: string): string[] => {
+  try {
+    const raw = localStorage.getItem(getSavedWorkersStorageKey(siteKey));
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return Array.from(
+        new Set(parsed.map((n: any) => String(n || '').trim()).filter(Boolean))
+      );
+    }
+  } catch {}
+  return [];
+};
+
+const persistSavedWorkers = (siteKey: string, names: string[]): string[] => {
+  const cleaned = Array.from(
+    new Set(names.map((n) => String(n || '').trim()).filter(Boolean))
+  );
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(getSavedWorkersStorageKey(siteKey), JSON.stringify(cleaned));
+    } catch {}
+  });
+  return cleaned;
 };
 
 const formatDateDMY = (dateStr: string) => {
@@ -293,13 +327,27 @@ export const VoucherPage: React.FC = () => {
   const [receivedRows, setReceivedRows] = useState<ReceivedLineDraft[]>([
     { id: 'ROW-1', partyName: '', amount: '' },
   ]);
+  const [staffRows, setStaffRows] = useState<StaffLineDraft[]>([
+    { id: 'STF-1', workerName: '', amount: '' },
+  ]);
+  const [savedWorkers, setSavedWorkers] = useState<string[]>(() =>
+    loadSavedWorkers(getActiveSiteKey())
+  );
+  const [editingWorkerIdx, setEditingWorkerIdx] = useState<number | null>(null);
+  const [editingWorkerDraft, setEditingWorkerDraft] = useState<string>('');
   const [vRefNo, setVRefNo] = useState<string>('');
   const [vNotes, setVNotes] = useState<string>('');
 
   useEffect(() => {
+    setSavedWorkers(loadSavedWorkers(currentSiteKey));
+  }, [currentSiteKey, refreshTick]);
+
+  useEffect(() => {
     void cloudStorage.pullFromCloud();
     const handleSync = () => {
-      setCurrentSiteKey(getActiveSiteKey());
+      const nextSite = getActiveSiteKey();
+      setCurrentSiteKey(nextSite);
+      setSavedWorkers(loadSavedWorkers(nextSite));
       setRefreshTick((t) => t + 1);
     };
     window.addEventListener('concrete360_site_switched', handleSync);
@@ -367,6 +415,68 @@ export const VoucherPage: React.FC = () => {
     setReceivedRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
   };
 
+  const handleAddStaffRow = () => {
+    setStaffRows((prev) => [
+      ...prev,
+      {
+        id: `STF-${Date.now()}-${prev.length + 1}`,
+        workerName: '',
+        amount: '',
+      },
+    ]);
+  };
+
+  const handleRemoveStaffRow = (rowId: string) => {
+    setStaffRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
+  };
+
+  const handleSaveWorkerName = (nameToSave: string) => {
+    const trimmed = String(nameToSave || '').trim();
+    if (!trimmed) return;
+    const nextList = persistSavedWorkers(currentSiteKey, [...savedWorkers, trimmed]);
+    setSavedWorkers(nextList);
+  };
+
+  const handleStartEditSavedWorker = (idx: number) => {
+    setEditingWorkerIdx(idx);
+    setEditingWorkerDraft(savedWorkers[idx] || '');
+  };
+
+  const handleCommitEditSavedWorker = (idx: number) => {
+    const trimmed = String(editingWorkerDraft || '').trim();
+    const oldName = savedWorkers[idx];
+    if (!trimmed) {
+      handleDeleteSavedWorker(idx);
+      return;
+    }
+    const nextList = persistSavedWorkers(
+      currentSiteKey,
+      savedWorkers.map((item, i) => (i === idx ? trimmed : item))
+    );
+    setSavedWorkers(nextList);
+    setStaffRows((prev) =>
+      prev.map((r) => (r.workerName === oldName ? { ...r, workerName: trimmed } : r))
+    );
+    setEditingWorkerIdx(null);
+    setEditingWorkerDraft('');
+  };
+
+  const handleDeleteSavedWorker = (idx: number) => {
+    const removedName = savedWorkers[idx];
+    const nextList = persistSavedWorkers(
+      currentSiteKey,
+      savedWorkers.filter((_, i) => i !== idx)
+    );
+    setSavedWorkers(nextList);
+    if (editingWorkerIdx === idx) {
+      setEditingWorkerIdx(null);
+      setEditingWorkerDraft('');
+    }
+    setStaffRows((prev) =>
+      prev.map((r) => (r.workerName === removedName ? { ...r, workerName: '' } : r))
+    );
+  };
+
   const computedReceivedTotal = useMemo(
     () =>
       receivedRows.reduce((sum, r) => {
@@ -374,6 +484,15 @@ export const VoucherPage: React.FC = () => {
         return sum + (Number.isFinite(n) && n > 0 ? n : 0);
       }, 0),
     [receivedRows]
+  );
+
+  const computedStaffTotal = useMemo(
+    () =>
+      staffRows.reduce((sum, r) => {
+        const n = Number(r.amount);
+        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+      }, 0),
+    [staffRows]
   );
 
   const writeVouchersForSite = (siteKey: string, list: VoucherEntry[]) => {
@@ -425,6 +544,8 @@ export const VoucherPage: React.FC = () => {
   ) => {
     setEditingVoucherId(null);
     setEditingVoucherSiteKey(null);
+    setEditingWorkerIdx(null);
+    setEditingWorkerDraft('');
     setVDirection(direction);
     setVCategory(
       presetCategory || (direction === 'RECEIVED' ? 'CLIENT_PAYMENT' : 'STAFF_LABOUR')
@@ -433,6 +554,7 @@ export const VoucherPage: React.FC = () => {
     setVRefNo('');
     setVNotes('');
     setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: '', amount: '' }]);
+    setStaffRows([{ id: `STF-${Date.now()}`, workerName: '', amount: '' }]);
     setVPartyName('');
     setVAmount('');
     setIsModalOpen(true);
@@ -441,6 +563,8 @@ export const VoucherPage: React.FC = () => {
   const openEditVoucherModal = (entry: VoucherEntry) => {
     setEditingVoucherId(entry.id);
     setEditingVoucherSiteKey(extractCleanSiteName(entry.siteKey || currentSiteKey));
+    setEditingWorkerIdx(null);
+    setEditingWorkerDraft('');
     setVDirection(entry.direction);
     setVCategory(entry.category);
     setVDate(entry.date || new Date().toISOString().split('T')[0]);
@@ -454,11 +578,25 @@ export const VoucherPage: React.FC = () => {
           amount: String(a.amount),
         }))
       );
+      setStaffRows(
+        entry.allocations.map((a, idx) => ({
+          id: a.id || `STF-${idx}`,
+          workerName: a.partyName,
+          amount: String(a.amount),
+        }))
+      );
     } else {
       setReceivedRows([
         {
           id: `ROW-${Date.now()}`,
           partyName: entry.partyName,
+          amount: String(entry.amount),
+        },
+      ]);
+      setStaffRows([
+        {
+          id: `STF-${Date.now()}`,
+          workerName: entry.partyName,
           amount: String(entry.amount),
         },
       ]);
@@ -538,6 +676,65 @@ export const VoucherPage: React.FC = () => {
 
         writeVouchersForSite(sKey, [record, ...siteList]);
       });
+
+      setIsModalOpen(false);
+      setEditingVoucherId(null);
+      setEditingVoucherSiteKey(null);
+      return;
+    }
+
+    if (vCategory === 'STAFF_LABOUR') {
+      const validStaffLines = staffRows
+        .map((r) => ({
+          id: r.id,
+          workerName: r.workerName.trim(),
+          amount: Math.max(0, Number(r.amount) || 0),
+        }))
+        .filter((r) => r.workerName && r.amount > 0);
+
+      if (validStaffLines.length === 0) return;
+
+      const nextWorkers = persistSavedWorkers(currentSiteKey, [
+        ...savedWorkers,
+        ...validStaffLines.map((w) => w.workerName),
+      ]);
+      setSavedWorkers(nextWorkers);
+
+      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+      const currentList = readVouchersForSite(targetSite);
+      const existingItem = editingVoucherId
+        ? currentList.find((row) => row.id === editingVoucherId)
+        : undefined;
+
+      const voucherId = editingVoucherId || `VCH-${Date.now()}`;
+      const totalStaffAmt = validStaffLines.reduce((sum, w) => sum + w.amount, 0);
+      const record: VoucherEntry = {
+        id: voucherId,
+        voucherNo:
+          existingItem?.voucherNo ||
+          `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
+        date: vDate,
+        siteKey: targetSite,
+        direction: 'GIVEN',
+        category: 'STAFF_LABOUR',
+        partyName: validStaffLines.map((w) => w.workerName).join(', '),
+        allocations: validStaffLines.map((w) => ({
+          id: w.id,
+          partyName: w.workerName,
+          amount: Math.round(w.amount),
+        })),
+        amount: Math.round(totalStaffAmt),
+        referenceNo: vRefNo.trim(),
+        notes: vNotes.trim(),
+        linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
+      };
+
+      const nextList = editingVoucherId
+        ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
+        : [record, ...currentList];
+
+      writeVouchersForSite(targetSite, nextList);
+      syncGivenVoucherToOwnerExpense(record, false);
 
       setIsModalOpen(false);
       setEditingVoucherId(null);
@@ -1182,25 +1379,222 @@ export const VoucherPage: React.FC = () => {
                     </strong>
                   </div>
                 </div>
+              ) : vCategory === 'STAFF_LABOUR' ? (
+                <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="text-slate-200 font-bold text-xs">
+                        Staff / Worker Name * & Amount (₹) *
+                      </label>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {savedWorkers.length} saved name(s)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddStaffRow}
+                      className="px-3.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Add Worker</span>
+                    </button>
+                  </div>
+
+                  <datalist id="saved-staff-worker-names">
+                    {savedWorkers.map((name, idx) => (
+                      <option key={`${name}-${idx}`} value={name} />
+                    ))}
+                  </datalist>
+
+                  {staffRows.map((row, index) => (
+                    <div
+                      key={row.id}
+                      className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono uppercase text-amber-300 font-bold">
+                          Staff / Worker #{index + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSaveWorkerName(row.workerName)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold cursor-pointer transition"
+                            title="Save typed name to list"
+                          >
+                            Save Name
+                          </button>
+                          {staffRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStaffRow(row.id)}
+                              className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
+                              title="Remove worker row"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
+                            Staff / Worker Name *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            list="saved-staff-worker-names"
+                            placeholder="e.g. Staff salary / labour wages"
+                            value={row.workerName}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setStaffRows((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, workerName: val } : r))
+                              );
+                            }}
+                            onBlur={(e) => handleSaveWorkerName(e.target.value)}
+                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
+                            Amount (₹) *
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="any"
+                            required
+                            placeholder="0"
+                            value={row.amount}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setStaffRows((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
+                              );
+                            }}
+                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
+                    <span className="text-slate-300 text-xs">Total Staff / Labour Amount:</span>
+                    <strong className="text-rose-400 text-base">
+                      ₹{Math.round(computedStaffTotal).toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+
+                  {savedWorkers.length > 0 && (
+                    <div className="pt-2 border-t border-[#1e293b] space-y-2">
+                      <span className="block text-xs font-bold text-slate-400">
+                        Saved Staff / Worker Names ({currentSiteKey})
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {savedWorkers.map((wName, idx) => (
+                          <div
+                            key={`${wName}-${idx}`}
+                            className="flex items-center gap-1.5 bg-[#121824] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs"
+                          >
+                            {editingWorkerIdx === idx ? (
+                              <>
+                                <input
+                                  type="text"
+                                  value={editingWorkerDraft}
+                                  onChange={(e) => setEditingWorkerDraft(e.target.value)}
+                                  className="bg-[#0b0f17] border border-cyan-500 rounded-lg px-2 py-1 text-white text-xs outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleCommitEditSavedWorker(idx)}
+                                  className="text-emerald-400 hover:text-emerald-300 font-bold text-xs px-1 cursor-pointer"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWorkerIdx(null);
+                                    setEditingWorkerDraft('');
+                                  }}
+                                  className="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const blankIdx = staffRows.findIndex((r) => !r.workerName.trim());
+                                    if (blankIdx >= 0) {
+                                      const targetId = staffRows[blankIdx].id;
+                                      setStaffRows((prev) =>
+                                        prev.map((r) =>
+                                          r.id === targetId ? { ...r, workerName: wName } : r
+                                        )
+                                      );
+                                    } else {
+                                      setStaffRows((prev) => [
+                                        ...prev,
+                                        {
+                                          id: `STF-${Date.now()}-${prev.length + 1}`,
+                                          workerName: wName,
+                                          amount: '',
+                                        },
+                                      ]);
+                                    }
+                                  }}
+                                  className="text-cyan-300 hover:text-white font-semibold cursor-pointer"
+                                  title="Select worker name"
+                                >
+                                  {wName}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditSavedWorker(idx)}
+                                  className="p-1 text-blue-400 hover:text-blue-300 cursor-pointer"
+                                  title="Edit saved name"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteSavedWorker(idx)}
+                                  className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                                  title="Delete saved name"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-slate-300 font-bold mb-1.5 text-xs">
-                      {vCategory === 'STAFF_LABOUR'
-                        ? 'Staff / Worker Name *'
-                        : vCategory === 'DIESEL'
-                          ? 'Pump / Vehicle / Diesel Details *'
-                          : 'Payee / Expense Name *'}
+                      {vCategory === 'DIESEL'
+                        ? 'Pump / Vehicle / Diesel Details *'
+                        : 'Payee / Expense Name *'}
                     </label>
                     <input
                       type="text"
                       required
                       placeholder={
-                        vCategory === 'STAFF_LABOUR'
-                          ? 'e.g. Staff salary / labour wages'
-                          : vCategory === 'DIESEL'
-                            ? 'e.g. TM / pump diesel filling'
-                            : 'e.g. Site / material expense'
+                        vCategory === 'DIESEL'
+                          ? 'e.g. TM / pump diesel filling'
+                          : 'e.g. Site / material expense'
                       }
                       value={vPartyName}
                       onChange={(e) => setVPartyName(e.target.value)}
