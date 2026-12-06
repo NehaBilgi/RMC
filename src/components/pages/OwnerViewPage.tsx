@@ -1,83 +1,51 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Crown,
-  IndianRupee,
-  CheckCircle2,
-  Clock,
-  Receipt,
+  Plus,
+  Search,
+  X,
   Trash2,
   Edit2,
-  RotateCcw,
-  Printer,
-  X,
-  TrendingUp,
-  TrendingDown,
-  Wrench,
-  Layers,
-  CalendarRange,
-  Fuel,
-  Users,
   Truck,
-  Package,
+  Printer,
+  RotateCcw,
+  Eye,
 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
-import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
+import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
 
-export type ExpenseCategoryType =
-  | 'LABOUR_PAYMENT'
-  | 'DIESEL'
-  | 'HAULAGE_MATERIAL'
-  | 'MAINTENANCE'
-  | 'OTHER';
-
-export type PnlBreakdownMode = 'MONTH_WISE' | 'YEAR_WISE';
-
-export interface OwnerExpenseItem {
+export interface HaulageTripRecord {
   id: string;
-  date: string;
-  siteKey: string;
-  category: ExpenseCategoryType;
-  title: string;
-  amount: number;
-  paymentMode?: 'UPI' | 'CASH' | 'BANK';
-  notes?: string;
+  tripDate: string;
+  siteName: string;
+  vehicleNumber: string;
+  materialName: string;
+  purchasedFrom: string;
+  dayTrips: number;
+  brassPerTrip: number;
+  ratePerBrass: number;
+  totalAmount: number;
 }
 
-interface PaymentRecord {
-  paidAmount: number;
-  status: 'CLEARED' | 'HALF_PAID' | 'PENDING';
+export interface RawMaterialBrassCatalogItem {
+  id: string;
+  name: string;
+  rate: number;
+  unit: string;
 }
 
-interface PnlBreakdownRow {
-  key: string;
-  label: string;
-  sale: number;
-  cleared: number;
-  pending: number;
-  cementAmount: number;
-  ggbsAmount: number;
-  expenses: number;
-  pnl: number;
-}
+// 1 Brass = 100 cu.ft = 2.83168 m³; 1,600 kg/m³ bulk density
+export const M3_PER_BRASS = 2.83168;
+export const KG_PER_BRASS = 1600 * M3_PER_BRASS;
 
-const CATEGORY_LABELS: Record<ExpenseCategoryType, string> = {
-  LABOUR_PAYMENT: 'Labour Payment',
-  DIESEL: 'Diesel',
-  HAULAGE_MATERIAL: 'Haulage / Material',
-  MAINTENANCE: 'Maintenance',
-  OTHER: 'Other Expense',
-};
+export const DEFAULT_RAW_MATERIAL_RATES: RawMaterialBrassCatalogItem[] = [
+  { id: 'RM-M_SAND', name: 'M-SAND', rate: 3700, unit: 'Brass' },
+  { id: 'RM-20MM', name: '20MM', rate: 1800, unit: 'Brass' },
+  { id: 'RM-10MM', name: '10MM', rate: 1800, unit: 'Brass' },
+];
 
-const BREAKDOWN_LABELS: Record<PnlBreakdownMode, string> = {
-  MONTH_WISE: 'Month-Wise',
-  YEAR_WISE: 'Year-Wise',
-};
-
-const DEFAULT_CEMENT_RATE_PER_KG = 6.8;
-const DEFAULT_GGBS_RATE_PER_KG = 4.2;
-
-const extractCleanSiteName = (name: string): string => {
-  if (!name) return 'MBBILGI';
+export const extractCleanHaulageSiteName = (name: string): string => {
+  if (!name) return 'BILGI';
   let clean = String(name).trim();
   if (clean.includes('(')) {
     clean = clean.split('(')[0].trim();
@@ -85,1046 +53,682 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
-const formatDateDMY = (dateStr: string) => {
-  if (!dateStr) return '';
-  const clean = String(dateStr).trim();
-  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
-  if (isoMatch) {
-    return `${Number(isoMatch[3])}-${Number(isoMatch[2])}-${isoMatch[1]}`;
+export const normalizeHaulageIsoDate = (raw?: string): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
   }
-  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (dmyMatch) {
-    return `${Number(dmyMatch[1])}-${Number(dmyMatch[2])}-${dmyMatch[3]}`;
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return s;
+};
+
+const formatDateDMY = (dateStr: string) => {
+  const iso = normalizeHaulageIsoDate(dateStr);
+  if (!iso) return '';
+  const parts = iso.split('-');
+  if (parts.length === 3) {
+    const [year, month, day] = parts;
+    return `${day}-${month}-${year}`;
   }
   return dateStr;
 };
 
-const parseDateParts = (
-  dateStr?: string
-): { year: number; month: number; day: number; ms: number } | null => {
-  if (!dateStr) return null;
-  const clean = String(dateStr).trim();
+export const loadRawMaterialsBrassCatalog = (siteKey: string): RawMaterialBrassCatalogItem[] => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  const keysToCheck = [
+    `concrete360_raw_materials_${cleanSite}`,
+    'concrete360_raw_materials',
+    `concrete360_raw_material_rates_${cleanSite}`,
+    'concrete360_raw_material_rates',
+  ];
 
-  const isoMatch = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const m = Number(isoMatch[2]);
-    const d = Number(isoMatch[3]);
-    const ms = new Date(y, m - 1, d).getTime();
-    return Number.isNaN(ms) ? null : { year: y, month: m, day: d, ms };
-  }
-
-  const dmyMatch = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (dmyMatch) {
-    const d = Number(dmyMatch[1]);
-    const m = Number(dmyMatch[2]);
-    const y = Number(dmyMatch[3]);
-    const ms = new Date(y, m - 1, d).getTime();
-    return Number.isNaN(ms) ? null : { year: y, month: m, day: d, ms };
-  }
-
-  const parsed = Date.parse(clean);
-  if (Number.isNaN(parsed)) return null;
-  const dt = new Date(parsed);
-  return {
-    year: dt.getFullYear(),
-    month: dt.getMonth() + 1,
-    day: dt.getDate(),
-    ms: dt.getTime(),
-  };
-};
-
-const parseComparableDate = (dateStr?: string): number => {
-  return parseDateParts(dateStr)?.ms || 0;
-};
-
-const getMonthBucket = (dateStr?: string): { key: string; label: string; sortKey: number } => {
-  const parts = parseDateParts(dateStr);
-  if (!parts) {
-    return { key: 'UNSCHEDULED', label: 'Unscheduled', sortKey: 0 };
-  }
-  const monthName = new Date(parts.year, parts.month - 1, 1).toLocaleString('en-IN', {
-    month: 'long',
-  });
-  return {
-    key: `${parts.year}-${String(parts.month).padStart(2, '0')}`,
-    label: `${monthName} ${parts.year}`,
-    sortKey: parts.year * 100 + parts.month,
-  };
-};
-
-const getYearBucket = (dateStr?: string): { key: string; label: string; sortKey: number } => {
-  const parts = parseDateParts(dateStr);
-  if (!parts) {
-    return { key: 'UNSCHEDULED', label: 'Unscheduled', sortKey: 0 };
-  }
-  return {
-    key: String(parts.year),
-    label: `Year ${parts.year}`,
-    sortKey: parts.year,
-  };
-};
-
-const isWithinDateFilter = (dateStr: string | undefined, fromStr: string, toStr: string): boolean => {
-  if (!fromStr && !toStr) return true;
-  const itemMs = parseComparableDate(dateStr);
-  if (!itemMs) return true;
-  if (fromStr) {
-    const fromMs = parseComparableDate(fromStr);
-    if (fromMs && itemMs < fromMs) return false;
-  }
-  if (toStr) {
-    const toMs = parseComparableDate(toStr);
-    if (toMs && itemMs > toMs) return false;
-  }
-  return true;
-};
-
-const resolveInvoicePayment = (
-  grandTotal: number,
-  saved?: PaymentRecord
-): { paidAmount: number; pendingAmount: number } => {
-  const total = Math.max(0, Number(grandTotal) || 0);
-  if (!saved) return { paidAmount: 0, pendingAmount: total };
-  if (saved.status === 'CLEARED') return { paidAmount: total, pendingAmount: 0 };
-  const paid = Math.min(Math.max(0, Number(saved.paidAmount) || 0), total);
-  return { paidAmount: paid, pendingAmount: Math.max(0, total - paid) };
-};
-
-const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsRate: number } => {
-  let cementRate = DEFAULT_CEMENT_RATE_PER_KG;
-  let ggbsRate = DEFAULT_GGBS_RATE_PER_KG;
-
-  try {
-    const catalogKeys = [
-      `concrete360_raw_materials_${siteKey}`,
-      'concrete360_raw_materials',
-    ];
-    for (const k of catalogKeys) {
+  for (const k of keysToCheck) {
+    try {
       const raw = localStorage.getItem(k);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed) ? parsed : parsed?.items || parsed?.materials || [];
-      if (Array.isArray(list)) {
-        list.forEach((m: any) => {
-          const n = String(m.name || m.materialName || m.id || '').toUpperCase();
-          const unit = String(m.unit || '').toUpperCase();
-          const val = Number(m.ratePerKg ?? m.rate ?? m.unitRate ?? m.price) || 0;
-          if (val <= 0) return;
-          if (n.includes('CEMENT') || n.includes('OPC')) {
-            cementRate = unit === 'BAG' || unit === 'BAGS' ? val / 50 : val;
-          } else if (n.includes('GGBS') || n.includes('SLAG')) {
-            ggbsRate = unit === 'BAG' || unit === 'BAGS' ? val / 50 : val;
-          }
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.items)
+          ? parsed.items
+          : Array.isArray(parsed?.materials)
+            ? parsed.materials
+            : [];
+      if (list.length > 0) {
+        return list.map((m: any, idx: number) => {
+          const name = String(m.name || m.materialName || m.title || `MATERIAL-${idx + 1}`).trim();
+          const rate = Number(m.ratePerBrass ?? m.rate ?? m.unitRate ?? m.price) || 0;
+          return {
+            id: String(m.id || m.materialId || `RM-${idx + 1}`),
+            name,
+            rate,
+            unit: String(m.unit || 'Brass'),
+          };
         });
       }
-    }
+    } catch {}
+  }
 
-    const inwardRaw = localStorage.getItem('concrete360_silo_inward_entries');
-    if (inwardRaw) {
-      const inwardList = JSON.parse(inwardRaw);
-      if (Array.isArray(inwardList)) {
-        for (let i = inwardList.length - 1; i >= 0; i--) {
-          const entry = inwardList[i];
-          const rateKg = Number(entry?.ratePerKg);
-          if (rateKg > 0 && entry?.silo === 'SILO_1_CEMENT') {
-            cementRate = rateKg;
-            break;
-          }
-        }
-        for (let i = inwardList.length - 1; i >= 0; i--) {
-          const entry = inwardList[i];
-          const rateKg = Number(entry?.ratePerKg);
-          if (rateKg > 0 && entry?.silo === 'SILO_2_GGBS') {
-            ggbsRate = rateKg;
-            break;
-          }
-        }
-      }
-    }
-  } catch {}
-
-  return { cementRate, ggbsRate };
+  return DEFAULT_RAW_MATERIAL_RATES;
 };
 
-export const OwnerViewPage: React.FC = () => {
+export const lookupBrassCatalogRate = (
+  catalog: RawMaterialBrassCatalogItem[],
+  materialName: string,
+  kind: 'SAND' | 'AGG20' | 'AGG10' | 'ANY'
+): number => {
+  const upperName = String(materialName || '').toUpperCase();
+
+  const exactMatch = catalog.find(
+    (m) => m.name.toUpperCase() === upperName || m.id.toUpperCase() === upperName
+  );
+  if (exactMatch && exactMatch.rate > 0) return exactMatch.rate;
+
+  if (kind === 'SAND' || upperName.includes('SAND')) {
+    const sandItem = catalog.find(
+      (m) => m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
+    );
+    return sandItem && sandItem.rate > 0 ? sandItem.rate : 3700;
+  }
+
+  if (kind === 'AGG20' || upperName.includes('20MM') || upperName.includes('20 MM')) {
+    const agg20Item = catalog.find(
+      (m) =>
+        m.name.toUpperCase().includes('20MM') ||
+        m.name.toUpperCase().includes('20 MM') ||
+        m.id.toUpperCase().includes('20MM')
+    );
+    if (agg20Item && agg20Item.rate > 0) return agg20Item.rate;
+  }
+
+  if (kind === 'AGG10' || upperName.includes('10MM') || upperName.includes('10 MM')) {
+    const agg10Item = catalog.find(
+      (m) =>
+        m.name.toUpperCase().includes('10MM') ||
+        m.name.toUpperCase().includes('10 MM') ||
+        m.id.toUpperCase().includes('10MM')
+    );
+    if (agg10Item && agg10Item.rate > 0) return agg10Item.rate;
+  }
+
+  const genericAgg = catalog.find((m) => m.name.toUpperCase().includes('AGG'));
+  return genericAgg && genericAgg.rate > 0 ? genericAgg.rate : 1800;
+};
+
+export const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  try {
+    const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (t) => extractCleanHaulageSiteName(t.siteName || t.site_name || cleanSite) === cleanSite
+      )
+      .filter((t) => {
+        const idStr = String(t?.id || '');
+        const fromStr = String(t?.purchasedFrom || '').toUpperCase();
+        return (
+          !idStr.startsWith('BILL-') &&
+          !idStr.startsWith('AUTO-REPORT-') &&
+          !idStr.startsWith('DAY-') &&
+          fromStr !== 'DAILY TOTAL' &&
+          fromStr !== 'MIX DESIGN (BRASS)'
+        );
+      })
+      .map((t: any, idx: number) => ({
+        id: String(t.id || `MANUAL-${cleanSite}-${idx}`),
+        tripDate: normalizeHaulageIsoDate(t.tripDate || t.trip_date || t.date || ''),
+        siteName: cleanSite,
+        vehicleNumber: String(t.vehicleNumber || t.vehicle_number || 'BRASS-HAULAGE'),
+        materialName: String(t.materialName || t.material_name || 'M-SAND'),
+        purchasedFrom: String(t.purchasedFrom || t.purchased_from || 'MANUAL ENTRY'),
+        dayTrips: Math.max(0, Number(t.dayTrips ?? t.day_trips ?? 1) || 0),
+        brassPerTrip: Math.max(0, Number(t.brassPerTrip ?? t.brass_per_trip ?? 0) || 0),
+        ratePerBrass: Math.max(0, Number(t.ratePerBrass ?? t.rate_per_brass ?? 0) || 0),
+        totalAmount: Math.max(0, Number(t.totalAmount ?? t.total_amount ?? 0) || 0),
+      }));
+  } catch {}
+  return [];
+};
+
+const writeStoredHaulageTrips = (siteKey: string, list: HaulageTripRecord[]) => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(`concrete360_site_haulage_trips_${cleanSite}`, JSON.stringify(list));
+    } catch {}
+  });
+};
+
+const loadSiteInvoicesForHaulage = (siteKey: string): any[] => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  const invKeys = [
+    `concrete360_site_invoices_${cleanSite}`,
+    `concrete360_invoices_${cleanSite}`,
+  ];
+  const seenIds = new Set<string>();
+  const list: any[] = [];
+
+  for (const k of invKeys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      parsed.forEach((inv: any, idx: number) => {
+        const keyId = String(inv?.id || inv?.invoiceNo || `INV-${idx}`);
+        if (!seenIds.has(keyId)) {
+          seenIds.add(keyId);
+          list.push(inv);
+        }
+      });
+    } catch {}
+  }
+
+  return list;
+};
+
+export const computeDailyBrassTripsForSite = (
+  siteKey: string,
+  manualRecords: HaulageTripRecord[] = []
+): HaulageTripRecord[] => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  const catalog = loadRawMaterialsBrassCatalog(cleanSite);
+
+  const sandCatalogItem = catalog.find(
+    (m) => m.name.toUpperCase().includes('SAND') || m.id.toUpperCase().includes('SAND')
+  );
+  const agg20CatalogItem = catalog.find(
+    (m) =>
+      m.name.toUpperCase().includes('20MM') ||
+      m.name.toUpperCase().includes('20 MM') ||
+      m.id.toUpperCase().includes('20MM')
+  );
+  const agg10CatalogItem = catalog.find(
+    (m) =>
+      m.name.toUpperCase().includes('10MM') ||
+      m.name.toUpperCase().includes('10 MM') ||
+      m.id.toUpperCase().includes('10MM')
+  );
+
+  const sandMatName = sandCatalogItem?.name || 'M-SAND';
+  const agg20MatName = agg20CatalogItem?.name || '20MM';
+  const agg10MatName = agg10CatalogItem?.name || '10MM';
+
+  const sandRateBrass = lookupBrassCatalogRate(catalog, sandMatName, 'SAND');
+  const agg20RateBrass = lookupBrassCatalogRate(catalog, agg20MatName, 'AGG20');
+  const agg10RateBrass = lookupBrassCatalogRate(catalog, agg10MatName, 'AGG10');
+
+  const dayMap = new Map<
+    string,
+    {
+      id: string;
+      tripDate: string;
+      siteName: string;
+      vehicleNumber: string;
+      materialName: string;
+      purchasedFrom: string;
+      tripsCount: number;
+      totalBrass: number;
+      ratePerBrass: number;
+    }
+  >();
+
+  const addDayEntry = (
+    dateRaw: string,
+    matName: string,
+    rate: number,
+    tripsDelta: number,
+    brassDelta: number,
+    vehicleNo = 'BRASS-HAULAGE'
+  ) => {
+    const dateIso = normalizeHaulageIsoDate(dateRaw) || new Date().toISOString().split('T')[0];
+    const cleanMat = String(matName || 'M-SAND').trim();
+    const matUpper = cleanMat.toUpperCase();
+    const key = `${dateIso}__${matUpper}`;
+
+    const existing = dayMap.get(key);
+    if (!existing) {
+      dayMap.set(key, {
+        id: `DAY-${cleanSite}-${dateIso}-${matUpper.replace(/[^A-Z0-9]/g, '_')}`,
+        tripDate: dateIso,
+        siteName: cleanSite,
+        vehicleNumber: vehicleNo,
+        materialName: cleanMat,
+        purchasedFrom: 'MIX DESIGN (BRASS)',
+        tripsCount: Math.max(0, tripsDelta),
+        totalBrass: Math.max(0, brassDelta),
+        ratePerBrass: rate,
+      });
+    } else {
+      existing.tripsCount += Math.max(0, tripsDelta);
+      existing.totalBrass += Math.max(0, brassDelta);
+      if (rate > 0) existing.ratePerBrass = rate;
+    }
+  };
+
+  const invoices = loadSiteInvoicesForHaulage(cleanSite);
+  for (const inv of invoices) {
+    const vol = Number(inv?.volumeM3 ?? inv?.volume ?? 0) || 0;
+    if (vol <= 0) continue;
+
+    const invDate = String(inv?.date || inv?.tripDate || new Date().toISOString().split('T')[0]);
+    const gKey = String(inv?.mixGrade || inv?.grade || 'M25').substring(0, 3).toUpperCase();
+    const qaFallback = BILGI_QA_REV2_GGBS[gKey] || BILGI_QA_REV2_GGBS['M25'];
+    const mix = resolveSiteMixForDate(cleanSite, gKey, normalizeHaulageIsoDate(invDate));
+
+    const sandKg = Number(mix?.mSandKg ?? qaFallback.mSandKg) || qaFallback.mSandKg;
+    const agg20Kg = Number(mix?.agg20mmKg ?? qaFallback.agg20mmKg) || qaFallback.agg20mmKg;
+    const agg10Kg = Number(mix?.agg10mmKg ?? qaFallback.agg10mmKg) || qaFallback.agg10mmKg;
+
+    const sandBrass = (vol * sandKg) / KG_PER_BRASS;
+    const agg20Brass = (vol * agg20Kg) / KG_PER_BRASS;
+    const agg10Brass = (vol * agg10Kg) / KG_PER_BRASS;
+
+    if (sandBrass > 0) addDayEntry(invDate, sandMatName, sandRateBrass, 1, sandBrass);
+    if (agg20Brass > 0) addDayEntry(invDate, agg20MatName, agg20RateBrass, 1, agg20Brass);
+    if (agg10Brass > 0) addDayEntry(invDate, agg10MatName, agg10RateBrass, 1, agg10Brass);
+  }
+
+  for (const m of manualRecords) {
+    const tr = Math.max(0, Number(m.dayTrips) || 0);
+    const bpt = Math.max(0, Number(m.brassPerTrip) || 0);
+    const rate =
+      Number(m.ratePerBrass) > 0
+        ? Number(m.ratePerBrass)
+        : lookupBrassCatalogRate(catalog, m.materialName, 'ANY');
+    addDayEntry(
+      m.tripDate,
+      m.materialName,
+      rate,
+      tr,
+      tr * bpt,
+      m.vehicleNumber || 'BRASS-HAULAGE'
+    );
+  }
+
+  return Array.from(dayMap.values())
+    .map((item) => {
+      const roundedBrass = Number(item.totalBrass.toFixed(2));
+      return {
+        id: item.id,
+        tripDate: item.tripDate,
+        siteName: item.siteName,
+        vehicleNumber: item.vehicleNumber,
+        materialName: item.materialName,
+        purchasedFrom: item.purchasedFrom,
+        dayTrips: item.tripsCount,
+        brassPerTrip: roundedBrass,
+        ratePerBrass: item.ratePerBrass,
+        totalAmount: Math.round(roundedBrass * item.ratePerBrass),
+      };
+    })
+    .sort((a, b) => b.tripDate.localeCompare(a.tripDate));
+};
+
+export const syncHaulageTripsFromBill = async (siteKey: string) => {
+  const cleanSite = extractCleanHaulageSiteName(siteKey);
+  if (!cleanSite) return;
+
+  const manual = readManualHaulageTrips(cleanSite);
+  const computed = computeDailyBrassTripsForSite(cleanSite, manual);
+  writeStoredHaulageTrips(cleanSite, computed);
+
+  window.dispatchEvent(
+    new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } })
+  );
+};
+
+export const MaterialHaulageTripsModule: React.FC = () => {
+  const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
+    try {
+      const userRaw = sessionStorage.getItem('concrete360_user');
+      if (userRaw) {
+        const parsed = JSON.parse(userRaw);
+        const r = String(parsed.role || '').toUpperCase();
+        if (r === 'SUPER_ADMIN' || r === 'ADMIN') return 'ADMIN';
+        if (r === 'READ_ONLY' || r === 'AUDITOR') return 'READ_ONLY';
+        return 'EMPLOYEE';
+      }
+    } catch {}
+    return 'ADMIN';
+  };
+
+  const userRole = getUserRole();
+  const canCreate = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
+  const canEditOrDelete = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
+  const canPrint = userRole === 'ADMIN' || userRole === 'EMPLOYEE';
+
   const getActiveSiteKey = () => {
     try {
       const activeRaw = localStorage.getItem('concrete360_active_site');
       if (activeRaw) {
         try {
           const parsed = JSON.parse(activeRaw);
-          if (parsed.name || parsed.siteName || parsed.id) {
-            return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
-          }
+          return extractCleanHaulageSiteName(parsed.name || parsed.siteName || parsed.id);
         } catch {
-          return extractCleanSiteName(activeRaw);
+          return extractCleanHaulageSiteName(activeRaw);
         }
       }
       const selected = sessionStorage.getItem('concrete360_selected_site');
-      if (selected) return extractCleanSiteName(selected);
+      if (selected) return extractCleanHaulageSiteName(selected);
     } catch {}
-    return 'MBBILGI';
+    return 'BILGI';
   };
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
-  const [scopeMode, setScopeMode] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
-  const [breakdownMode, setBreakdownMode] = useState<PnlBreakdownMode>('MONTH_WISE');
-  const [fromDate, setFromDate] = useState<string>('');
-  const [toDate, setToDate] = useState<string>('');
   const [refreshTick, setRefreshTick] = useState<number>(0);
 
-  // Edit Expense Modal
-  const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
-  const [expDate, setExpDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [expCategory, setExpCategory] = useState<ExpenseCategoryType>('LABOUR_PAYMENT');
-  const [expTitle, setExpTitle] = useState<string>('');
-  const [expAmount, setExpAmount] = useState<string>('');
-  const [expMode, setExpMode] = useState<'UPI' | 'CASH' | 'BANK'>('UPI');
-  const [expNotes, setExpNotes] = useState<string>('');
+  const availableRawMaterials = useMemo(
+    () => loadRawMaterialsBrassCatalog(currentSiteKey),
+    [currentSiteKey, refreshTick]
+  );
+
+  const [trips, setTrips] = useState<HaulageTripRecord[]>(() =>
+    computeDailyBrassTripsForSite(getActiveSiteKey(), readManualHaulageTrips(getActiveSiteKey()))
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
+
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [tripDate, setTripDate] = useState(new Date().toISOString().split('T')[0]);
+  const [vehicleNumber, setVehicleNumber] = useState('BRASS-HAULAGE');
+
+  const defaultMat = availableRawMaterials[0] || DEFAULT_RAW_MATERIAL_RATES[0];
+  const [materialName, setMaterialName] = useState(defaultMat.name);
+  const [dayTrips, setDayTrips] = useState<number | ''>(1);
+  const [brassPerTrip, setBrassPerTrip] = useState<number | ''>(6);
+  const [ratePerBrass, setRatePerBrass] = useState<number | ''>(defaultMat.rate);
 
   useEffect(() => {
-    void cloudStorage.pullFromCloud();
-    const handleSync = () => {
-      setCurrentSiteKey(getActiveSiteKey());
+    const reloadFromStorage = () => {
+      const siteKey = getActiveSiteKey();
+      setCurrentSiteKey(siteKey);
+      const manual = readManualHaulageTrips(siteKey);
+      const computed = computeDailyBrassTripsForSite(siteKey, manual);
+      writeStoredHaulageTrips(siteKey, computed);
+      setTrips(computed);
       setRefreshTick((t) => t + 1);
     };
-    window.addEventListener('concrete360_site_switched', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
-    window.addEventListener('concrete360_invoices_updated', handleSync);
-    window.addEventListener('concrete360_trips_updated', handleSync);
-    window.addEventListener('concrete360_silo_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
+
+    reloadFromStorage();
+
+    window.addEventListener('concrete360_site_switched', reloadFromStorage);
+    window.addEventListener('concrete360_trips_updated', reloadFromStorage);
+    window.addEventListener('concrete360_invoices_updated', reloadFromStorage);
+    window.addEventListener('concrete360_measurement_updated', reloadFromStorage);
+    window.addEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+    window.addEventListener('concrete360_mix_updated', reloadFromStorage);
+    window.addEventListener('concrete360_raw_materials_updated', reloadFromStorage);
+    window.addEventListener('concrete360_material_categories_updated', reloadFromStorage);
+    window.addEventListener('storage', reloadFromStorage);
+    window.addEventListener('focus', reloadFromStorage);
+
     return () => {
-      window.removeEventListener('concrete360_site_switched', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
-      window.removeEventListener('concrete360_invoices_updated', handleSync);
-      window.removeEventListener('concrete360_trips_updated', handleSync);
-      window.removeEventListener('concrete360_silo_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
+      window.removeEventListener('concrete360_site_switched', reloadFromStorage);
+      window.removeEventListener('concrete360_trips_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_invoices_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_measurement_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_mix_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_raw_materials_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_material_categories_updated', reloadFromStorage);
+      window.removeEventListener('storage', reloadFromStorage);
+      window.removeEventListener('focus', reloadFromStorage);
     };
   }, []);
 
-  const readExpensesForSite = (siteKey: string): OwnerExpenseItem[] => {
-    try {
-      const raw = localStorage.getItem(`concrete360_owner_expenses_${siteKey}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) {
-        return parsed.map((item: any, idx: number) => ({
-          id: String(item.id || `EXP-${siteKey}-${idx}`),
-          date: String(item.date || ''),
-          siteKey: extractCleanSiteName(item.siteKey || siteKey),
-          category: (item.category as ExpenseCategoryType) || 'OTHER',
-          title: String(
-            item.title || CATEGORY_LABELS[(item.category as ExpenseCategoryType) || 'OTHER']
-          ),
-          amount: Math.max(0, Number(item.amount) || 0),
-          paymentMode: item.paymentMode || 'UPI',
-          notes: item.notes ? String(item.notes) : '',
-        }));
-      }
-    } catch {}
-    return [];
+  const handleMaterialChange = (selectedMatName: string) => {
+    setMaterialName(selectedMatName);
+    const catalogRate = lookupBrassCatalogRate(availableRawMaterials, selectedMatName, 'ANY');
+    if (catalogRate > 0) {
+      setRatePerBrass(catalogRate);
+    }
   };
 
-  const readVoucherExpensesForSite = (siteKey: string): OwnerExpenseItem[] => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    try {
-      const raw = localStorage.getItem(`concrete360_site_vouchers_${cleanSite}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(parsed)) return [];
+  const computedTotalAmount = useMemo(() => {
+    const tripsNum = Number(dayTrips) || 0;
+    const brassNum = Number(brassPerTrip) || 0;
+    const rateNum = Number(ratePerBrass) || 0;
+    return Math.round(tripsNum * brassNum * rateNum);
+  }, [dayTrips, brassPerTrip, ratePerBrass]);
 
-      return parsed
-        .filter((v: any) => v?.direction === 'GIVEN' && v?.category !== 'RENTED_VEHICLE')
-        .map((v: any, idx: number) => {
-          const vCat = String(v?.category || 'OTHER_EXPENSE');
-          const mappedCat: ExpenseCategoryType =
-            vCat === 'STAFF_LABOUR'
-              ? 'LABOUR_PAYMENT'
-              : vCat === 'DIESEL'
-                ? 'DIESEL'
-                : vCat === 'HAULAGE_MATERIAL'
-                  ? 'HAULAGE_MATERIAL'
-                  : 'OTHER';
+  const filtered = useMemo(() => {
+    return trips.filter((t) => {
+      if (extractCleanHaulageSiteName(t.siteName || currentSiteKey) !== currentSiteKey) return false;
 
-          return {
-            id: String(v?.id || `VCH-EXP-${cleanSite}-${idx}`),
-            date: String(v?.date || ''),
-            siteKey: extractCleanSiteName(v?.siteKey || cleanSite),
-            category: mappedCat,
-            title: String(v?.partyName || CATEGORY_LABELS[mappedCat]),
-            amount: Math.max(0, Number(v?.amount) || 0),
-            paymentMode: 'UPI' as const,
-            notes: v?.notes ? String(v.notes) : '',
-          };
-        });
-    } catch {}
-    return [];
-  };
+      const isoTripDate = normalizeHaulageIsoDate(t.tripDate);
+      const matchDate =
+        (!fromDate || !isoTripDate || isoTripDate >= fromDate) &&
+        (!toDate || !isoTripDate || isoTripDate <= toDate);
 
-  const readHaulageTripsForSite = (siteKey: string): Array<{ date: string; amount: number }> => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    try {
-      const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
+      const q = searchQuery.toLowerCase().trim();
+      const matchQuery =
+        !q ||
+        t.materialName.toLowerCase().includes(q) ||
+        t.tripDate.toLowerCase().includes(q) ||
+        formatDateDMY(t.tripDate).toLowerCase().includes(q);
 
-      return parsed
-        .filter(
-          (t: any) => extractCleanSiteName(t?.siteName || t?.site_name || cleanSite) === cleanSite
-        )
-        .map((t: any) => {
-          const dateStr = String(t?.tripDate || t?.trip_date || t?.date || '');
-          const tripsCount = Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0;
-          const brass = Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0;
-          const rate = Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0;
-          const explicitTotal = Number(t?.totalAmount ?? t?.total_amount);
-          const isDailyOrMix =
-            String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN') ||
-            String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
-            String(t?.id || '').startsWith('DAY-');
-
-          const computed =
-            Number.isFinite(explicitTotal) && explicitTotal > 0
-              ? explicitTotal
-              : isDailyOrMix
-                ? brass * rate
-                : tripsCount * brass * rate;
-
-          return {
-            date: dateStr,
-            amount: Math.max(0, Math.round(computed || 0)),
-          };
-        });
-    } catch {}
-    return [];
-  };
-
-  const writeExpensesForSite = (siteKey: string, list: OwnerExpenseItem[]) => {
-    const cleanSite = extractCleanSiteName(siteKey);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem(`concrete360_owner_expenses_${cleanSite}`, JSON.stringify(list));
-      } catch {}
+      return matchDate && matchQuery;
     });
-    setRefreshTick((t) => t + 1);
+  }, [trips, fromDate, toDate, searchQuery, currentSiteKey]);
+
+  const overallTotals = useMemo(() => {
+    return filtered.reduce(
+      (acc, t) => {
+        const tr = Number(t.dayTrips) || 0;
+        const totalBrass = Number((Number(t.brassPerTrip) || 0).toFixed(2));
+        const tripAmount = (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
+
+        return {
+          trips: acc.trips + tr,
+          brass: Number((acc.brass + totalBrass).toFixed(2)),
+          amount: Math.round(acc.amount + tripAmount),
+        };
+      },
+      { trips: 0, brass: 0, amount: 0 }
+    );
+  }, [filtered]);
+
+  const handlePrint = () => {
+    if (!canPrint) {
+      alert('Permission Denied: Read-Only accounts cannot print records.');
+      return;
+    }
+    window.print();
   };
 
-  const summaryData = useMemo(() => {
-    const allSiteKeys = new Set<string>([currentSiteKey]);
-    const invoicePrefix = 'concrete360_site_invoices_';
-    const expensePrefix = 'concrete360_owner_expenses_';
-    const voucherPrefix = 'concrete360_site_vouchers_';
-    const haulagePrefix = 'concrete360_site_haulage_trips_';
-
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        if (key.startsWith(invoicePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-        } else if (key.startsWith(expensePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
-        } else if (key.startsWith(voucherPrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-        } else if (key.startsWith(haulagePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
-        }
-      }
-    } catch {}
-
-    const targetSites =
-      scopeMode === 'ALL_SITES' ? Array.from(allSiteKeys).filter(Boolean) : [currentSiteKey];
-
-    let totalSaleAmount = 0;
-    let totalClearedAmount = 0;
-    let totalPendingAmount = 0;
-    let vehicleRentTotal = 0;
-    let materialTripTotal = 0;
-    let totalCementKg = 0;
-    let totalGgbsKg = 0;
-    let cementAmount = 0;
-    let ggbsAmount = 0;
-    const allManualExpenses: OwnerExpenseItem[] = [];
-
-    const timeBuckets = new Map<string, PnlBreakdownRow & { sortKey: number }>();
-
-    const addToTimeBucket = (
-      dateStr: string | undefined,
-      delta: {
-        sale?: number;
-        cleared?: number;
-        pending?: number;
-        cementAmount?: number;
-        ggbsAmount?: number;
-        expenses?: number;
-      }
-    ) => {
-      const bucket =
-        breakdownMode === 'MONTH_WISE' ? getMonthBucket(dateStr) : getYearBucket(dateStr);
-
-      const existing = timeBuckets.get(bucket.key) || {
-        key: bucket.key,
-        label: bucket.label,
-        sortKey: bucket.sortKey,
-        sale: 0,
-        cleared: 0,
-        pending: 0,
-        cementAmount: 0,
-        ggbsAmount: 0,
-        expenses: 0,
-        pnl: 0,
-      };
-
-      existing.sale += Math.round(delta.sale || 0);
-      existing.cleared += Math.round(delta.cleared || 0);
-      existing.pending += Math.round(delta.pending || 0);
-      existing.cementAmount += Math.round(delta.cementAmount || 0);
-      existing.ggbsAmount += Math.round(delta.ggbsAmount || 0);
-      existing.expenses += Math.round(delta.expenses || 0);
-      existing.pnl = existing.sale - existing.expenses;
-
-      timeBuckets.set(bucket.key, existing);
-    };
-
-    targetSites.forEach((sKey) => {
-      const { cementRate, ggbsRate } = resolveCementAndGgbsRates(sKey);
-
-      let paymentMap: Record<string, PaymentRecord> = {};
-      try {
-        const pRaw = localStorage.getItem(`concrete360_site_payments_${sKey}`);
-        if (pRaw) paymentMap = JSON.parse(pRaw) || {};
-      } catch {}
-
-      let customMixes: Record<string, any> = {};
-      try {
-        customMixes =
-          JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}') || {};
-      } catch {}
-
-      let sSale = 0;
-      let sCleared = 0;
-      let sPending = 0;
-      let sCementKg = 0;
-      let sGgbsKg = 0;
-
-      try {
-        const invRaw = localStorage.getItem(`${invoicePrefix}${sKey}`);
-        const invList = invRaw ? JSON.parse(invRaw) : [];
-        if (Array.isArray(invList)) {
-          invList.forEach((inv: any) => {
-            if (!isWithinDateFilter(inv.date, fromDate, toDate)) return;
-
-            const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
-            const pay = resolveInvoicePayment(total, paymentMap[inv.id]);
-            sSale += total;
-            sCleared += pay.paidAmount;
-            sPending += pay.pendingAmount;
-
-            const vol = Number(inv.volumeM3) || 0;
-            const gradeKey = String(inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
-            const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
-            const customMix = customMixes[gradeKey];
-
-            const cementPerM3 = customMix ? Number(customMix.cementKg) : qaFallback.cementKg;
-            const ggbsPerM3 = customMix
-              ? Number(customMix.mineralAdmixtureKg)
-              : qaFallback.mineralAdmixtureKg;
-
-            const invCementKg =
-              vol * (Number.isFinite(cementPerM3) ? cementPerM3 : qaFallback.cementKg);
-            const invGgbsKg =
-              vol * (Number.isFinite(ggbsPerM3) ? ggbsPerM3 : qaFallback.mineralAdmixtureKg);
-            const invCementAmt = Math.round(invCementKg * cementRate);
-            const invGgbsAmt = Math.round(invGgbsKg * ggbsRate);
-
-            sCementKg += invCementKg;
-            sGgbsKg += invGgbsKg;
-
-            addToTimeBucket(inv.date, {
-              sale: total,
-              cleared: pay.paidAmount,
-              pending: pay.pendingAmount,
-              cementAmount: invCementAmt,
-              ggbsAmount: invGgbsAmt,
-              expenses: invCementAmt + invGgbsAmt,
-            });
-          });
-        }
-      } catch {}
-
-      const manualList = readExpensesForSite(sKey);
-      const voucherExpList = readVoucherExpensesForSite(sKey);
-      const existingIds = new Set(manualList.map((e) => e.id));
-      const siteExpenses = [
-        ...manualList,
-        ...voucherExpList.filter(
-          (ve) => !existingIds.has(ve.id) && !existingIds.has(`VCH-EXP-${ve.id}`)
-        ),
-      ].filter((exp) => isWithinDateFilter(exp.date, fromDate, toDate));
-
-      allManualExpenses.push(...siteExpenses);
-
-      siteExpenses.forEach((exp) => {
-        addToTimeBucket(exp.date, {
-          expenses: exp.amount,
-        });
-      });
-
-      const siteHaulageTrips = readHaulageTripsForSite(sKey).filter((tr) =>
-        isWithinDateFilter(tr.date, fromDate, toDate)
-      );
-      siteHaulageTrips.forEach((tr) => {
-        materialTripTotal += tr.amount;
-        addToTimeBucket(tr.date, {
-          expenses: tr.amount,
-        });
-      });
-
-      const sCementAmt = Math.round(sCementKg * cementRate);
-      const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
-
-      totalSaleAmount += Math.round(sSale);
-      totalClearedAmount += Math.round(sCleared);
-      totalPendingAmount += Math.round(sPending);
-      totalCementKg += sCementKg;
-      totalGgbsKg += sGgbsKg;
-      cementAmount += sCementAmt;
-      ggbsAmount += sGgbsAmt;
-    });
-
-    const labourTotal = allManualExpenses
-      .filter((e) => e.category === 'LABOUR_PAYMENT')
-      .reduce((sum, e) => sum + e.amount, 0);
-    const dieselTotal = allManualExpenses
-      .filter((e) => e.category === 'DIESEL')
-      .reduce((sum, e) => sum + e.amount, 0);
-    const otherManualExpensesTotal = allManualExpenses
-      .filter(
-        (e) =>
-          e.category === 'HAULAGE_MATERIAL' ||
-          e.category === 'MAINTENANCE' ||
-          e.category === 'OTHER'
-      )
-      .reduce((sum, e) => sum + e.amount, 0);
-
-    // Material card comes strictly from trips; total expenses still include other expenses
-    const materialTotal = Math.round(materialTripTotal);
-
-    const totalExpenses = Math.round(
-      labourTotal +
-        dieselTotal +
-        vehicleRentTotal +
-        materialTotal +
-        otherManualExpensesTotal +
-        cementAmount +
-        ggbsAmount
-    );
-
-    const saleRounded = Math.round(totalSaleAmount);
-    const clearedRounded = Math.round(totalClearedAmount);
-    const pendingRounded = Math.round(totalPendingAmount);
-    const netProfit = saleRounded - totalExpenses;
-    const profitMarginPct =
-      saleRounded > 0 ? Number(((netProfit / saleRounded) * 100).toFixed(1)) : 0;
-
-    const visibleRows: PnlBreakdownRow[] = Array.from(timeBuckets.values())
-      .sort((a, b) => b.sortKey - a.sortKey)
-      .map(({ sortKey: _sk, ...rest }) => rest);
-
-    const visibleExpenses = [...allManualExpenses].sort(
-      (a, b) => parseComparableDate(b.date) - parseComparableDate(a.date)
-    );
-
-    return {
-      totalSaleAmount: saleRounded,
-      totalClearedAmount: clearedRounded,
-      totalPendingAmount: pendingRounded,
-      totalExpenses,
-      labourTotal: Math.round(labourTotal),
-      dieselTotal: Math.round(dieselTotal),
-      materialTotal,
-      vehicleRentTotal: Math.round(vehicleRentTotal),
-      cementKg: Math.round(totalCementKg),
-      ggbsKg: Math.round(totalGgbsKg),
-      cementAmount,
-      ggbsAmount,
-      netProfit,
-      profitMarginPct,
-      visibleRows,
-      visibleExpenses,
-    };
-  }, [currentSiteKey, scopeMode, breakdownMode, fromDate, toDate, refreshTick]);
-
-  const openEditModal = (item: OwnerExpenseItem) => {
-    setEditingExpenseId(item.id);
-    setExpDate(item.date || new Date().toISOString().split('T')[0]);
-    setExpCategory(item.category);
-    setExpTitle(item.title);
-    setExpAmount(String(item.amount));
-    setExpMode(item.paymentMode || 'UPI');
-    setExpNotes(item.notes || '');
+  const handleOpenAdd = () => {
+    if (!canCreate) {
+      alert('Permission Denied: Read-Only accounts cannot log trips.');
+      return;
+    }
+    setEditingId(null);
+    setTripDate(new Date().toISOString().split('T')[0]);
+    setVehicleNumber('BRASS-HAULAGE');
+    setMaterialName(defaultMat.name);
+    setDayTrips(1);
+    setBrassPerTrip(6);
+    setRatePerBrass(defaultMat.rate);
     setIsModalOpen(true);
   };
 
-  const handleSaveExpense = (e: React.FormEvent) => {
+  const handleEdit = (trip: HaulageTripRecord) => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN accounts can edit trips.');
+      return;
+    }
+    setEditingId(trip.id);
+    setTripDate(normalizeHaulageIsoDate(trip.tripDate));
+    setVehicleNumber(trip.vehicleNumber || 'BRASS-HAULAGE');
+    setMaterialName(trip.materialName);
+    setDayTrips(trip.dayTrips);
+    setBrassPerTrip(trip.brassPerTrip);
+    setRatePerBrass(trip.ratePerBrass);
+    setIsModalOpen(true);
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN accounts can delete trips.');
+      return;
+    }
+    if (window.confirm('Delete this trip record for current site?')) {
+      const remainingManual = readManualHaulageTrips(currentSiteKey).filter((t) => t.id !== id);
+      const computed = computeDailyBrassTripsForSite(currentSiteKey, remainingManual);
+      setTrips(computed);
+      writeStoredHaulageTrips(currentSiteKey, computed);
+
+      if (supabase) {
+        try {
+          await (supabase as any).from('haulage_trips').delete().eq('id', id);
+        } catch {}
+      }
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numericAmt = Number(expAmount);
-    if (!numericAmt || numericAmt <= 0) return;
+    if (!canCreate) return;
+    if (dayTrips === '' || brassPerTrip === '' || ratePerBrass === '') return;
 
-    const targetSite = currentSiteKey;
-    const currentList = readExpensesForSite(targetSite);
+    if (editingId && !canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN accounts can modify records.');
+      return;
+    }
 
-    const record: OwnerExpenseItem = {
-      id: editingExpenseId || `EXP-${Date.now()}`,
-      date: expDate,
-      siteKey: targetSite,
-      category: expCategory,
-      title: expTitle.trim() || CATEGORY_LABELS[expCategory],
-      amount: Math.round(numericAmt),
-      paymentMode: expMode,
-      notes: expNotes.trim(),
+    const manualRecord: HaulageTripRecord = {
+      id: editingId || `MANUAL-${Date.now().toString().slice(-5)}`,
+      tripDate: normalizeHaulageIsoDate(tripDate),
+      siteName: currentSiteKey,
+      vehicleNumber: vehicleNumber || 'BRASS-HAULAGE',
+      purchasedFrom: 'MANUAL ENTRY',
+      materialName,
+      dayTrips: Number(dayTrips),
+      brassPerTrip: Number(brassPerTrip),
+      ratePerBrass: Number(ratePerBrass),
+      totalAmount: computedTotalAmount,
     };
 
-    const nextList = editingExpenseId
-      ? currentList.map((row) => (row.id === editingExpenseId ? record : row))
-      : [record, ...currentList];
+    const existingManual = readManualHaulageTrips(currentSiteKey);
+    const nextManual = editingId
+      ? existingManual.map((t) => (t.id === editingId ? manualRecord : t))
+      : [manualRecord, ...existingManual];
 
-    writeExpensesForSite(targetSite, nextList);
+    const computed = computeDailyBrassTripsForSite(currentSiteKey, nextManual);
+    setTrips(computed);
+    writeStoredHaulageTrips(currentSiteKey, computed);
+
+    if (supabase) {
+      try {
+        for (const rec of computed) {
+          await (supabase as any)
+            .from('haulage_trips')
+            .upsert(
+              {
+                id: rec.id,
+                site_name: currentSiteKey,
+                trip_date: rec.tripDate,
+                vehicle_number: rec.vehicleNumber,
+                material_name: rec.materialName,
+                purchased_from: rec.purchasedFrom,
+                day_trips: rec.dayTrips,
+                brass_per_trip: rec.brassPerTrip,
+                rate_per_brass: rec.ratePerBrass,
+                total_amount: rec.totalAmount,
+                raw_data: rec,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'id' }
+            );
+        }
+      } catch {}
+    }
+
     setIsModalOpen(false);
   };
 
-  const handleDeleteExpense = (item: OwnerExpenseItem) => {
-    if (!window.confirm(`Delete "${item.title}" (₹${item.amount.toLocaleString('en-IN')})?`)) {
-      return;
-    }
-    const targetSite = extractCleanSiteName(item.siteKey || currentSiteKey);
-    const currentList = readExpensesForSite(targetSite);
-    const nextList = currentList.filter((row) => row.id !== item.id);
-    writeExpensesForSite(targetSite, nextList);
-  };
-
-  const handlePrintOwnerReport = () => {
-    const win = window.open('', '_blank');
-    if (!win) return;
-
-    const rowsHtml = summaryData.visibleRows
-      .map(
-        (r, idx) => `
-          <tr>
-            <td>${idx + 1}</td>
-            <td><strong>${r.label}</strong></td>
-            <td class="right">₹${r.sale.toLocaleString('en-IN')}</td>
-            <td class="right">₹${r.cleared.toLocaleString('en-IN')}</td>
-            <td class="right">₹${r.pending.toLocaleString('en-IN')}</td>
-            <td class="right">₹${r.cementAmount.toLocaleString('en-IN')}</td>
-            <td class="right">₹${r.ggbsAmount.toLocaleString('en-IN')}</td>
-            <td class="right">₹${r.expenses.toLocaleString('en-IN')}</td>
-            <td>${r.pnl >= 0 ? 'PROFIT' : 'LOSS'}</td>
-            <td class="right"><strong>${r.pnl < 0 ? '-' : ''}₹${Math.abs(r.pnl).toLocaleString('en-IN')}</strong></td>
-          </tr>
-        `
-      )
-      .join('');
-
-    win.document.write(`
-      <html>
-        <head>
-          <title>Owner P&L (${BREAKDOWN_LABELS[breakdownMode]}) - BILGI BUILDCON RMC</title>
-          <style>
-            @page { size: A4; margin: 12mm; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
-            h1 { margin: 0; font-size: 17px; font-weight: 900; }
-            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-            th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
-            td { border: 1px solid #cbd5e1; padding: 5px 6px; font-size: 9.5px; }
-            .right { text-align: right; }
-          </style>
-        </head>
-        <body>
-          <h1>BILGI BUILDCON RMC — OWNER P&L (${BREAKDOWN_LABELS[breakdownMode].toUpperCase()})</h1>
-          <div>Sale: ₹${summaryData.totalSaleAmount.toLocaleString('en-IN')} | Cleared: ₹${summaryData.totalClearedAmount.toLocaleString('en-IN')} | Pending: ₹${summaryData.totalPendingAmount.toLocaleString('en-IN')} | Expenses: ₹${summaryData.totalExpenses.toLocaleString('en-IN')} | Net ${summaryData.netProfit >= 0 ? 'Profit' : 'Loss'}: ${summaryData.netProfit < 0 ? '-' : ''}₹${Math.abs(summaryData.netProfit).toLocaleString('en-IN')}</div>
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>${BREAKDOWN_LABELS[breakdownMode]}</th>
-                <th class="right">Sale</th>
-                <th class="right">Cleared</th>
-                <th class="right">Pending</th>
-                <th class="right">Cement</th>
-                <th class="right">GGBS</th>
-                <th class="right">Expenses</th>
-                <th>P&L</th>
-                <th class="right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-          <script>window.print();</script>
-        </body>
-      </html>
-    `);
-    win.document.close();
-  };
-
-  const isOverallProfit = summaryData.netProfit >= 0;
-
   return (
-    <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-      {/* Top Banner Card */}
-      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1">
-              <Crown className="w-3 h-3" />
-              <span>{scopeMode === 'ALL_SITES' ? 'All Sites Overall' : currentSiteKey}</span>
+    <div className="trips-page space-y-4 sm:space-y-6 font-sans text-slate-100 print:text-black print:space-y-0 w-full max-w-full">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+            <Truck className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-400 bg-blue-500/10 border border-blue-500/30 px-2.5 py-0.5 rounded-full">
+              SITE LOGISTICS ({currentSiteKey})
             </span>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border inline-flex items-center gap-1 ${
-                isOverallProfit
-                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                  : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-              }`}
+            <h1 className="text-xl sm:text-2xl font-black text-white mt-1">Material Haulage Trips</h1>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canPrint && (
+            <button
+              onClick={handlePrint}
+              className="px-3.5 py-2.5 rounded-xl bg-[#131d33] hover:bg-[#1a2847] border border-[#1E293B] text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
             >
-              {isOverallProfit ? (
-                <TrendingUp className="w-3 h-3" />
-              ) : (
-                <TrendingDown className="w-3 h-3" />
-              )}
-              <span>
-                {isOverallProfit ? 'Profit' : 'Loss'}: {summaryData.netProfit < 0 ? '-' : ''}₹
-                {Math.abs(summaryData.netProfit).toLocaleString('en-IN')}
-              </span>
-            </span>
-          </div>
-          <h2 className="text-2xl font-black text-white mt-2 tracking-tight">
-            Owner Profit & Loss Dashboard
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Total sales, cleared and pending payments, cement & GGBS cost, expenses, and monthly / yearly P&L.
-          </p>
-        </div>
+              <Printer className="w-4 h-4 text-slate-300" />
+              <span>Print to PDF</span>
+            </button>
+          )}
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handlePrintOwnerReport}
-            className="px-3.5 py-2.5 bg-[#121c2d] hover:bg-[#1a2842] border border-[#1b273d] text-slate-200 font-bold rounded-xl text-xs flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-cyan-400" />
-            <span>Print</span>
-          </button>
+          {canCreate && (
+            <button
+              onClick={handleOpenAdd}
+              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-lg shadow-blue-600/30 transition active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Log Haulage Trips</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Main 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Total Sale Amount
-            </span>
-            <IndianRupee className="w-4 h-4 text-blue-400" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 no-print font-mono">
+        <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
+          <div className="text-[10px] font-bold uppercase text-slate-400 font-sans">Gross Haulage Total</div>
+          <div className="trip-summary-accent text-xl font-black text-white mt-1">
+            ₹{overallTotals.amount.toLocaleString('en-IN')}
           </div>
-          <div className="text-2xl font-black text-blue-400 mt-2">
-            ₹{summaryData.totalSaleAmount.toLocaleString('en-IN')}
+          <div className="text-[10px] text-slate-500">
+            {overallTotals.trips} Trips ({overallTotals.brass} Brass)
           </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            {scopeMode === 'ALL_SITES' ? 'All Sites Billed Total' : `Site: ${currentSiteKey}`}
-          </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Cleared Amount
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+        <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
+          <div className="text-[10px] font-bold uppercase text-cyan-400 font-sans">Total Brass Hauled</div>
+          <div className="trip-summary-accent text-xl font-black text-cyan-300 mt-1">
+            {overallTotals.brass.toFixed(2)} Brass
           </div>
-          <div className="text-2xl font-black text-emerald-400 mt-2">
-            ₹{summaryData.totalClearedAmount.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Received / Cleared Payments
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Amount Pending
-            </span>
-            <Clock className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black text-amber-400 mt-2">
-            ₹{summaryData.totalPendingAmount.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Balance Due
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Total Expenses
-            </span>
-            <Receipt className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-2xl font-black text-rose-400 mt-2">
-            ₹{summaryData.totalExpenses.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Cement, GGBS, Labour & Material
-          </span>
+          <div className="text-[10px] text-slate-500">Site: {currentSiteKey}</div>
         </div>
       </div>
 
-      {/* Separate Cost Cards: Cement, GGBS, Labour Payment, Diesel, Material, Vehicle Rent */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Cement
-            </span>
-            <Layers className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="text-2xl font-black text-cyan-300 mt-2">
-            ₹{summaryData.cementAmount.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            {(summaryData.cementKg / 1000).toFixed(2)} MT Cement Cost
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              GGBS
-            </span>
-            <Layers className="w-4 h-4 text-purple-400" />
-          </div>
-          <div className="text-2xl font-black text-purple-300 mt-2">
-            ₹{summaryData.ggbsAmount.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            {(summaryData.ggbsKg / 1000).toFixed(2)} MT GGBS Cost
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Labour Payment
-            </span>
-            <Users className="w-4 h-4 text-blue-400" />
-          </div>
-          <div className="text-2xl font-black text-blue-400 mt-2">
-            ₹{summaryData.labourTotal.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Staff & Labour Wages
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Diesel
-            </span>
-            <Fuel className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black text-amber-400 mt-2">
-            ₹{summaryData.dieselTotal.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Fuel Expenses
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Material
-            </span>
-            <Package className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-black text-emerald-400 mt-2">
-            ₹{summaryData.materialTotal.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Haulage Trips Only
-          </span>
-        </div>
-
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Vehicle Rent
-            </span>
-            <Truck className="w-4 h-4 text-rose-400" />
-          </div>
-          <div className="text-2xl font-black text-rose-400 mt-2">
-            ₹{summaryData.vehicleRentTotal.toLocaleString('en-IN')}
-          </div>
-          <span className="text-[10px] text-slate-500 mt-1 block">
-            Vehicle Rental
-          </span>
-        </div>
-      </div>
-
-      {/* Month-Wise & Year-Wise Profit / Loss Boxes */}
-      <div className="space-y-4 font-mono">
-        <div className="bg-[#0b1322] border border-[#1b273d] px-4 py-3 rounded-2xl shadow-xl text-xs flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] uppercase font-bold text-slate-400 mr-1 inline-flex items-center gap-1">
-              <CalendarRange className="w-3.5 h-3.5 text-cyan-400" />
-              <span>P&L Boxes:</span>
-            </span>
-            {(Object.keys(BREAKDOWN_LABELS) as PnlBreakdownMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setBreakdownMode(mode)}
-                className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition ${
-                  breakdownMode === mode
-                    ? 'bg-cyan-600 text-white shadow-sm'
-                    : 'bg-[#070d1a] text-slate-300 hover:text-white border border-[#1b273d]'
-                }`}
-              >
-                {BREAKDOWN_LABELS[mode]}
-              </button>
-            ))}
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl no-print">
+        <div className="flex flex-wrap items-center gap-3 flex-1">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
+            <input
+              type="text"
+              placeholder="Search by material, date..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setScopeMode('ALL_SITES')}
-                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ALL_SITES'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                All Sites
-              </button>
-              <button
-                type="button"
-                onClick={() => setScopeMode('ACTIVE_SITE')}
-                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                  scopeMode === 'ACTIVE_SITE'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {currentSiteKey}
-              </button>
-            </div>
-
-            {(fromDate || toDate) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFromDate('');
-                  setToDate('');
-                }}
-                className="px-3 py-1.5 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1"
-              >
-                <RotateCcw className="w-3 h-3 text-cyan-400" />
-                <span>All Dates</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {summaryData.visibleRows.length === 0 ? (
-          <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-10 text-center text-slate-500 font-sans text-xs">
-            No {BREAKDOWN_LABELS[breakdownMode].toLowerCase()} Profit & Loss records found.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {summaryData.visibleRows.map((row) => {
-              const rowIsProfit = row.pnl >= 0;
-              return (
-                <div
-                  key={row.key}
-                  className={`rounded-2xl p-5 border shadow-xl flex flex-col justify-between space-y-3 bg-[#0b1322] transition ${
-                    rowIsProfit
-                      ? 'border-[#1b273d] hover:border-emerald-500/40'
-                      : 'border-rose-500/30 hover:border-rose-500/50'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                        {BREAKDOWN_LABELS[breakdownMode]}
-                      </span>
-                      <h4 className="text-sm font-black text-cyan-300 font-sans truncate mt-0.5">
-                        {row.label}
-                      </h4>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${
-                        rowIsProfit
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                      }`}
-                    >
-                      {rowIsProfit ? 'PROFIT' : 'LOSS'}
-                    </span>
-                  </div>
-
-                  <div>
-                    <div
-                      className={`text-xl font-black ${
-                        rowIsProfit ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {row.pnl < 0 ? '-' : ''}₹{Math.abs(row.pnl).toLocaleString('en-IN')}
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
-                      <div>
-                        Sale:{' '}
-                        <strong className="text-white">₹{row.sale.toLocaleString('en-IN')}</strong> •
-                        Exp:{' '}
-                        <strong className="text-rose-400">
-                          ₹{row.expenses.toLocaleString('en-IN')}
-                        </strong>
-                      </div>
-                      <div>
-                        Cleared:{' '}
-                        <strong className="text-emerald-400">
-                          ₹{row.cleared.toLocaleString('en-IN')}
-                        </strong>{' '}
-                        • Pend:{' '}
-                        <strong className="text-amber-400">
-                          ₹{row.pending.toLocaleString('en-IN')}
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-[#1b273d] flex items-center justify-between text-[10px] text-slate-400">
-                    <span>Cem: ₹{row.cementAmount.toLocaleString('en-IN')}</span>
-                    <span>GGBS: ₹{row.ggbsAmount.toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Date Filter Strip */}
-      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-wrap items-center justify-between gap-3 font-mono text-xs shadow-xl">
-        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
             <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
             <input
@@ -1145,202 +749,226 @@ export const OwnerViewPage: React.FC = () => {
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setFromDate('');
-              setToDate('');
-            }}
-            className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
-          >
-            <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-            <span>All Dates</span>
-          </button>
+          {(fromDate || toDate || searchQuery) && (
+            <button
+              onClick={() => {
+                setFromDate('');
+                setToDate('');
+                setSearchQuery('');
+              }}
+              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              title="Reset Filters"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
 
-        <div className="text-slate-400">
-          Showing <strong className="text-white">{summaryData.visibleRows.length}</strong> period(s)
+        <div className="text-slate-400 text-right">
+          Showing <strong className="text-white">{filtered.length}</strong> of {trips.length} records for{' '}
+          <strong className="text-blue-400">{currentSiteKey}</strong>
         </div>
       </div>
 
-      {/* Added Labour / Diesel / Other Expenses Table */}
-      {summaryData.visibleExpenses.length > 0 && (
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-          <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-rose-400" />
-              <span>Added Labour, Diesel & Other Expenses</span>
-            </span>
-            <span className="text-[11px] text-slate-400">
-              {summaryData.visibleExpenses.length} Entry(ies)
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                  <th className="py-3.5 px-5">Date</th>
-                  <th className="py-3.5 px-5">Site</th>
-                  <th className="py-3.5 px-5">Category</th>
-                  <th className="py-3.5 px-5">Description</th>
-                  <th className="py-3.5 px-5 text-right">Amount (₹)</th>
-                  <th className="py-3.5 px-5 text-right">Actions</th>
+      <div className="bg-[#0B1220] border border-[#1E293B] rounded-2xl overflow-hidden shadow-2xl">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1E293B] text-[10px] font-extrabold uppercase text-slate-400 bg-[#080d19]/80 font-mono">
+                <th className="py-3 px-4 text-left">DATE</th>
+                <th className="py-3 px-4 text-left font-sans">RAW MATERIAL (CATALOG)</th>
+                <th className="py-3 px-3 text-center">TRIPS</th>
+                <th className="py-3 px-3 text-right">DAY BRASS</th>
+                <th className="py-3 px-3 text-right">RATE / BRASS (₹)</th>
+                <th className="py-3 px-4 text-right">TOTAL AMOUNT (₹)</th>
+                <th className="py-3 px-4 text-center no-print">ACTION</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1E293B]/60 text-slate-200">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-500 font-sans">
+                    No haulage trips logged for site <strong>{currentSiteKey}</strong> matching the selected range.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#121c2d] text-slate-200">
-                {summaryData.visibleExpenses.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-3.5 px-5 text-slate-300 font-bold">
-                      {formatDateDMY(exp.date)}
-                    </td>
-                    <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
-                    <td className="py-3.5 px-5 text-amber-300">
-                      {CATEGORY_LABELS[exp.category]}
-                    </td>
-                    <td className="py-3.5 px-5 font-sans font-bold text-white">{exp.title}</td>
-                    <td className="py-3.5 px-5 text-right font-extrabold text-rose-400">
-                      ₹{exp.amount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-5 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(exp)}
-                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteExpense(exp)}
-                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+              ) : (
+                filtered.map((t) => {
+                  const rowGrossAmount = Math.round(
+                    (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0)
+                  );
 
-      {/* Edit Expense Modal */}
+                  return (
+                    <tr key={t.id} className="hover:bg-[#121c33]/50 transition-colors">
+                      <td className="py-3 px-4 font-mono text-left whitespace-nowrap text-slate-300 font-bold">
+                        {formatDateDMY(t.tripDate)}
+                      </td>
+
+                      <td className="py-3 px-4 font-bold text-cyan-300 font-sans">{t.materialName}</td>
+                      <td className="py-3 px-3 text-center font-mono font-bold">{t.dayTrips}</td>
+
+                      <td className="py-3 px-3 text-right font-mono">{t.brassPerTrip} Brass</td>
+
+                      <td className="py-3 px-3 text-right font-mono text-emerald-400">
+                        ₹{Number(t.ratePerBrass || 0).toLocaleString('en-IN')} / Brass
+                      </td>
+
+                      <td className="py-3 px-4 text-right font-mono font-black text-emerald-400">
+                        ₹{rowGrossAmount.toLocaleString('en-IN')}
+                      </td>
+
+                      <td className="py-3 px-4 text-center no-print">
+                        {canEditOrDelete ? (
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              onClick={() => handleEdit(t)}
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
+                              title="Edit Trip"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(t.id)}
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
+                              title="Delete Trip"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500 text-[10px] inline-flex items-center gap-1 font-mono">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Only</span>
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {isModalOpen && (
-        <div
-          onClick={() => setIsModalOpen(false)}
-          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl"
-          >
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
-              <div>
-                <h3 className="text-white font-bold text-base">Edit Expense</h3>
-                <p className="text-[11px] text-slate-400 font-mono">
-                  Labour payment, diesel, or other expense
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-white transition cursor-pointer"
-              >
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm no-print animate-in fade-in">
+          <div className="bg-[#121927] border border-[#1E293B] rounded-2xl w-full max-w-lg p-6 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="flex justify-between items-center border-b border-[#1E293B] pb-3">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Truck className="w-4 h-4 text-blue-400" />
+                <span>
+                  {editingId
+                    ? `Edit Haulage Trip (${currentSiteKey})`
+                    : `Log Haulage Trips for ${currentSiteKey}`}
+                </span>
+              </h3>
+              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveExpense} className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={expDate}
-                    onChange={(e) => setExpDate(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Category *</label>
-                  <select
-                    value={expCategory}
-                    onChange={(e) => setExpCategory(e.target.value as ExpenseCategoryType)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-amber-300 font-bold outline-none focus:border-cyan-500"
-                  >
-                    <option value="LABOUR_PAYMENT">Labour Payment</option>
-                    <option value="DIESEL">Diesel</option>
-                    <option value="HAULAGE_MATERIAL">Haulage / Material</option>
-                    <option value="MAINTENANCE">Maintenance</option>
-                    <option value="OTHER">Other Expense</option>
-                  </select>
-                </div>
-              </div>
-
+            <form onSubmit={handleSave} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-slate-400 font-bold mb-1">Title / Description *</label>
+                <label className="block text-slate-300 font-bold mb-1">Trip Date *</label>
                 <input
-                  type="text"
+                  type="date"
                   required
-                  placeholder={
-                    expCategory === 'LABOUR_PAYMENT'
-                      ? 'e.g. Labour wages / operator payment'
-                      : expCategory === 'DIESEL'
-                        ? 'e.g. Diesel filling'
-                        : 'e.g. Site / equipment expense'
-                  }
-                  value={expTitle}
-                  onChange={(e) => setExpTitle(e.target.value)}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
+                  value={tripDate}
+                  onChange={(e) => setTripDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-[#162032] border border-[#1E293B] rounded-xl text-white outline-none focus:border-blue-500"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">
+                  Select Raw Material (Raw Materials Catalog) *
+                </label>
+                <select
+                  value={materialName}
+                  onChange={(e) => handleMaterialChange(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-[#162032] border border-[#1E293B] rounded-xl text-amber-300 font-bold outline-none cursor-pointer focus:border-blue-500"
+                >
+                  {availableRawMaterials.map((m, idx) => (
+                    <option key={m.id || idx} value={m.name}>
+                      {m.name} (₹{m.rate.toLocaleString('en-IN')} / {m.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Amount (₹) *</label>
+                  <label className="block text-slate-300 font-bold mb-1">Day Trips *</label>
                   <input
                     type="number"
                     min="1"
-                    step="any"
                     required
-                    placeholder="0"
-                    value={expAmount}
-                    onChange={(e) => setExpAmount(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
+                    value={dayTrips}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDayTrips(val === '' ? '' : Number(val));
+                    }}
+                    className="w-full px-3 py-2 bg-[#162032] border border-[#1E293B] rounded-xl text-white font-mono outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 font-bold mb-1">Payment Mode</label>
-                  <select
-                    value={expMode}
-                    onChange={(e) => setExpMode(e.target.value as 'UPI' | 'CASH' | 'BANK')}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
-                  >
-                    <option value="UPI">UPI</option>
-                    <option value="CASH">Cash</option>
-                    <option value="BANK">Bank Transfer</option>
-                  </select>
+                  <label className="block text-slate-300 font-bold mb-1">Day Brass *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={brassPerTrip}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBrassPerTrip(val === '' ? '' : Number(val));
+                    }}
+                    className="w-full px-3 py-2 bg-[#162032] border border-[#1E293B] rounded-xl text-white font-mono outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Rate / Brass (₹) *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={ratePerBrass}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRatePerBrass(val === '' ? '' : Number(val));
+                    }}
+                    className="w-full px-3 py-2 bg-[#162032] border border-[#1E293B] rounded-xl text-emerald-400 font-mono outline-none focus:border-blue-500"
+                  />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#1e293b]">
+              <div className="p-3.5 rounded-xl bg-[#080d19] border border-[#1E293B] flex justify-between items-center font-mono">
+                <div>
+                  <span className="text-xs font-bold text-slate-300 block">Total Day Amount:</span>
+                  <span className="text-[10px] text-slate-500">
+                    {`(${brassPerTrip || 0} Brass × ₹${ratePerBrass || 0})`}
+                  </span>
+                </div>
+                <span className="text-base font-black text-amber-400">
+                  ₹{computedTotalAmount.toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#1E293B]">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-slate-300 hover:text-white bg-[#0b0f17] cursor-pointer"
+                  className="px-4 py-2 text-slate-400 hover:text-white cursor-pointer font-sans"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-white font-bold bg-emerald-600 hover:bg-emerald-500 cursor-pointer transition"
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer font-sans shadow-lg shadow-blue-600/30 transition"
                 >
-                  Update Expense
+                  {editingId ? 'Update Record' : `Save for ${currentSiteKey}`}
                 </button>
               </div>
             </form>
@@ -1351,4 +979,4 @@ export const OwnerViewPage: React.FC = () => {
   );
 };
 
-export default OwnerViewPage;
+export default MaterialHaulageTripsModule;
