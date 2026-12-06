@@ -14,7 +14,8 @@ import {
   Phone,
   Wrench,
   Percent,
-  ArrowUpDown
+  ArrowUpDown,
+  MapPin
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -29,6 +30,7 @@ interface RMCInvoice {
   paymentTerms: string;
   projectSite: string;
   siteAddress: string;
+  siteLocation?: string;
   hsnCode: string;
   mixGrade: string;
   vehicleNo: string;
@@ -81,6 +83,26 @@ const extractCleanSiteName = (name: string): string => {
 const resolveSiteStorageKey = (rawSiteKey?: string): string => {
   const clean = extractCleanSiteName(rawSiteKey || '');
   return clean || 'BILGI';
+};
+
+const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
+  const collected: string[] = [];
+  if (Array.isArray(extraList)) {
+    extraList.forEach((item) => {
+      const s = String(item || '').trim();
+      if (s && !collected.includes(s)) collected.push(s);
+    });
+  }
+  if (typeof rawLoc === 'string' && rawLoc.trim()) {
+    rawLoc
+      .split(/\s*(?:\||\/|,|;)\s*/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => {
+        if (!collected.includes(part)) collected.push(part);
+      });
+  }
+  return collected;
 };
 
 const extractGradeCode = (raw: any): string => {
@@ -295,6 +317,9 @@ export const BillingRMC: React.FC = () => {
     hsnCode: '38245010 (Ready-Mix Concrete)'
   });
 
+  const [clientLocationOptions, setClientLocationOptions] = useState<string[]>([]);
+  const [selectedDeliveryLocation, setSelectedDeliveryLocation] = useState<string>('');
+
   const [measurementItems, setMeasurementItems] = useState<any[]>([]);
   const [selectedWorkId, setSelectedWorkId] = useState<string>('ALL');
 
@@ -500,14 +525,23 @@ export const BillingRMC: React.FC = () => {
             !v.equipmentType;
           return v.vehicleNo.length > 0 && isMixer && v.isActive;
         });
-      }
+    }
 
-  const finalTrucks = parsedTrucks.length > 0
-    ? parsedTrucks
-    : [{ vehicleNo: 'KA28AC3087', equipmentType: 'Transit Mixer', capacityM3: 8, isActive: true }];
+    const finalTrucks = parsedTrucks.length > 0
+      ? parsedTrucks
+      : [{ vehicleNo: 'KA28AC3087', equipmentType: 'Transit Mixer', capacityM3: 8, isActive: true }];
 
-  setTransitTrucks(finalTrucks);
-  return finalTrucks;
+    setTransitTrucks(finalTrucks);
+    return finalTrucks;
+  };
+
+  const handleSelectDeliveryLocation = (nextLoc: string) => {
+    setSelectedDeliveryLocation(nextLoc);
+    setSiteDetails(prev => ({
+      ...prev,
+      siteAddress: nextLoc,
+      clientAddress: prev.clientAddress || nextLoc
+    }));
   };
 
   const handleToggleAllBillsGst = async () => {
@@ -582,141 +616,164 @@ export const BillingRMC: React.FC = () => {
   };
 
   const loadSiteData = (preserveModalInputs = false) => {
-  const siteKey = getActiveSiteKey();
-  setCurrentSiteKey(siteKey);
-  const loadedCatalog = loadMaterialCategories(siteKey);
+    const siteKey = getActiveSiteKey();
+    setCurrentSiteKey(siteKey);
+    const loadedCatalog = loadMaterialCategories(siteKey);
 
-  try {
-    let foundSite: any = null;
+    try {
+      let foundSite: any = null;
+      let allOngoingList: any[] = [];
 
-    const ongoingRaw = localStorage.getItem('concrete360_ongoing_sites') || localStorage.getItem('concrete360_sites');
-    if (ongoingRaw) {
-      try {
-        const parsedList = JSON.parse(ongoingRaw);
-        if (Array.isArray(parsedList) && parsedList.length > 0) {
-          foundSite = parsedList.find((s: any) => extractCleanSiteName(s.name || s.siteName || s.id) === siteKey);
-        }
-      } catch {}
-    }
-
-    if (!foundSite) {
-      const activeRaw = localStorage.getItem('concrete360_active_site');
-      if (activeRaw) {
+      const ongoingRaw = localStorage.getItem('concrete360_ongoing_sites') || localStorage.getItem('concrete360_sites');
+      if (ongoingRaw) {
         try {
-          foundSite = JSON.parse(activeRaw);
+          const parsedList = JSON.parse(ongoingRaw);
+          if (Array.isArray(parsedList) && parsedList.length > 0) {
+            allOngoingList = parsedList;
+            foundSite = parsedList.find((s: any) => extractCleanSiteName(s.name || s.siteName || s.id) === siteKey);
+          }
         } catch {}
       }
-    }
 
-    let registeredPhone = '';
-    try {
-      const regRaw = localStorage.getItem('concrete360_site_phone_registry');
-      if (regRaw) {
-        const regMap = JSON.parse(regRaw);
-        if (regMap && regMap[siteKey]) registeredPhone = regMap[siteKey];
+      if (!foundSite) {
+        const activeRaw = localStorage.getItem('concrete360_active_site');
+        if (activeRaw) {
+          try {
+            foundSite = JSON.parse(activeRaw);
+          } catch {}
+        }
       }
-    } catch {}
 
-    if (foundSite) {
-      const resolvedClient = foundSite.clientName || foundSite.client || siteKey;
-      const resolvedLocation = foundSite.location || foundSite.address || 'Ainapur Site';
-      const resolvedGstin = foundSite.gstin || '';
-      const resolvedPhone = foundSite.phone || foundSite.phoneNumber || foundSite.contactNo || registeredPhone || '';
-      const resolvedProject = foundSite.siteName || foundSite.name || siteKey;
+      let registeredPhone = '';
+      try {
+        const regRaw = localStorage.getItem('concrete360_site_phone_registry');
+        if (regRaw) {
+          const regMap = JSON.parse(regRaw);
+          if (regMap && regMap[siteKey]) registeredPhone = regMap[siteKey];
+        }
+      } catch {}
 
-      setSiteDetails({
-        clientName: resolvedClient,
-        clientAddress: resolvedLocation,
-        clientGstin: resolvedGstin,
-        clientPhone: resolvedPhone,
-        paymentTerms: foundSite.paymentTerms || 'Advance',
-        projectSite: resolvedProject,
-        siteAddress: resolvedLocation,
-        hsnCode: foundSite.hsnCode || '38245010 (Ready-Mix Concrete)'
-      });
-    }
+      if (foundSite) {
+        const resolvedClient = foundSite.clientName || foundSite.client || siteKey;
+        const resolvedLocation = foundSite.location || foundSite.address || 'Ainapur Site';
+        const resolvedGstin = foundSite.gstin || '';
+        const resolvedPhone = foundSite.phone || foundSite.phoneNumber || foundSite.contactNo || registeredPhone || '';
+        const resolvedProject = foundSite.siteName || foundSite.name || siteKey;
 
-    const loadedTrucks = loadTransitMixers(siteKey);
+        // Collect all locations across this site AND any other sites belonging to the same client
+        const sameClientSites = allOngoingList.filter(
+          (s: any) =>
+            String(s?.clientName || '').trim().toUpperCase() ===
+            String(resolvedClient).trim().toUpperCase()
+        );
+        const gatheredLocs = new Set<string>(parseLocationsList(resolvedLocation, foundSite.locations));
+        sameClientSites.forEach((s: any) => {
+          parseLocationsList(s.location, s.locations).forEach((l) => gatheredLocs.add(l));
+          const sTitle = String(s.siteName || s.name || '').trim();
+          if (sTitle) gatheredLocs.add(sTitle);
+        });
+        const locChoices = Array.from(gatheredLocs).filter(Boolean);
+        setClientLocationOptions(locChoices);
 
-    const savedInvoices = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
-    let existingInvoices: RMCInvoice[] = [];
-    if (savedInvoices) {
-      const parsedI = JSON.parse(savedInvoices);
-      if (Array.isArray(parsedI)) {
-        const sortedI = sortInvoicesByDate(parsedI, sortDirection);
-        existingInvoices = sortedI;
-        setInvoices(sortedI);
+        const activeDelivery =
+          selectedDeliveryLocation && locChoices.includes(selectedDeliveryLocation)
+            ? selectedDeliveryLocation
+            : resolvedLocation;
+        setSelectedDeliveryLocation(activeDelivery);
+
+        setSiteDetails({
+          clientName: resolvedClient,
+          clientAddress: resolvedLocation,
+          clientGstin: resolvedGstin,
+          clientPhone: resolvedPhone,
+          paymentTerms: foundSite.paymentTerms || 'Advance',
+          projectSite: resolvedProject,
+          siteAddress: activeDelivery,
+          hsnCode: foundSite.hsnCode || '38245010 (Ready-Mix Concrete)'
+        });
+      }
+
+      const loadedTrucks = loadTransitMixers(siteKey);
+
+      const savedInvoices = localStorage.getItem(`concrete360_site_invoices_${siteKey}`);
+      let existingInvoices: RMCInvoice[] = [];
+      if (savedInvoices) {
+        const parsedI = JSON.parse(savedInvoices);
+        if (Array.isArray(parsedI)) {
+          const sortedI = sortInvoicesByDate(parsedI, sortDirection);
+          existingInvoices = sortedI;
+          setInvoices(sortedI);
+        } else {
+          setInvoices([]);
+        }
       } else {
         setInvoices([]);
       }
-    } else {
-      setInvoices([]);
-    }
 
-    const bulkGst = getSiteBulkGstPreference(siteKey, existingInvoices);
-    setAllBillsGstEnabled(bulkGst);
+      const bulkGst = getSiteBulkGstPreference(siteKey, existingInvoices);
+      setAllBillsGstEnabled(bulkGst);
 
-    const measurementsRaw = localStorage.getItem(`concrete360_advanced_measurements_${siteKey}`);
-    let parsedM: any[] = [];
-    if (measurementsRaw) {
-      try {
-        const arr = JSON.parse(measurementsRaw);
-        if (Array.isArray(arr)) parsedM = arr;
-      } catch {}
-    }
-
-    setMeasurementItems(parsedM);
-
-    const netTotalVol = parsedM.reduce((sum: number, it: any) => sum + (Number(it.volumeM3) || 0), 0);
-    const wastage = getPersistedWastage(siteKey);
-    const grossTotalVol = netTotalVol * (1 + wastage / 100);
-    setTotalReportVolume(Number(grossTotalVol.toFixed(2)));
-
-    const alreadyInvoiced = existingInvoices.reduce((sum: number, inv: any) => sum + (Number(inv.volumeM3) || 0), 0);
-    let rem = Math.max(0, grossTotalVol - alreadyInvoiced);
-    rem = Number(rem.toFixed(2));
-    setRemainingVolume(rem);
-
-    if (selectedWorkId !== 'ALL') {
-      const selItem = parsedM.find(it => it.id === selectedWorkId);
-      if (selItem) {
-        const selGross = (Number(selItem.volumeM3) || 0) * (1 + wastage / 100);
-        const workAlreadyInvoiced = existingInvoices
-          .filter(inv => inv.workElementId === selectedWorkId)
-          .reduce((sum, inv) => sum + (Number(inv.volumeM3) || 0), 0);
-        rem = Number(Math.max(0, selGross - workAlreadyInvoiced).toFixed(2));
-        setRemainingVolume(rem);
-      }
-    }
-
-    if (!preserveModalInputs && !isModalOpen) {
-      const reportGrade = resolveGradeFromReports(siteKey, parsedM);
-      setMixGrade(reportGrade);
-      setUnitRate(fetchRateForGrade(reportGrade, loadedCatalog));
-      setApplyGst(bulkGst);
-
-      let activeVNo = selectedVehicleNo;
-      if (!activeVNo || !loadedTrucks.some(t => t.vehicleNo === activeVNo)) {
-        activeVNo = loadedTrucks[0]?.vehicleNo || 'KA28AC3087';
-        setSelectedVehicleNo(activeVNo);
+      const measurementsRaw = localStorage.getItem(`concrete360_advanced_measurements_${siteKey}`);
+      let parsedM: any[] = [];
+      if (measurementsRaw) {
+        try {
+          const arr = JSON.parse(measurementsRaw);
+          if (Array.isArray(arr)) parsedM = arr;
+        } catch {}
       }
 
-      const activeMixer = loadedTrucks.find(t => t.vehicleNo === activeVNo) || loadedTrucks[0];
-      const mixerCapacity = activeMixer?.capacityM3 || 8;
-      const defaultVol = rem > 0 && rem < mixerCapacity ? rem : mixerCapacity;
-      setVolumeM3(defaultVol);
-      setDiscountType('flat');
-      setDiscountValue('');
-      setPumpType('none');
-      setPumpRate(10000);
-    } else {
-      const activeCode = extractGradeCode({ grade: mixGrade }) || mixGrade || 'M25';
-      const latestRate = fetchRateForGrade(activeCode, loadedCatalog);
-      if (latestRate > 0) {
-        setUnitRate(latestRate);
+      setMeasurementItems(parsedM);
+
+      const netTotalVol = parsedM.reduce((sum: number, it: any) => sum + (Number(it.volumeM3) || 0), 0);
+      const wastage = getPersistedWastage(siteKey);
+      const grossTotalVol = netTotalVol * (1 + wastage / 100);
+      setTotalReportVolume(Number(grossTotalVol.toFixed(2)));
+
+      const alreadyInvoiced = existingInvoices.reduce((sum: number, inv: any) => sum + (Number(inv.volumeM3) || 0), 0);
+      let rem = Math.max(0, grossTotalVol - alreadyInvoiced);
+      rem = Number(rem.toFixed(2));
+      setRemainingVolume(rem);
+
+      if (selectedWorkId !== 'ALL') {
+        const selItem = parsedM.find(it => it.id === selectedWorkId);
+        if (selItem) {
+          const selGross = (Number(selItem.volumeM3) || 0) * (1 + wastage / 100);
+          const workAlreadyInvoiced = existingInvoices
+            .filter(inv => inv.workElementId === selectedWorkId)
+            .reduce((sum, inv) => sum + (Number(inv.volumeM3) || 0), 0);
+          rem = Number(Math.max(0, selGross - workAlreadyInvoiced).toFixed(2));
+          setRemainingVolume(rem);
+        }
       }
-    }
-  } catch {}
+
+      if (!preserveModalInputs && !isModalOpen) {
+        const reportGrade = resolveGradeFromReports(siteKey, parsedM);
+        setMixGrade(reportGrade);
+        setUnitRate(fetchRateForGrade(reportGrade, loadedCatalog));
+        setApplyGst(bulkGst);
+
+        let activeVNo = selectedVehicleNo;
+        if (!activeVNo || !loadedTrucks.some(t => t.vehicleNo === activeVNo)) {
+          activeVNo = loadedTrucks[0]?.vehicleNo || 'KA28AC3087';
+          setSelectedVehicleNo(activeVNo);
+        }
+
+        const activeMixer = loadedTrucks.find(t => t.vehicleNo === activeVNo) || loadedTrucks[0];
+        const mixerCapacity = activeMixer?.capacityM3 || 8;
+        const defaultVol = rem > 0 && rem < mixerCapacity ? rem : mixerCapacity;
+        setVolumeM3(defaultVol);
+        setDiscountType('flat');
+        setDiscountValue('');
+        setPumpType('none');
+        setPumpRate(10000);
+      } else {
+        const activeCode = extractGradeCode({ grade: mixGrade }) || mixGrade || 'M25';
+        const latestRate = fetchRateForGrade(activeCode, loadedCatalog);
+        if (latestRate > 0) {
+          setUnitRate(latestRate);
+        }
+      }
+    } catch {}
   };
 
   useEffect(() => {
@@ -882,6 +939,12 @@ export const BillingRMC: React.FC = () => {
     setEditingInvoiceId(inv.id);
     const code = extractGradeCode({ grade: inv.mixGrade }) || inv.mixGrade;
     setMixGrade(code);
+
+    const invLoc = inv.siteLocation || inv.siteAddress || siteDetails.siteAddress;
+    if (invLoc) {
+      setSelectedDeliveryLocation(invLoc);
+      setClientLocationOptions((prev) => (prev.includes(invLoc) ? prev : [...prev, invLoc]));
+    }
     
     const existingVNo = inv.vehicleNo || (transitTrucks[0]?.vehicleNo ?? 'KA28AC3087');
     if (existingVNo && !transitTrucks.some(t => t.vehicleNo === existingVNo)) {
@@ -1089,7 +1152,7 @@ export const BillingRMC: React.FC = () => {
           <div class="party-box">
             <div class="party-title">Delivery / Site Dispatch Destination:</div>
             <div><strong>Project:</strong> ${inv.projectSite}</div>
-            <div><strong>Site Address:</strong> ${inv.siteAddress}</div>
+            <div><strong>Site Location / Address:</strong> ${inv.siteLocation || inv.siteAddress}</div>
             <div><strong>HSN/SAC Code:</strong> ${inv.hsnCode}</div>
             <div><strong>Transit Mixer Billed:</strong> 1 Load (${inv.volumeM3} m³ total) [V.No: ${inv.vehicleNo}]</div>
           </div>
@@ -1253,7 +1316,7 @@ export const BillingRMC: React.FC = () => {
   const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreate) {
-      alert('Permission Denied: Read-Only accounts cannot create or modify invoices.');
+      alert('Read-Only mode: Data entry is restricted.');
       return;
     }
 
@@ -1261,6 +1324,8 @@ export const BillingRMC: React.FC = () => {
     const finalVolume = Number(volumeM3) || 0;
     const finalRate = Number(unitRate) || 0;
     const finalVehicle = selectedVehicleNo || (transitTrucks[0]?.vehicleNo ?? 'N/A');
+    const resolvedDelivery =
+      selectedDeliveryLocation.trim() || siteDetails.siteAddress || 'Ainapur Site';
 
     if (editingInvoiceId) {
       if (!canEditOrDelete) {
@@ -1280,7 +1345,8 @@ export const BillingRMC: React.FC = () => {
           clientPhone: resolvedPhone || i.clientPhone || '',
           paymentTerms: siteDetails.paymentTerms || i.paymentTerms,
           projectSite: siteDetails.projectSite || i.projectSite,
-          siteAddress: siteDetails.siteAddress || i.siteAddress,
+          siteAddress: resolvedDelivery,
+          siteLocation: resolvedDelivery,
           hsnCode: siteDetails.hsnCode || i.hsnCode,
           mixGrade,
           vehicleNo: finalVehicle,
@@ -1347,7 +1413,8 @@ export const BillingRMC: React.FC = () => {
         clientPhone: resolvedPhone,
         paymentTerms: siteDetails.paymentTerms,
         projectSite: siteDetails.projectSite || currentSiteKey,
-        siteAddress: siteDetails.siteAddress || 'Ainapur Site',
+        siteAddress: resolvedDelivery,
+        siteLocation: resolvedDelivery,
         hsnCode: siteDetails.hsnCode,
         mixGrade,
         vehicleNo: finalVehicle,
@@ -1452,12 +1519,32 @@ export const BillingRMC: React.FC = () => {
             BILLING & INVOICING ({currentSiteKey}) [Client: {siteDetails.clientName}]
           </span>
           <h2 className="text-xl font-black text-white mt-1">Customer RMC Tax Invoices</h2>
-          {siteDetails.clientPhone && (
-            <p className="text-xs text-slate-400 font-mono mt-1 flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Contact: <strong className="text-emerald-300">{siteDetails.clientPhone}</strong></span>
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-3 mt-1 font-mono text-xs text-slate-400">
+            {siteDetails.clientPhone && (
+              <span className="flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Contact: <strong className="text-emerald-300">{siteDetails.clientPhone}</strong></span>
+              </span>
+            )}
+            {clientLocationOptions.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 bg-[#0b1322] border border-cyan-500/40 px-2.5 py-1 rounded-xl">
+                <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="text-[10px] uppercase font-bold text-slate-400">Location:</span>
+                <select
+                  value={selectedDeliveryLocation}
+                  onChange={(e) => handleSelectDeliveryLocation(e.target.value)}
+                  aria-label="Change client site location"
+                  className="bg-transparent text-cyan-200 font-bold outline-none cursor-pointer text-xs"
+                >
+                  {clientLocationOptions.map((loc) => (
+                    <option key={loc} value={loc} className="bg-[#0b1322] text-white">
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1576,7 +1663,7 @@ export const BillingRMC: React.FC = () => {
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
                 <th className="py-4 px-6">Date</th>
                 <th className="py-4 px-6">Vehicle No</th>
-                <th className="py-4 px-6">Client Name</th>
+                <th className="py-4 px-6">Client / Location</th>
                 <th className="py-4 px-6">Mix Grade</th>
                 <th className="py-4 px-6">Volume</th>
                 <th className="py-4 px-6">Grand Total</th>
@@ -1595,7 +1682,14 @@ export const BillingRMC: React.FC = () => {
                   <tr key={inv.id} className="hover:bg-[#0e1728] transition-colors">
                     <td className="py-4 px-6 text-slate-300 font-bold">{formatDateDDMMYYYY(inv.date)}</td>
                     <td className="py-4 px-6 text-amber-400 font-black text-sm">{inv.vehicleNo || 'N/A'}</td>
-                    <td className="py-4 px-6 font-sans font-bold text-cyan-300">{inv.clientName}</td>
+                    <td className="py-4 px-6 font-sans">
+                      <div className="font-bold text-cyan-300">{inv.clientName}</div>
+                      {(inv.siteLocation || inv.siteAddress) && (
+                        <div className="text-[11px] font-mono text-slate-400">
+                          {inv.siteLocation || inv.siteAddress}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-4 px-6 text-cyan-400 font-bold">{inv.mixGrade}</td>
                     <td className="py-4 px-6 font-bold">{inv.volumeM3} m³</td>
                     <td className="py-4 px-6 text-emerald-400 font-extrabold">₹{inv.grandTotal.toLocaleString('en-IN')}</td>
@@ -1690,7 +1784,7 @@ export const BillingRMC: React.FC = () => {
       {/* Invoice Generation / Edit Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-3xl shadow-2xl p-6 sm:p-8 space-y-6 font-mono max-h-[92vh] overflow-y-auto">
+          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl w-full max-w-4xl shadow-2xl p-6 sm:p-8 space-y-6 font-mono max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#1b273d] pb-5">
               <div className="flex items-center gap-3.5">
                 <div className="w-11 h-11 rounded-2xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
@@ -1718,6 +1812,43 @@ export const BillingRMC: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveInvoice} className="space-y-5 text-xs sm:text-sm">
+              {/* Client Site / Location Selector */}
+              <div className="bg-[#070d1a] border border-cyan-500/30 p-4 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-cyan-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
+                    <MapPin className="w-4 h-4 text-cyan-400" />
+                    <span>Delivery Site / Location ({siteDetails.clientName || currentSiteKey}):</span>
+                  </label>
+                  <span className="text-[11px] text-slate-400">Select or enter site location</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <select
+                    value={clientLocationOptions.includes(selectedDeliveryLocation) ? selectedDeliveryLocation : '__CUSTOM__'}
+                    onChange={(e) => {
+                      if (e.target.value !== '__CUSTOM__') {
+                        handleSelectDeliveryLocation(e.target.value);
+                      }
+                    }}
+                    className="w-full px-4 py-3.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-cyan-200 font-bold outline-none cursor-pointer text-sm"
+                  >
+                    {clientLocationOptions.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">Custom Location...</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    value={selectedDeliveryLocation}
+                    onChange={(e) => handleSelectDeliveryLocation(e.target.value)}
+                    placeholder="Enter site address / campus"
+                    className="w-full px-4 py-3.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-sm font-sans"
+                  />
+                </div>
+              </div>
+
               {/* Work Element Selector */}
               <div className="bg-[#070d1a] border border-[#1b273d] p-4 rounded-2xl space-y-2">
                 <label className="text-slate-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
