@@ -288,22 +288,7 @@ export const VoucherPage: React.FC = () => {
     return suggested > 0 ? String(Math.round(suggested)) : '';
   };
 
-  const handleReceivedRowNameChange = (rowId: string, typedName: string) => {
-    setReceivedRows((prev) =>
-      prev.map((r) => {
-        if (r.id !== rowId) return r;
-        const suggested = getSuggestedAmountForClient(typedName);
-        return {
-          ...r,
-          partyName: typedName,
-          amount: suggested || r.amount,
-        };
-      })
-    );
-  };
-
   const handleReceivedRowPickClient = (rowId: string, chosenClient: string) => {
-    if (!chosenClient) return;
     setReceivedRows((prev) =>
       prev.map((r) => {
         if (r.id !== rowId) return r;
@@ -994,7 +979,7 @@ export const VoucherPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Add / Edit Voucher Modal (Wide & Big) */}
+      {/* Add / Edit Voucher Modal */}
       {isModalOpen && (
         <div
           onClick={() => setIsModalOpen(false)}
@@ -1111,84 +1096,70 @@ export const VoucherPage: React.FC = () => {
                     </button>
                   </div>
 
-                  {receivedRows.map((row, index) => {
-                    const q = row.partyName.trim().toLowerCase();
-                    const suggestions = q
-                      ? workDoneClients.filter((c) => c.clientName.toLowerCase().includes(q))
-                      : workDoneClients;
+                  {receivedRows.map((row, index) => (
+                    <div
+                      key={row.id}
+                      className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono uppercase text-cyan-400 font-bold">
+                          Site #{index + 1}
+                        </span>
+                        {receivedRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveReceivedSiteRow(row.id)}
+                            className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
+                            title="Remove site row"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
 
-                    return (
-                      <div
-                        key={row.id}
-                        className="bg-[#121824] border border-[#2a374a] rounded-2xl p-4 space-y-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-mono uppercase text-cyan-400 font-bold">
-                            Site #{index + 1}
-                          </span>
-                          {receivedRows.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveReceivedSiteRow(row.id)}
-                              className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
-                              title="Remove site row"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
+                            Party / Site Name *
+                          </label>
+                          <select
+                            required
+                            value={row.partyName}
+                            onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
+                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
+                          >
+                            <option value="">-- Choose Client / Site from Total Work Done --</option>
+                            {workDoneClients.map((c) => (
+                              <option key={c.clientName} value={c.clientName}>
+                                {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} | Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')}
+                              </option>
+                            ))}
+                          </select>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                          <div className="sm:col-span-2 space-y-2">
-                            <input
-                              type="text"
-                              required
-                              placeholder="Type site / client name to find..."
-                              value={row.partyName}
-                              onChange={(e) => handleReceivedRowNameChange(row.id, e.target.value)}
-                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
-                            />
-                            {suggestions.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                {suggestions.slice(0, 6).map((c) => (
-                                  <button
-                                    key={c.clientName}
-                                    type="button"
-                                    onClick={() => handleReceivedRowPickClient(row.id, c.clientName)}
-                                    className="px-2.5 py-1 rounded-xl bg-[#0b0f17] hover:bg-cyan-950/60 border border-[#2a374a] hover:border-cyan-500/50 text-[11px] font-mono text-cyan-300 cursor-pointer transition"
-                                  >
-                                    {c.clientName} (₹
-                                    {Math.round(c.balanceDue > 0 ? c.balanceDue : c.amountPaid).toLocaleString('en-IN')})
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          <div>
-                            <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                              Amount (₹) *
-                            </label>
-                            <input
-                              type="number"
-                              min="1"
-                              step="any"
-                              required
-                              placeholder="0"
-                              value={row.amount}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setReceivedRows((prev) =>
-                                  prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
-                                );
-                              }}
-                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
-                            />
-                          </div>
+                        <div>
+                          <label className="block text-xs text-slate-300 font-bold mb-1.5">
+                            Amount (₹) *
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="any"
+                            required
+                            placeholder="0"
+                            value={row.amount}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setReceivedRows((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
+                              );
+                            }}
+                            className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
+                          />
                         </div>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
 
                   <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0b0f17] border border-[#2a374a] font-mono">
                     <span className="text-slate-300 text-xs">Total Received Amount:</span>
