@@ -41,6 +41,14 @@ export interface VoucherEntry {
   linkedExpenseId?: string;
 }
 
+interface WorkDoneClientOption {
+  clientName: string;
+  siteKey: string;
+  totalBilled: number;
+  amountPaid: number;
+  balanceDue: number;
+}
+
 const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
   CLIENT_PAYMENT: 'Payment Received (Client)',
   STAFF_LABOUR: 'Staff / Labour Payment',
@@ -109,6 +117,75 @@ const mapVoucherCategoryToOwnerExpense = (cat: VoucherCategoryType): ExpenseCate
   return 'OTHER';
 };
 
+const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] => {
+  const siteKeys = new Set<string>([extractCleanSiteName(fallbackSiteKey)]);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('concrete360_site_invoices_')) {
+        siteKeys.add(extractCleanSiteName(key.slice('concrete360_site_invoices_'.length)));
+      }
+    }
+  } catch {}
+
+  const map = new Map<string, WorkDoneClientOption>();
+
+  siteKeys.forEach((sKey) => {
+    if (!sKey) return;
+    let paymentMap: Record<string, { paidAmount?: number; status?: string }> = {};
+    try {
+      const pRaw = localStorage.getItem(`concrete360_site_payments_${sKey}`);
+      if (pRaw) paymentMap = JSON.parse(pRaw) || {};
+    } catch {}
+
+    let invList: any[] = [];
+    try {
+      const raw = localStorage.getItem(`concrete360_site_invoices_${sKey}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) invList = parsed;
+    } catch {}
+
+    if (invList.length === 0) {
+      map.set(sKey, {
+        clientName: sKey,
+        siteKey: sKey,
+        totalBilled: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+      });
+      return;
+    }
+
+    invList.forEach((inv: any) => {
+      const cName = String(inv.clientName || sKey).trim().toUpperCase();
+      const total = Math.max(0, Number(inv.grandTotalINR || inv.grandTotal) || 0);
+      const savedPay = paymentMap[inv.id];
+      const paid =
+        savedPay?.status === 'CLEARED'
+          ? total
+          : Math.min(Math.max(0, Number(savedPay?.paidAmount) || 0), total);
+      const due = Math.max(0, total - paid);
+
+      const existing = map.get(cName) || {
+        clientName: cName,
+        siteKey: sKey,
+        totalBilled: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+      };
+
+      existing.totalBilled += total;
+      existing.amountPaid += paid;
+      existing.balanceDue += due;
+      map.set(cName, existing);
+    });
+  });
+
+  return Array.from(map.values()).sort(
+    (a, b) => b.balanceDue - a.balanceDue || b.totalBilled - a.totalBilled
+  );
+};
+
 export const VoucherPage: React.FC = () => {
   const getActiveSiteKey = () => {
     try {
@@ -169,6 +246,20 @@ export const VoucherPage: React.FC = () => {
     };
   }, []);
 
+  const workDoneClients = useMemo(
+    () => loadWorkDoneClients(currentSiteKey),
+    [currentSiteKey, refreshTick]
+  );
+
+  const applyWorkDoneClientSelection = (clientName: string, clientsList: WorkDoneClientOption[]) => {
+    setVPartyName(clientName);
+    const found = clientsList.find((c) => c.clientName === clientName);
+    if (found) {
+      const suggested = found.balanceDue > 0 ? found.balanceDue : found.totalBilled;
+      setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
+    }
+  };
+
   const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
     const cleanSite = extractCleanSiteName(siteKey);
     try {
@@ -181,7 +272,9 @@ export const VoucherPage: React.FC = () => {
           date: String(item.date || ''),
           siteKey: extractCleanSiteName(item.siteKey || cleanSite),
           direction: item.direction === 'GIVEN' ? 'GIVEN' : 'RECEIVED',
-          category: (item.category as VoucherCategoryType) || (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
+          category:
+            (item.category as VoucherCategoryType) ||
+            (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
           partyName: String(item.partyName || ''),
           amount: Math.max(0, Number(item.amount) || 0),
           paymentMode: (item.paymentMode as VoucherPaymentMode) || 'UPI',
@@ -247,11 +340,27 @@ export const VoucherPage: React.FC = () => {
       presetCategory || (direction === 'RECEIVED' ? 'CLIENT_PAYMENT' : 'STAFF_LABOUR')
     );
     setVDate(new Date().toISOString().split('T')[0]);
-    setVPartyName('');
-    setVAmount('');
     setVMode('UPI');
     setVRefNo('');
     setVNotes('');
+
+    if (direction === 'RECEIVED') {
+      const clients = loadWorkDoneClients(currentSiteKey);
+      const preferred =
+        clients.find((c) => c.siteKey === extractCleanSiteName(currentSiteKey)) || clients[0];
+      if (preferred) {
+        setVPartyName(preferred.clientName);
+        const suggested = preferred.balanceDue > 0 ? preferred.balanceDue : preferred.totalBilled;
+        setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
+      } else {
+        setVPartyName('');
+        setVAmount('');
+      }
+    } else {
+      setVPartyName('');
+      setVAmount('');
+    }
+
     setIsModalOpen(true);
   };
 
@@ -794,6 +903,9 @@ export const VoucherPage: React.FC = () => {
                   onClick={() => {
                     setVDirection('RECEIVED');
                     setVCategory('CLIENT_PAYMENT');
+                    if (!vPartyName && workDoneClients[0]) {
+                      applyWorkDoneClientSelection(workDoneClients[0].clientName, workDoneClients);
+                    }
                   }}
                   className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
                     vDirection === 'RECEIVED'
@@ -865,6 +977,26 @@ export const VoucherPage: React.FC = () => {
                         ? 'Pump / Vehicle / Diesel Details *'
                         : 'Payee / Expense Name *'}
                 </label>
+
+                {vDirection === 'RECEIVED' && workDoneClients.length > 0 && (
+                  <select
+                    value={workDoneClients.some((c) => c.clientName === vPartyName) ? vPartyName : ''}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        applyWorkDoneClientSelection(e.target.value, workDoneClients);
+                      }
+                    }}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-cyan-300 font-mono text-[11px] font-bold outline-none focus:border-cyan-500 mb-2"
+                  >
+                    <option value="">Select from Total Work Done...</option>
+                    {workDoneClients.map((c) => (
+                      <option key={c.clientName} value={c.clientName}>
+                        {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Billed: ₹{Math.round(c.totalBilled).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <input
                   type="text"
                   required
