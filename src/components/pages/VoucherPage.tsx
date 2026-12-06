@@ -17,6 +17,7 @@ import {
   Truck,
   MapPin,
 } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 import type { ExpenseCategoryType, OwnerExpenseItem } from './OwnerViewPage';
 
@@ -251,11 +252,9 @@ const persistSavedWorkers = (siteKey: string, names: string[]): string[] => {
   const cleaned = Array.from(
     new Set(names.map((n) => String(n || '').trim()).filter(Boolean))
   );
-  cloudStorage.runWithoutCloudQueue(() => {
-    try {
-      localStorage.setItem(getSavedWorkersStorageKey(siteKey), JSON.stringify(cleaned));
-    } catch {}
-  });
+  try {
+    localStorage.setItem(getSavedWorkersStorageKey(siteKey), JSON.stringify(cleaned));
+  } catch {}
   return cleaned;
 };
 
@@ -285,12 +284,10 @@ const persistDieselRateConfig = (siteKey: string, cfg: DieselRateConfig): Diesel
   const cleanSite = extractCleanSiteName(siteKey);
   const safeRate = Math.max(0, Number(cfg.rate) || 0);
   const next: DieselRateConfig = { rate: safeRate, locked: Boolean(cfg.locked) };
-  cloudStorage.runWithoutCloudQueue(() => {
-    try {
-      localStorage.setItem(getDieselRateStorageKey(cleanSite), JSON.stringify(next));
-      localStorage.setItem(`concrete360_diesel_rate_${cleanSite}`, String(safeRate));
-    } catch {}
-  });
+  try {
+    localStorage.setItem(getDieselRateStorageKey(cleanSite), JSON.stringify(next));
+    localStorage.setItem(`concrete360_diesel_rate_${cleanSite}`, String(safeRate));
+  } catch {}
   return next;
 };
 
@@ -325,11 +322,9 @@ const persistRentedRateConfig = (
     engageRate: Math.max(0, Number(cfg.engageRate) || 0),
     locked: Boolean(cfg.locked),
   };
-  cloudStorage.runWithoutCloudQueue(() => {
-    try {
-      localStorage.setItem(getRentedRateStorageKey(cleanSite), JSON.stringify(next));
-    } catch {}
-  });
+  try {
+    localStorage.setItem(getRentedRateStorageKey(cleanSite), JSON.stringify(next));
+  } catch {}
   return next;
 };
 
@@ -701,6 +696,8 @@ export const VoucherPage: React.FC = () => {
     };
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_vouchers_updated', handleSync);
+    window.addEventListener('concrete360_owner_expenses_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_fleet_updated', handleSync);
     window.addEventListener('storage', handleSync);
@@ -708,6 +705,8 @@ export const VoucherPage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_vouchers_updated', handleSync);
+      window.removeEventListener('concrete360_owner_expenses_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_fleet_updated', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -980,6 +979,41 @@ export const VoucherPage: React.FC = () => {
     [staffRows]
   );
 
+  const upsertVoucherToCloud = async (siteKey: string, voucher: VoucherEntry) => {
+    if (!supabase) return;
+    try {
+      cloudStorage.markLocalWrite();
+      await (supabase as any).from('vouchers').upsert({
+        id: voucher.id,
+        site_name: extractCleanSiteName(siteKey),
+        voucher_no: voucher.voucherNo,
+        date: voucher.date,
+        site_location: voucher.siteLocation || '',
+        direction: voucher.direction,
+        category: voucher.category,
+        party_name: voucher.partyName || '',
+        amount: Math.round(Number(voucher.amount) || 0),
+        reference_no: voucher.referenceNo || '',
+        notes: voucher.notes || '',
+        linked_expense_id: voucher.linkedExpenseId || '',
+        raw_data: voucher,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'id' });
+    } catch (err) {
+      console.warn('[VoucherPage] vouchers upsert error:', err);
+    }
+  };
+
+  const deleteVoucherFromCloud = async (voucherId: string) => {
+    if (!supabase) return;
+    try {
+      cloudStorage.markLocalWrite();
+      await (supabase as any).from('vouchers').delete().eq('id', voucherId);
+    } catch (err) {
+      console.warn('[VoucherPage] vouchers delete error:', err);
+    }
+  };
+
   const writeVouchersForSite = (siteKey: string, list: VoucherEntry[]) => {
     const cleanSite = extractCleanSiteName(siteKey);
     cloudStorage.runWithoutCloudQueue(() => {
@@ -1003,6 +1037,10 @@ export const VoucherPage: React.FC = () => {
         cloudStorage.runWithoutCloudQueue(() => {
           localStorage.setItem(expKey, JSON.stringify(filtered));
         });
+        if (supabase) {
+          cloudStorage.markLocalWrite();
+          void (supabase as any).from('owner_expenses').delete().eq('id', targetId);
+        }
         return;
       }
 
@@ -1020,6 +1058,22 @@ export const VoucherPage: React.FC = () => {
       cloudStorage.runWithoutCloudQueue(() => {
         localStorage.setItem(expKey, JSON.stringify([ownerEntry, ...filtered]));
       });
+      if (supabase) {
+        cloudStorage.markLocalWrite();
+        void (supabase as any).from('owner_expenses').upsert({
+          id: ownerEntry.id,
+          site_name: cleanSite,
+          date: ownerEntry.date,
+          category: ownerEntry.category,
+          title: ownerEntry.title,
+          amount: ownerEntry.amount,
+          payment_mode: ownerEntry.paymentMode,
+          notes: ownerEntry.notes || '',
+          source_voucher_id: voucher.id,
+          raw_data: ownerEntry,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+      }
     } catch {}
   };
 
@@ -1191,6 +1245,7 @@ export const VoucherPage: React.FC = () => {
         : [record, ...currentList];
 
       writeVouchersForSite(targetSite, nextList);
+      void upsertVoucherToCloud(targetSite, record);
       syncGivenVoucherToOwnerExpense(record, true);
 
       setIsModalOpen(false);
@@ -1273,6 +1328,7 @@ export const VoucherPage: React.FC = () => {
         };
 
         writeVouchersForSite(sKey, [record, ...siteList]);
+        void upsertVoucherToCloud(sKey, record);
       });
 
       setIsModalOpen(false);
@@ -1333,6 +1389,7 @@ export const VoucherPage: React.FC = () => {
         : [record, ...currentList];
 
       writeVouchersForSite(targetSite, nextList);
+      void upsertVoucherToCloud(targetSite, record);
       syncGivenVoucherToOwnerExpense(record, false);
 
       setIsModalOpen(false);
@@ -1392,6 +1449,7 @@ export const VoucherPage: React.FC = () => {
         : [record, ...currentList];
 
       writeVouchersForSite(targetSite, nextList);
+      void upsertVoucherToCloud(targetSite, record);
       syncGivenVoucherToOwnerExpense(record, false);
 
       setIsModalOpen(false);
@@ -1432,6 +1490,7 @@ export const VoucherPage: React.FC = () => {
       : [record, ...currentList];
 
     writeVouchersForSite(targetSite, nextList);
+    void upsertVoucherToCloud(targetSite, record);
     syncGivenVoucherToOwnerExpense(record, false);
 
     setIsModalOpen(false);
@@ -1451,6 +1510,7 @@ export const VoucherPage: React.FC = () => {
     const currentList = readVouchersForSite(targetSite);
     const nextList = currentList.filter((row) => row.id !== entry.id);
     writeVouchersForSite(targetSite, nextList);
+    void deleteVoucherFromCloud(entry.id);
 
     if (entry.direction === 'GIVEN') {
       syncGivenVoucherToOwnerExpense(entry, true);
