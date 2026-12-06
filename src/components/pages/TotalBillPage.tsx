@@ -11,8 +11,7 @@ import {
   FlaskConical,
   ArrowUpDown,
   Wallet,
-  Check,
-  CheckCircle2
+  Check
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -123,6 +122,41 @@ const readInvoicesForSite = (siteKey: string): any[] => {
   }
 };
 
+const getReceivedVoucherTotalForSite = (siteKey: string): number => {
+  const target = extractCleanSiteName(siteKey);
+  if (!target) return 0;
+
+  let sum = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith('concrete360_site_vouchers_')) continue;
+      const suffixSite = extractCleanSiteName(k.replace('concrete360_site_vouchers_', ''));
+      const vouchers = JSON.parse(localStorage.getItem(k) || '[]');
+      if (!Array.isArray(vouchers)) continue;
+
+      vouchers.forEach((v: any) => {
+        if (v?.direction !== 'RECEIVED') return;
+        const lines =
+          Array.isArray(v.allocations) && v.allocations.length > 0
+            ? v.allocations
+            : [{ partyName: v.partyName || suffixSite, amount: Number(v.amount) || 0 }];
+
+        lines.forEach((ln: any) => {
+          const amt = Math.max(0, Number(ln.amount) || 0);
+          if (amt <= 0) return;
+          const partySite = extractCleanSiteName(ln.partyName || v.partyName || suffixSite);
+          if (partySite === target || (suffixSite === target && !ln.partyName)) {
+            sum += amt;
+          }
+        });
+      });
+    }
+  } catch {}
+
+  return Math.round(sum);
+};
+
 const formatDateDDMMYYYY = (dateStr: string) => {
   if (!dateStr) return '';
   const clean = String(dateStr).trim();
@@ -207,6 +241,34 @@ const resolvePaymentState = (
   };
 };
 
+const applyVoucherPaymentsToLedger = (
+  items: LedgerItem[],
+  voucherReceivedTotal: number
+): LedgerItem[] => {
+  let remainingVoucher = Math.max(0, voucherReceivedTotal);
+  if (remainingVoucher <= 0) return items;
+
+  return items.map((row) => {
+    const total = Math.max(0, Number(row.grandTotal) || 0);
+    const currentPaid = Math.min(total, Math.max(0, Number(row.paidAmount) || 0));
+    const currentPending = Math.max(0, total - currentPaid);
+    const extraFromVoucher = Math.min(currentPending, remainingVoucher);
+    remainingVoucher = Math.max(0, remainingVoucher - extraFromVoucher);
+
+    const paid = currentPaid + extraFromVoucher;
+    const pending = Math.max(0, total - paid);
+    const status: PaymentStatusType =
+      paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
+
+    return {
+      ...row,
+      paidAmount: paid,
+      pendingAmount: pending,
+      paymentStatus: status
+    };
+  });
+};
+
 export const TotalBillPage: React.FC = () => {
   const getUserRole = (): 'ADMIN' | 'EMPLOYEE' | 'READ_ONLY' => {
     try {
@@ -262,9 +324,6 @@ export const TotalBillPage: React.FC = () => {
     rent: 5000
   });
 
-  // Quick Advance / Settlement Bar Input
-  const [advanceInput, setAdvanceInput] = useState<string>('');
-
   // Payment Status Modal State
   const [paymentModalItem, setPaymentModalItem] = useState<LedgerItem | null>(null);
   const [draftPaidAmount, setDraftPaidAmount] = useState<string>('0');
@@ -279,6 +338,8 @@ export const TotalBillPage: React.FC = () => {
         const payRaw = localStorage.getItem(`concrete360_site_payments_${siteKey}`);
         if (payRaw) paymentMap = JSON.parse(payRaw) || {};
       } catch {}
+
+      const voucherReceivedTotal = getReceivedVoucherTotalForSite(siteKey);
 
       // 1. Invoices
       const parsedInvoices = readInvoicesForSite(siteKey);
@@ -331,7 +392,11 @@ export const TotalBillPage: React.FC = () => {
             })
         : [];
 
-      setLedgerItems(sortByDateField([...invoiceLedger, ...haulageLedger], sortDirection));
+      const mergedWithVoucher = applyVoucherPaymentsToLedger(
+        [...invoiceLedger, ...haulageLedger],
+        voucherReceivedTotal
+      );
+      setLedgerItems(sortByDateField(mergedWithVoucher, sortDirection));
 
       // 3. QA / QC Concrete Tests
       const savedTests = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
@@ -381,55 +446,6 @@ export const TotalBillPage: React.FC = () => {
         localStorage.setItem(payKey, JSON.stringify(nextMap));
       });
     } catch {}
-  };
-
-  const applySettlementToItems = (
-    itemsToUpdate: LedgerItem[],
-    totalAdvanceToAllocate: number,
-    forceClearAll = false
-  ) => {
-    const payKey = `concrete360_site_payments_${currentSiteKey}`;
-    let existingMap: Record<string, PaymentRecord> = {};
-    try {
-      const raw = localStorage.getItem(payKey);
-      if (raw) existingMap = JSON.parse(raw) || {};
-    } catch {}
-
-    let remainingAdvance = Math.max(0, totalAdvanceToAllocate);
-    const updatedIds = new Set(itemsToUpdate.map(it => it.id));
-
-    const nextList = ledgerItems.map(row => {
-      if (!updatedIds.has(row.id)) return row;
-      const total = Math.max(0, Number(row.grandTotal) || 0);
-
-      let paid = 0;
-      if (forceClearAll) {
-        paid = total;
-      } else {
-        paid = Math.min(total, remainingAdvance);
-        remainingAdvance = Math.max(0, remainingAdvance - paid);
-      }
-
-      const pending = Math.max(0, total - paid);
-      const status: PaymentStatusType =
-        paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
-
-      existingMap[row.id] = {
-        paidAmount: paid,
-        status,
-        updatedAt: new Date().toISOString()
-      };
-
-      return {
-        ...row,
-        paidAmount: paid,
-        pendingAmount: pending,
-        paymentStatus: status
-      };
-    });
-
-    persistPaymentMap(existingMap);
-    setLedgerItems(nextList);
   };
 
   const handleOpenPaymentModal = (item: LedgerItem) => {
@@ -992,7 +1008,7 @@ export const TotalBillPage: React.FC = () => {
       </div>
 
       {/* Summary Card Banner */}
-      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl space-y-5 font-mono">
+      <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl shadow-xl font-mono">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
@@ -1035,61 +1051,6 @@ export const TotalBillPage: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {/* Quick Clear Full Amount or Enter Advance Given */}
-        {canEditOrDelete && filteredItems.length > 0 && (
-          <div className="pt-4 border-t border-[#17253d] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-400 font-bold uppercase text-[10px]">Advance Given (₹):</span>
-              <input
-                type="number"
-                min={0}
-                placeholder="Enter advance amount..."
-                value={advanceInput}
-                onChange={(e) => setAdvanceInput(e.target.value)}
-                className="w-44 px-3 py-1.5 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-xl text-cyan-300 font-bold outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const amt = Math.max(0, Number(advanceInput) || 0);
-                  applySettlementToItems(filteredItems, amt, false);
-                }}
-                className="px-3.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/40 font-bold transition cursor-pointer flex items-center gap-1.5"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Apply Advance</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAdvanceInput(String(totalBillSum));
-                  applySettlementToItems(filteredItems, totalBillSum, true);
-                }}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition cursor-pointer flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Clear Full Amount (₹{totalBillSum.toLocaleString('en-IN')})</span>
-              </button>
-
-              {totalPaidSum > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdvanceInput('0');
-                    applySettlementToItems(filteredItems, 0, false);
-                  }}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white font-bold transition cursor-pointer"
-                >
-                  Reset Pending
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Date Filter Bar */}
