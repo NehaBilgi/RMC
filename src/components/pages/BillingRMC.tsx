@@ -384,12 +384,21 @@ export const BillingRMC: React.FC = () => {
     return DEFAULT_RECIPES[code]?.rate || 4500;
   };
 
+  const syncUnitRateFromCatalog = (targetGrade?: string) => {
+    const activeSite = getActiveSiteKey() || currentSiteKey;
+    const latestCatalog = loadMaterialCategories(activeSite);
+    const code = extractGradeCode({ grade: targetGrade || mixGrade }) || 'M25';
+    const resolvedRate = fetchRateForGrade(code, latestCatalog);
+    if (resolvedRate > 0) {
+      setUnitRate(resolvedRate);
+    }
+    return resolvedRate;
+  };
+
   const handleMixGradeChange = (newGrade: string) => {
     const code = extractGradeCode({ grade: newGrade }) || newGrade;
     setMixGrade(code);
-    const latestCatalog = loadMaterialCategories(currentSiteKey);
-    const resolvedRate = fetchRateForGrade(code, latestCatalog);
-    setUnitRate(resolvedRate);
+    syncUnitRateFromCatalog(code);
   };
 
   const resolveGradeFromReports = (siteKey: string, parsedM: any[]): string => {
@@ -681,8 +690,12 @@ export const BillingRMC: React.FC = () => {
       setDiscountValue('');
       setPumpType('none');
       setPumpRate(10000);
-    } else if (isModalOpen) {
-      setUnitRate(fetchRateForGrade(mixGrade, loadedCatalog));
+    } else {
+      const activeCode = extractGradeCode({ grade: mixGrade }) || mixGrade || 'M25';
+      const latestRate = fetchRateForGrade(activeCode, loadedCatalog);
+      if (latestRate > 0) {
+        setUnitRate(latestRate);
+      }
     }
   } catch {}
   };
@@ -694,6 +707,22 @@ export const BillingRMC: React.FC = () => {
     const handleSync = () => {
       loadSiteData(isModalOpen);
     };
+
+    const pollInterval = window.setInterval(() => {
+      const activeSite = getActiveSiteKey() || currentSiteKey;
+      const latestCatalog = readCatalogGradeList(activeSite);
+      setMaterialGrades(prev => {
+        const prevStr = JSON.stringify(prev.map(g => [extractGradeCode(g), extractItemRate(g)]));
+        const nextStr = JSON.stringify(latestCatalog.map(g => [extractGradeCode(g), extractItemRate(g)]));
+        if (prevStr !== nextStr) {
+          const code = extractGradeCode({ grade: mixGrade }) || 'M25';
+          const updatedRate = fetchRateForGrade(code, latestCatalog);
+          if (updatedRate > 0) setUnitRate(updatedRate);
+          return latestCatalog;
+        }
+        return prev;
+      });
+    }, 1000);
 
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
@@ -707,6 +736,7 @@ export const BillingRMC: React.FC = () => {
     window.addEventListener('focus', handleSync);
     
     return () => {
+      window.clearInterval(pollInterval);
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
@@ -718,7 +748,7 @@ export const BillingRMC: React.FC = () => {
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
-  }, [selectedWorkId, isModalOpen, sortDirection]);
+  }, [selectedWorkId, isModalOpen, sortDirection, mixGrade, currentSiteKey]);
 
   const filteredInvoices = useMemo(() => {
     const fromMs = fromDate ? parseComparableDate(fromDate) : 0;
@@ -1777,7 +1807,13 @@ export const BillingRMC: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-slate-300 font-bold uppercase tracking-wider">Unit Rate (₹ / m³)</label>
-                    <span className="text-[10px] text-amber-400">From Category of Material</span>
+                    <button
+                      type="button"
+                      onClick={() => syncUnitRateFromCatalog(mixGrade)}
+                      className="text-[10px] text-amber-400 hover:text-amber-300 underline cursor-pointer"
+                    >
+                      Sync Rate
+                    </button>
                   </div>
                   <input
                     type="number"
