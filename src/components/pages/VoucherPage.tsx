@@ -145,17 +145,6 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
       if (Array.isArray(parsed)) invList = parsed;
     } catch {}
 
-    if (invList.length === 0) {
-      map.set(sKey, {
-        clientName: sKey,
-        siteKey: sKey,
-        totalBilled: 0,
-        amountPaid: 0,
-        balanceDue: 0,
-      });
-      return;
-    }
-
     invList.forEach((inv: any) => {
       const cName = String(inv.clientName || sKey).trim().toUpperCase();
       const total = Math.max(0, Number(inv.grandTotalINR || inv.grandTotal) || 0);
@@ -181,9 +170,10 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
     });
   });
 
-  return Array.from(map.values()).sort(
-    (a, b) => b.balanceDue - a.balanceDue || b.totalBilled - a.totalBilled
-  );
+  // Hide sites/clients where payment/balance is zero
+  return Array.from(map.values())
+    .filter((c) => c.balanceDue > 0 || c.amountPaid > 0)
+    .sort((a, b) => b.balanceDue - a.balanceDue || b.amountPaid - a.amountPaid);
 };
 
 export const VoucherPage: React.FC = () => {
@@ -251,11 +241,18 @@ export const VoucherPage: React.FC = () => {
     [currentSiteKey, refreshTick]
   );
 
+  const matchingWorkDoneClients = useMemo(() => {
+    const q = vPartyName.trim().toLowerCase();
+    if (!q) return workDoneClients;
+    const filtered = workDoneClients.filter((c) => c.clientName.toLowerCase().includes(q));
+    return filtered.length > 0 ? filtered : workDoneClients;
+  }, [workDoneClients, vPartyName]);
+
   const applyWorkDoneClientSelection = (clientName: string, clientsList: WorkDoneClientOption[]) => {
     setVPartyName(clientName);
     const found = clientsList.find((c) => c.clientName === clientName);
     if (found) {
-      const suggested = found.balanceDue > 0 ? found.balanceDue : found.totalBilled;
+      const suggested = found.balanceDue > 0 ? found.balanceDue : found.amountPaid;
       setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
     }
   };
@@ -350,7 +347,7 @@ export const VoucherPage: React.FC = () => {
         clients.find((c) => c.siteKey === extractCleanSiteName(currentSiteKey)) || clients[0];
       if (preferred) {
         setVPartyName(preferred.clientName);
-        const suggested = preferred.balanceDue > 0 ? preferred.balanceDue : preferred.totalBilled;
+        const suggested = preferred.balanceDue > 0 ? preferred.balanceDue : preferred.amountPaid;
         setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
       } else {
         setVPartyName('');
@@ -978,31 +975,12 @@ export const VoucherPage: React.FC = () => {
                         : 'Payee / Expense Name *'}
                 </label>
 
-                {vDirection === 'RECEIVED' && workDoneClients.length > 0 && (
-                  <select
-                    value={workDoneClients.some((c) => c.clientName === vPartyName) ? vPartyName : ''}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        applyWorkDoneClientSelection(e.target.value, workDoneClients);
-                      }
-                    }}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-cyan-300 font-mono text-[11px] font-bold outline-none focus:border-cyan-500 mb-2"
-                  >
-                    <option value="">Select from Total Work Done...</option>
-                    {workDoneClients.map((c) => (
-                      <option key={c.clientName} value={c.clientName}>
-                        {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Billed: ₹{Math.round(c.totalBilled).toLocaleString('en-IN')})
-                      </option>
-                    ))}
-                  </select>
-                )}
-
                 <input
                   type="text"
                   required
                   placeholder={
                     vDirection === 'RECEIVED'
-                      ? 'e.g. Client name / site advance'
+                      ? 'Type or pick client from Total Work Done...'
                       : vCategory === 'STAFF_LABOUR'
                         ? 'e.g. Staff salary / labour wages'
                         : vCategory === 'DIESEL'
@@ -1010,9 +988,40 @@ export const VoucherPage: React.FC = () => {
                           : 'e.g. Site / material expense'
                   }
                   value={vPartyName}
-                  onChange={(e) => setVPartyName(e.target.value)}
+                  onChange={(e) => {
+                    const typed = e.target.value;
+                    setVPartyName(typed);
+                    if (vDirection === 'RECEIVED') {
+                      const exact = workDoneClients.find(
+                        (c) => c.clientName.toLowerCase() === typed.trim().toLowerCase()
+                      );
+                      if (exact) {
+                        const suggested = exact.balanceDue > 0 ? exact.balanceDue : exact.amountPaid;
+                        if (suggested > 0) setVAmount(String(Math.round(suggested)));
+                      }
+                    }
+                  }}
                   className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
                 />
+
+                {vDirection === 'RECEIVED' && matchingWorkDoneClients.length > 0 && (
+                  <select
+                    value={workDoneClients.some((c) => c.clientName === vPartyName) ? vPartyName : ''}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        applyWorkDoneClientSelection(e.target.value, workDoneClients);
+                      }
+                    }}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-cyan-300 font-mono text-[11px] font-bold outline-none focus:border-cyan-500 mt-2"
+                  >
+                    <option value="">Select from Total Work Done...</option>
+                    {matchingWorkDoneClients.map((c) => (
+                      <option key={c.clientName} value={c.clientName}>
+                        {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
