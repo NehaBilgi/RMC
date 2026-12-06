@@ -427,7 +427,7 @@ export const Sidebar: React.FC<Props> = ({
               onClick={async () => {
                 setIsManualSyncing(true);
                 try {
-                  await cloudStorage.pullFromCloud();
+                  await cloudStorage.pullFromCloud({ force: true });
                 } finally {
                   setIsManualSyncing(false);
                 }
