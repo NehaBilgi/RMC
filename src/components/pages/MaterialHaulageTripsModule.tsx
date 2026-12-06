@@ -237,6 +237,69 @@ const writeStoredHaulageTrips = (siteKey: string, list: HaulageTripRecord[]) => 
   });
 };
 
+// Combines multiple records for the same (tripDate, materialName) into one total row for that day
+const aggregateTripsByDayAndMaterial = (
+  siteKey: string,
+  records: HaulageTripRecord[]
+): HaulageTripRecord[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const grouped = new Map<
+    string,
+    {
+      id: string;
+      tripDate: string;
+      siteName: string;
+      vehicleNumber: string;
+      materialName: string;
+      purchasedFrom: string;
+      totalTrips: number;
+      totalBrass: number;
+      ratePerBrass: number;
+    }
+  >();
+
+  for (const t of records) {
+    const dateIso = normalizeIsoDate(t.tripDate) || new Date().toISOString().split('T')[0];
+    const matKey = String(t.materialName || 'M-SAND').trim().toUpperCase();
+    const bucketKey = `${dateIso}__${matKey}`;
+    const tr = Math.max(0, Number(t.dayTrips) || 0);
+    const brass = tr * (Math.max(0, Number(t.brassPerTrip) || 0));
+    const rate = Math.max(0, Number(t.ratePerBrass) || 0);
+
+    const existing = grouped.get(bucketKey);
+    if (!existing) {
+      grouped.set(bucketKey, {
+        id: `DAY-${cleanSite}-${dateIso}-${matKey.replace(/[^A-Z0-9]/g, '_')}`,
+        tripDate: dateIso,
+        siteName: cleanSite,
+        vehicleNumber: t.vehicleNumber || 'BRASS-HAULAGE',
+        materialName: t.materialName.trim() || matKey,
+        purchasedFrom: 'DAILY TOTAL',
+        totalTrips: tr > 0 ? tr : 1,
+        totalBrass: Number(brass.toFixed(2)),
+        ratePerBrass: rate,
+      });
+    } else {
+      existing.totalTrips += tr > 0 ? tr : 1;
+      existing.totalBrass = Number((existing.totalBrass + brass).toFixed(2));
+      if (rate > 0) existing.ratePerBrass = rate;
+    }
+  }
+
+  return Array.from(grouped.values()).map((g) => ({
+    id: g.id,
+    tripDate: g.tripDate,
+    siteName: g.siteName,
+    vehicleNumber: g.vehicleNumber,
+    materialName: g.materialName,
+    purchasedFrom: g.purchasedFrom,
+    dayTrips: g.totalTrips,
+    brassPerTrip: g.totalBrass,
+    ratePerBrass: g.ratePerBrass,
+    totalAmount: Math.round(g.totalBrass * g.ratePerBrass),
+  }));
+};
+
 export const syncHaulageTripsFromBill = async (
   siteKey: string,
   bill: {
@@ -309,11 +372,12 @@ export const syncHaulageTripsFromBill = async (
     (t) => !(t.id && String(t.id).startsWith(`BILL-${bill.id}-`))
   );
 
+  const billDateIso = normalizeIsoDate(bill.date);
   const generatedRecords: HaulageTripRecord[] =
     vol > 0
       ? specs.map((s) => ({
           id: `BILL-${bill.id}-${s.suffix}`,
-          tripDate: normalizeIsoDate(bill.date),
+          tripDate: billDateIso,
           siteName: cleanSite,
           vehicleNumber: 'BRASS-HAULAGE',
           materialName: s.materialName,
@@ -325,34 +389,36 @@ export const syncHaulageTripsFromBill = async (
         }))
       : [];
 
-  const mergedTrips = [...generatedRecords, ...withoutBillRecords];
+  const mergedTrips = aggregateTripsByDayAndMaterial(cleanSite, [
+    ...generatedRecords,
+    ...withoutBillRecords,
+  ]);
   writeStoredHaulageTrips(cleanSite, mergedTrips);
 
   window.dispatchEvent(new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } }));
 
   if (supabase) {
     try {
-      for (const s of specs) {
-        await (supabase as any).from('haulage_trips').delete().eq('id', `BILL-${bill.id}-${s.suffix}`);
-      }
-      if (generatedRecords.length > 0) {
-        await (supabase as any).from('haulage_trips').upsert(
-          generatedRecords.map((rec) => ({
-            id: rec.id,
-            site_name: cleanSite,
-            trip_date: rec.tripDate,
-            vehicle_number: rec.vehicleNumber,
-            material_name: rec.materialName,
-            purchased_from: rec.purchasedFrom,
-            day_trips: rec.dayTrips,
-            brass_per_trip: rec.brassPerTrip,
-            rate_per_brass: rec.ratePerBrass,
-            total_amount: rec.totalAmount,
-            raw_data: rec,
-            updated_at: new Date().toISOString(),
-          })),
-          { onConflict: 'id' }
-        );
+      for (const rec of mergedTrips) {
+        await (supabase as any)
+          .from('haulage_trips')
+          .upsert(
+            {
+              id: rec.id,
+              site_name: cleanSite,
+              trip_date: rec.tripDate,
+              vehicle_number: rec.vehicleNumber,
+              material_name: rec.materialName,
+              purchased_from: rec.purchasedFrom,
+              day_trips: rec.dayTrips,
+              brass_per_trip: rec.brassPerTrip,
+              rate_per_brass: rec.ratePerBrass,
+              total_amount: rec.totalAmount,
+              raw_data: rec,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
       }
     } catch {}
   }
@@ -396,7 +462,9 @@ export const syncAllSiteInvoicesToHaulageTrips = async (
     });
   }
 
-  return readStoredHaulageTrips(cleanSite);
+  const aggregated = aggregateTripsByDayAndMaterial(cleanSite, readStoredHaulageTrips(cleanSite));
+  writeStoredHaulageTrips(cleanSite, aggregated);
+  return aggregated;
 };
 
 export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<HaulageTripRecord[]> => {
@@ -528,38 +596,11 @@ export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<Hau
       totalAmount: Math.round(s.brass * s.ratePerBrass),
     }));
 
-  const finalTrips = [...generatedAutoTrips, ...nonAutoTrips];
+  const finalTrips = aggregateTripsByDayAndMaterial(cleanSite, [
+    ...generatedAutoTrips,
+    ...nonAutoTrips,
+  ]);
   writeStoredHaulageTrips(cleanSite, finalTrips);
-
-  if (supabase) {
-    try {
-      for (const id of autoIds) {
-        const stillPresent = generatedAutoTrips.some((g) => g.id === id);
-        if (!stillPresent) {
-          await (supabase as any).from('haulage_trips').delete().eq('id', id);
-        }
-      }
-      if (generatedAutoTrips.length > 0) {
-        await (supabase as any).from('haulage_trips').upsert(
-          generatedAutoTrips.map((rec) => ({
-            id: rec.id,
-            site_name: cleanSite,
-            trip_date: rec.tripDate,
-            vehicle_number: rec.vehicleNumber,
-            material_name: rec.materialName,
-            purchased_from: rec.purchasedFrom,
-            day_trips: rec.dayTrips,
-            brass_per_trip: rec.brassPerTrip,
-            rate_per_brass: rec.ratePerBrass,
-            total_amount: rec.totalAmount,
-            raw_data: rec,
-            updated_at: new Date().toISOString(),
-          })),
-          { onConflict: 'id' }
-        );
-      }
-    } catch {}
-  }
 
   return finalTrips;
 };
@@ -610,7 +651,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   );
 
   const [trips, setTrips] = useState<HaulageTripRecord[]>(() =>
-    readStoredHaulageTrips(getActiveSiteKey())
+    aggregateTripsByDayAndMaterial(getActiveSiteKey(), readStoredHaulageTrips(getActiveSiteKey()))
   );
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -634,21 +675,16 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     const reloadFromStorage = () => {
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
-      setTrips(readStoredHaulageTrips(siteKey));
+      setTrips(aggregateTripsByDayAndMaterial(siteKey, readStoredHaulageTrips(siteKey)));
       setRefreshTick((t) => t + 1);
     };
 
     const siteAtMount = getActiveSiteKey();
     reloadFromStorage();
 
-    void syncAllSiteInvoicesToHaulageTrips(siteAtMount)
-      .then((afterBills) => {
-        if (afterBills.length > 0) setTrips(afterBills);
-        return autoSyncSiteReportBrassTrips(siteAtMount);
-      })
-      .then((synced) => {
-        if (synced.length > 0) setTrips(synced);
-      });
+    void syncAllSiteInvoicesToHaulageTrips(siteAtMount).then((afterBills) => {
+      if (afterBills.length > 0) setTrips(afterBills);
+    });
 
     window.addEventListener('concrete360_site_switched', reloadFromStorage);
     window.addEventListener('concrete360_trips_updated', reloadFromStorage);
@@ -689,7 +725,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   }, [dayTrips, brassPerTrip, ratePerBrass]);
 
   const filtered = useMemo(() => {
-    return trips.filter((t) => {
+    const dayAggregated = aggregateTripsByDayAndMaterial(currentSiteKey, trips);
+    return dayAggregated.filter((t) => {
       if (extractCleanSiteName(t.siteName || currentSiteKey) !== currentSiteKey) return false;
 
       const isoTripDate = normalizeIsoDate(t.tripDate);
@@ -712,8 +749,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     return filtered.reduce(
       (acc, t) => {
         const tr = Number(t.dayTrips) || 0;
-        const totalBrass = Number((tr * (Number(t.brassPerTrip) || 0)).toFixed(2));
-        const tripAmount = tr * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
+        const totalBrass = Number((Number(t.brassPerTrip) || 0).toFixed(2));
+        const tripAmount = (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
 
         return {
           trips: acc.trips + tr,
@@ -791,47 +828,52 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       return;
     }
 
+    const dateIso = normalizeIsoDate(tripDate);
+    const matKey = String(materialName || 'M-SAND').trim().toUpperCase();
     const record: HaulageTripRecord = {
-      id: editingId || `TRIP-${Date.now().toString().slice(-4)}`,
-      tripDate: normalizeIsoDate(tripDate),
+      id: editingId || `DAY-${currentSiteKey}-${dateIso}-${matKey.replace(/[^A-Z0-9]/g, '_')}`,
+      tripDate: dateIso,
       siteName: currentSiteKey,
       vehicleNumber: vehicleNumber || 'BRASS-HAULAGE',
-      purchasedFrom: 'RAW MATERIAL CATALOG',
+      purchasedFrom: 'DAILY TOTAL',
       materialName,
       dayTrips: Number(dayTrips),
       brassPerTrip: Number(brassPerTrip),
       ratePerBrass: Number(ratePerBrass),
-      totalAmount: computedTotalAmount,
+      totalAmount: Math.round(Number(brassPerTrip) * Number(ratePerBrass)),
     };
 
-    const updatedTrips = editingId
+    const baseList = editingId
       ? trips.map((t) => (t.id === editingId ? record : t))
       : [record, ...trips];
 
+    const updatedTrips = aggregateTripsByDayAndMaterial(currentSiteKey, baseList);
     setTrips(updatedTrips);
     writeStoredHaulageTrips(currentSiteKey, updatedTrips);
 
     if (supabase) {
       try {
-        await (supabase as any)
-          .from('haulage_trips')
-          .upsert(
-            {
-              id: record.id,
-              site_name: currentSiteKey,
-              trip_date: record.tripDate,
-              vehicle_number: record.vehicleNumber,
-              material_name: record.materialName,
-              purchased_from: record.purchasedFrom,
-              day_trips: record.dayTrips,
-              brass_per_trip: record.brassPerTrip,
-              rate_per_brass: record.ratePerBrass,
-              total_amount: record.totalAmount,
-              raw_data: record,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'id' }
-          );
+        for (const rec of updatedTrips) {
+          await (supabase as any)
+            .from('haulage_trips')
+            .upsert(
+              {
+                id: rec.id,
+                site_name: currentSiteKey,
+                trip_date: rec.tripDate,
+                vehicle_number: rec.vehicleNumber,
+                material_name: rec.materialName,
+                purchased_from: rec.purchasedFrom,
+                day_trips: rec.dayTrips,
+                brass_per_trip: rec.brassPerTrip,
+                rate_per_brass: rec.ratePerBrass,
+                total_amount: rec.totalAmount,
+                raw_data: rec,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'id' }
+            );
+        }
       } catch {}
     }
 
@@ -963,7 +1005,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                 <th className="py-3 px-4 text-left">DATE</th>
                 <th className="py-3 px-4 text-left font-sans">RAW MATERIAL (CATALOG)</th>
                 <th className="py-3 px-3 text-center">TRIPS</th>
-                <th className="py-3 px-3 text-right">BRASS / TRIP</th>
+                <th className="py-3 px-3 text-right">DAY BRASS</th>
                 <th className="py-3 px-3 text-right">RATE / BRASS (₹)</th>
                 <th className="py-3 px-4 text-right">TOTAL AMOUNT (₹)</th>
                 <th className="py-3 px-4 text-center no-print">ACTION</th>
@@ -979,7 +1021,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
               ) : (
                 filtered.map((t) => {
                   const rowGrossAmount = Math.round(
-                    Number(t.dayTrips) * (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0)
+                    (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0)
                   );
 
                   return (
@@ -1098,7 +1140,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Brass / Trip *</label>
+                  <label className="block text-slate-300 font-bold mb-1">Day Brass *</label>
                   <input
                     type="number"
                     step="any"
@@ -1133,7 +1175,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                 <div>
                   <span className="text-xs font-bold text-slate-300 block">Total Day Amount:</span>
                   <span className="text-[10px] text-slate-500">
-                    {`(${dayTrips || 0} Trips × ${brassPerTrip || 0} Brass × ₹${ratePerBrass || 0})`}
+                    {`(${brassPerTrip || 0} Brass × ₹${ratePerBrass || 0})`}
                   </span>
                 </div>
                 <span className="text-base font-black text-amber-400">
