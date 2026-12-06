@@ -96,6 +96,11 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const resolveSiteStorageKey = (rawSiteKey?: string): string => {
+  const clean = extractCleanSiteName(rawSiteKey || '');
+  return clean || 'BILGI';
+};
+
 const extractGradeCode = (raw: any): string => {
   const txt = String(
     raw?.grade || raw?.code || raw?.mixGrade || raw?.name || ''
@@ -234,13 +239,20 @@ export const BillingRMC: React.FC = () => {
       if (activeRaw) {
         try {
           const parsed = JSON.parse(activeRaw);
-          return extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
+          const cleaned = extractCleanSiteName(parsed.name || parsed.siteName || parsed.id);
+          if (cleaned) return cleaned;
         } catch {
-          return extractCleanSiteName(activeRaw);
+          const cleaned = extractCleanSiteName(activeRaw);
+          if (cleaned) return cleaned;
         }
       }
-      const selected = sessionStorage.getItem('concrete360_selected_site');
-      if (selected) return extractCleanSiteName(selected);
+      const selected =
+        sessionStorage.getItem('concrete360_selected_site') ||
+        localStorage.getItem('concrete360_selected_site');
+      if (selected) {
+        const cleaned = extractCleanSiteName(selected);
+        if (cleaned) return cleaned;
+      }
     } catch {}
     return '';
   };
@@ -321,16 +333,16 @@ export const BillingRMC: React.FC = () => {
   const [invoiceDate, setInvoiceDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   const readCatalogGradeList = (siteKey?: string): MaterialCategoryItem[] => {
-    const cleanSite = extractCleanSiteName(siteKey || '');
+    const storageSite = resolveSiteStorageKey(siteKey);
     const keys = [
-      cleanSite ? `concrete360_material_categories_${cleanSite}` : '',
+      `concrete360_grades_${storageSite}`,
+      `concrete360_material_categories_${storageSite}`,
+      'concrete360_grades',
       'concrete360_material_categories',
-      cleanSite ? `concrete360_concrete_grades_${cleanSite}` : '',
-      'concrete360_concrete_grades',
       'pave_material_categories',
       'concrete360_mix_designs',
       'concrete360_mixes'
-    ].filter(Boolean);
+    ];
 
     const gradeMap = new Map<string, MaterialCategoryItem>();
 
@@ -750,6 +762,12 @@ export const BillingRMC: React.FC = () => {
     };
   }, [selectedWorkId, isModalOpen, sortDirection, mixGrade, currentSiteKey]);
 
+  useEffect(() => {
+    if (isModalOpen) {
+      syncUnitRateFromCatalog(mixGrade);
+    }
+  }, [isModalOpen]);
+
   const filteredInvoices = useMemo(() => {
     const fromMs = fromDate ? parseComparableDate(fromDate) : 0;
     const toMs = toDate ? parseComparableDate(toDate) : 0;
@@ -829,11 +847,12 @@ export const BillingRMC: React.FC = () => {
       alert('Read-Only mode: Data entry is restricted.');
       return;
     }
+    const activeSite = getActiveSiteKey() || currentSiteKey;
     loadSiteData(false);
-    const latestCatalog = loadMaterialCategories(currentSiteKey);
+    const latestCatalog = loadMaterialCategories(activeSite);
     setEditingInvoiceId(null);
 
-    const resolvedReportGrade = resolveGradeFromReports(currentSiteKey, measurementItems);
+    const resolvedReportGrade = resolveGradeFromReports(activeSite, measurementItems);
     setMixGrade(resolvedReportGrade);
     setUnitRate(fetchRateForGrade(resolvedReportGrade, latestCatalog));
 
