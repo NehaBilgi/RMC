@@ -87,21 +87,98 @@ const resolveSiteStorageKey = (rawSiteKey?: string): string => {
 
 const parseLocationsList = (rawLoc: any, extraList?: any): string[] => {
   const collected: string[] = [];
-  if (Array.isArray(extraList)) {
-    extraList.forEach((item) => {
-      const s = String(item || '').trim();
-      if (s && !collected.includes(s)) collected.push(s);
-    });
-  }
+  const addUnique = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
   if (typeof rawLoc === 'string' && rawLoc.trim()) {
-    rawLoc
-      .split(/\s*(?:\||\/|,|;)\s*/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .forEach((part) => {
-        if (!collected.includes(part)) collected.push(part);
-      });
+    rawLoc.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
   }
+  if (Array.isArray(extraList)) {
+    extraList.forEach(addUnique);
+  } else if (typeof extraList === 'string' && extraList.trim()) {
+    extraList.split(/\s*(?:\||,|;)\s*/).forEach(addUnique);
+  }
+  return collected;
+};
+
+const resolveClientLocationsForSite = (
+  siteKey: string,
+  clientName?: string,
+  fallbackLoc?: string
+): string[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const collected: string[] = [];
+  const addLoc = (val: any) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    if (!collected.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      collected.push(s);
+    }
+  };
+
+  if (fallbackLoc) addLoc(fallbackLoc);
+
+  // 1. Dedicated locations registry from Ongoing Sites
+  try {
+    const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+    if (regRaw) {
+      const regMap = JSON.parse(regRaw) || {};
+      if (Array.isArray(regMap[cleanSite])) {
+        regMap[cleanSite].forEach(addLoc);
+      }
+    }
+  } catch {}
+
+  // 2. Active site payload
+  try {
+    const activeRaw = localStorage.getItem('concrete360_active_site');
+    if (activeRaw) {
+      const parsedActive = JSON.parse(activeRaw);
+      if (extractCleanSiteName(parsedActive?.name || parsedActive?.id) === cleanSite) {
+        parseLocationsList(parsedActive?.location, parsedActive?.locations).forEach(addLoc);
+      }
+    }
+  } catch {}
+
+  // 3. All ongoing sites matching this site or same client
+  try {
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') ||
+      localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        const clientUpper = String(clientName || '').trim().toUpperCase();
+        list.forEach((s: any) => {
+          const sKey = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+          const sClient = String(s?.clientName || '').trim().toUpperCase();
+          if (sKey === cleanSite || (clientUpper && sClient === clientUpper)) {
+            parseLocationsList(s?.location, s?.locations).forEach(addLoc);
+          }
+        });
+      }
+    }
+  } catch {}
+
+  // 4. Locations already stored on existing invoices for this site
+  try {
+    const invRaw = localStorage.getItem(`concrete360_site_invoices_${cleanSite}`);
+    if (invRaw) {
+      const invList = JSON.parse(invRaw);
+      if (Array.isArray(invList)) {
+        invList.forEach((inv: any) => {
+          addLoc(inv?.siteLocation);
+          addLoc(inv?.siteAddress);
+        });
+      }
+    }
+  } catch {}
+
   return collected;
 };
 
@@ -319,6 +396,8 @@ export const BillingRMC: React.FC = () => {
 
   const [clientLocationOptions, setClientLocationOptions] = useState<string[]>([]);
   const [selectedDeliveryLocation, setSelectedDeliveryLocation] = useState<string>('');
+  const [isAddingCustomLocation, setIsAddingCustomLocation] = useState<boolean>(false);
+  const [customLocationDraft, setCustomLocationDraft] = useState<string>('');
 
   const [measurementItems, setMeasurementItems] = useState<any[]>([]);
   const [selectedWorkId, setSelectedWorkId] = useState<string>('ALL');
@@ -544,6 +623,33 @@ export const BillingRMC: React.FC = () => {
     }));
   };
 
+  const handleConfirmAddCustomLocation = () => {
+    const trimmed = customLocationDraft.trim();
+    if (!trimmed) {
+      setIsAddingCustomLocation(false);
+      return;
+    }
+
+    const cleanSite = extractCleanSiteName(currentSiteKey);
+    const updatedList = clientLocationOptions.some(
+      (l) => l.toLowerCase() === trimmed.toLowerCase()
+    )
+      ? clientLocationOptions
+      : [...clientLocationOptions, trimmed];
+
+    setClientLocationOptions(updatedList);
+    handleSelectDeliveryLocation(trimmed);
+    setCustomLocationDraft('');
+    setIsAddingCustomLocation(false);
+
+    try {
+      const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+      const regMap = regRaw ? JSON.parse(regRaw) || {} : {};
+      regMap[cleanSite] = updatedList;
+      localStorage.setItem('concrete360_site_locations_registry', JSON.stringify(regMap));
+    } catch {}
+  };
+
   const handleToggleAllBillsGst = async () => {
     if (!canEditOrDelete) {
       alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update invoice GST.');
@@ -622,14 +728,12 @@ export const BillingRMC: React.FC = () => {
 
     try {
       let foundSite: any = null;
-      let allOngoingList: any[] = [];
 
       const ongoingRaw = localStorage.getItem('concrete360_ongoing_sites') || localStorage.getItem('concrete360_sites');
       if (ongoingRaw) {
         try {
           const parsedList = JSON.parse(ongoingRaw);
           if (Array.isArray(parsedList) && parsedList.length > 0) {
-            allOngoingList = parsedList;
             foundSite = parsedList.find((s: any) => extractCleanSiteName(s.name || s.siteName || s.id) === siteKey);
           }
         } catch {}
@@ -653,45 +757,32 @@ export const BillingRMC: React.FC = () => {
         }
       } catch {}
 
-      if (foundSite) {
-        const resolvedClient = foundSite.clientName || foundSite.client || siteKey;
-        const resolvedLocation = foundSite.location || foundSite.address || 'Ainapur Site';
-        const resolvedGstin = foundSite.gstin || '';
-        const resolvedPhone = foundSite.phone || foundSite.phoneNumber || foundSite.contactNo || registeredPhone || '';
-        const resolvedProject = foundSite.siteName || foundSite.name || siteKey;
+      const resolvedClient = foundSite?.clientName || foundSite?.client || siteKey;
+      const resolvedLocation = foundSite?.location || foundSite?.address || 'Ainapur Site';
+      const resolvedGstin = foundSite?.gstin || '';
+      const resolvedPhone = foundSite?.phone || foundSite?.phoneNumber || foundSite?.contactNo || registeredPhone || '';
+      const resolvedProject = foundSite?.siteName || foundSite?.name || siteKey;
 
-        // Collect all locations across this site AND any other sites belonging to the same client
-        const sameClientSites = allOngoingList.filter(
-          (s: any) =>
-            String(s?.clientName || '').trim().toUpperCase() ===
-            String(resolvedClient).trim().toUpperCase()
-        );
-        const gatheredLocs = new Set<string>(parseLocationsList(resolvedLocation, foundSite.locations));
-        sameClientSites.forEach((s: any) => {
-          parseLocationsList(s.location, s.locations).forEach((l) => gatheredLocs.add(l));
-          const sTitle = String(s.siteName || s.name || '').trim();
-          if (sTitle) gatheredLocs.add(sTitle);
-        });
-        const locChoices = Array.from(gatheredLocs).filter(Boolean);
-        setClientLocationOptions(locChoices);
+      const locChoices = resolveClientLocationsForSite(siteKey, resolvedClient, resolvedLocation);
+      setClientLocationOptions(locChoices);
 
-        const activeDelivery =
-          selectedDeliveryLocation && locChoices.includes(selectedDeliveryLocation)
-            ? selectedDeliveryLocation
-            : resolvedLocation;
-        setSelectedDeliveryLocation(activeDelivery);
+      const activeDelivery =
+        selectedDeliveryLocation &&
+        locChoices.some((l) => l.toLowerCase() === selectedDeliveryLocation.toLowerCase())
+          ? selectedDeliveryLocation
+          : locChoices[0] || resolvedLocation;
+      setSelectedDeliveryLocation(activeDelivery);
 
-        setSiteDetails({
-          clientName: resolvedClient,
-          clientAddress: resolvedLocation,
-          clientGstin: resolvedGstin,
-          clientPhone: resolvedPhone,
-          paymentTerms: foundSite.paymentTerms || 'Advance',
-          projectSite: resolvedProject,
-          siteAddress: activeDelivery,
-          hsnCode: foundSite.hsnCode || '38245010 (Ready-Mix Concrete)'
-        });
-      }
+      setSiteDetails({
+        clientName: resolvedClient,
+        clientAddress: resolvedLocation,
+        clientGstin: resolvedGstin,
+        clientPhone: resolvedPhone,
+        paymentTerms: foundSite?.paymentTerms || 'Advance',
+        projectSite: resolvedProject,
+        siteAddress: activeDelivery,
+        hsnCode: foundSite?.hsnCode || '38245010 (Ready-Mix Concrete)'
+      });
 
       const loadedTrucks = loadTransitMixers(siteKey);
 
@@ -910,6 +1001,18 @@ export const BillingRMC: React.FC = () => {
     loadSiteData(false);
     const latestCatalog = loadMaterialCategories(activeSite);
     setEditingInvoiceId(null);
+    setIsAddingCustomLocation(false);
+    setCustomLocationDraft('');
+
+    const refreshedLocs = resolveClientLocationsForSite(
+      activeSite,
+      siteDetails.clientName || activeSite,
+      siteDetails.siteAddress
+    );
+    setClientLocationOptions(refreshedLocs);
+    if (refreshedLocs.length > 0 && !refreshedLocs.includes(selectedDeliveryLocation)) {
+      setSelectedDeliveryLocation(refreshedLocs[0]);
+    }
 
     const resolvedReportGrade = resolveGradeFromReports(activeSite, measurementItems);
     setMixGrade(resolvedReportGrade);
@@ -936,14 +1039,25 @@ export const BillingRMC: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can edit invoices.');
       return;
     }
+    const activeSite = getActiveSiteKey() || currentSiteKey;
     setEditingInvoiceId(inv.id);
+    setIsAddingCustomLocation(false);
+    setCustomLocationDraft('');
+
     const code = extractGradeCode({ grade: inv.mixGrade }) || inv.mixGrade;
     setMixGrade(code);
 
     const invLoc = inv.siteLocation || inv.siteAddress || siteDetails.siteAddress;
+    const refreshedLocs = resolveClientLocationsForSite(
+      activeSite,
+      inv.clientName || siteDetails.clientName,
+      invLoc
+    );
+    setClientLocationOptions(refreshedLocs);
     if (invLoc) {
       setSelectedDeliveryLocation(invLoc);
-      setClientLocationOptions((prev) => (prev.includes(invLoc) ? prev : [...prev, invLoc]));
+    } else if (refreshedLocs.length > 0) {
+      setSelectedDeliveryLocation(refreshedLocs[0]);
     }
     
     const existingVNo = inv.vehicleNo || (transitTrucks[0]?.vehicleNo ?? 'KA28AC3087');
@@ -1812,20 +1926,26 @@ export const BillingRMC: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveInvoice} className="space-y-5 text-xs sm:text-sm">
-              {/* Client Site / Location Selector */}
+              {/* Client Site / Location Dropdown */}
               <div className="bg-[#070d1a] border border-cyan-500/30 p-4 rounded-2xl space-y-2.5">
                 <div className="flex items-center justify-between">
                   <label className="text-cyan-300 font-bold uppercase tracking-wider flex items-center gap-2 text-xs">
                     <MapPin className="w-4 h-4 text-cyan-400" />
                     <span>Delivery Site / Location ({siteDetails.clientName || currentSiteKey}):</span>
                   </label>
-                  <span className="text-[11px] text-slate-400">Select or enter site location</span>
+                  <span className="text-[11px] text-slate-400">
+                    {clientLocationOptions.length} location{clientLocationOptions.length === 1 ? '' : 's'} available
+                  </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+                {!isAddingCustomLocation ? (
                   <select
-                    value={clientLocationOptions.includes(selectedDeliveryLocation) ? selectedDeliveryLocation : '__CUSTOM__'}
+                    value={selectedDeliveryLocation}
                     onChange={(e) => {
-                      if (e.target.value !== '__CUSTOM__') {
+                      if (e.target.value === '__ADD_NEW__') {
+                        setIsAddingCustomLocation(true);
+                        setCustomLocationDraft('');
+                      } else {
                         handleSelectDeliveryLocation(e.target.value);
                       }
                     }}
@@ -1836,17 +1956,40 @@ export const BillingRMC: React.FC = () => {
                         {loc}
                       </option>
                     ))}
-                    <option value="__CUSTOM__">Custom Location...</option>
+                    <option value="__ADD_NEW__">+ Add New Location...</option>
                   </select>
-
-                  <input
-                    type="text"
-                    value={selectedDeliveryLocation}
-                    onChange={(e) => handleSelectDeliveryLocation(e.target.value)}
-                    placeholder="Enter site address / campus"
-                    className="w-full px-4 py-3.5 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500 text-sm font-sans"
-                  />
-                </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={customLocationDraft}
+                      onChange={(e) => setCustomLocationDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleConfirmAddCustomLocation();
+                        }
+                      }}
+                      placeholder="Enter new site location (e.g. Ashram Road)"
+                      className="flex-1 px-4 py-3.5 bg-[#0b1322] border border-cyan-500/50 rounded-xl text-white font-bold outline-none text-sm font-sans"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleConfirmAddCustomLocation}
+                      className="px-4 py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingCustomLocation(false)}
+                      className="px-3 py-3.5 bg-[#0b1322] text-slate-400 hover:text-white rounded-xl text-xs cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Work Element Selector */}
