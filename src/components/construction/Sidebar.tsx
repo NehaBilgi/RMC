@@ -26,7 +26,8 @@ import {
   Factory,
   Database,
   ClipboardCheck,
-  Crown
+  Crown,
+  Receipt
 } from 'lucide-react';
 import { cloudStorage, SyncStatus } from '../../services/cloudStorage';
 import { SiteMeasurementSession } from '../../types/rmc';
@@ -49,6 +50,7 @@ import { CompanyDetailsModule } from '../pages/CompanyDetailsModule';
 import { TotalBillPage } from '../pages/TotalBillPage';
 import { AtSiteTestsPage } from '../pages/AtSiteTestsPage';
 import { OwnerViewPage } from '../pages/OwnerViewPage';
+import { VoucherPage } from '../pages/VoucherPage';
 import { canViewPage, isAdminUser, SessionUser } from '../../utils/accessControl';
 
 interface Props {
@@ -186,6 +188,7 @@ export const Sidebar: React.FC<Props> = ({
     { id: 'quotation', label: 'Estimate / Quotation', icon: FileSpreadsheet, section: 'SITE OPERATIONS', badge: 'Quote' },
     { id: 'billing', label: 'Billing', icon: DollarSign, section: 'SITE OPERATIONS' },
     { id: 'total_bill', label: 'Total Bill of Site', icon: FileText, section: 'SITE OPERATIONS' },
+    { id: 'voucher', label: 'Voucher', icon: Receipt, section: 'SITE OPERATIONS' },
     { id: 'total_work_done', label: 'Total Work Done', icon: ClipboardCheck, section: 'SITE OPERATIONS' },
     { id: 'site_tests', label: 'At-Site Tests', icon: FlaskConical, section: 'SITE OPERATIONS' },
     { id: 'trips', label: 'Trips', icon: Truck, section: 'SITE OPERATIONS', badge: 'Trips' },
@@ -224,6 +227,10 @@ export const Sidebar: React.FC<Props> = ({
       case 'owner_view':
       case 'owner':
         normalizedTarget = 'owner_view';
+        break;
+      case 'voucher':
+      case 'vouchers':
+        normalizedTarget = 'voucher';
         break;
       case 'site-inventory-measurements':
       case 'site-measurements':
@@ -500,6 +507,7 @@ export const Sidebar: React.FC<Props> = ({
           {activePage === 'quotation' && <QuotationRMC />}
           {activePage === 'billing' && <BillingRMC />}
           {activePage === 'total_bill' && <TotalBillPage />}
+          {activePage === 'voucher' && <VoucherPage />}
           {activePage === 'total_work_done' && <TotalWorkDonePage />}
           {activePage === 'site_tests' && <AtSiteTestsPage />}
           {activePage === 'company_details' && <CompanyDetailsModule />}
