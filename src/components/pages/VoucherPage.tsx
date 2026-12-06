@@ -1367,9 +1367,7 @@ export const VoucherPage: React.FC = () => {
   const getCompanyProfileForVoucherPrint = (): Record<string, any> => {
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
-      unitSubtitle: 'Unit of M/S MOHAMMED JAFAR BASHEER AHMED BILGI',
       plantMake: 'CONMAT BATCHING PLANT (0.75 m³)',
-      gstin: '29ABWFM2721J1ZA',
       address: 'SY NO 118/13 AINAPUR GRAM BURNAPUR ROAD, VIJAYAPURA-586104',
       division: 'Commercial Ready-Mix Concrete Batching & Supply Division',
       phonePrimary: '9931175133',
@@ -1384,9 +1382,7 @@ export const VoucherPage: React.FC = () => {
           ...compProfile,
           ...parsedP,
           name: parsedP.name || compProfile.name,
-          unitSubtitle: parsedP.unitSubtitle ?? compProfile.unitSubtitle,
           plantMake: parsedP.plantMake ?? compProfile.plantMake,
-          gstin: parsedP.gstin ?? compProfile.gstin,
           address: parsedP.address ?? compProfile.address,
           division: parsedP.division ?? compProfile.division,
           phonePrimary: parsedP.phonePrimary ?? parsedP.phone_primary ?? compProfile.phonePrimary,
@@ -1433,7 +1429,6 @@ export const VoucherPage: React.FC = () => {
             body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
             .header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
             h1 { margin: 0; font-size: 17px; font-weight: 900; }
-            .sub { font-size: 10.5px; color: #1e293b; margin-top: 2px; }
             .meta { font-size: 9px; color: #475569; margin-top: 3px; line-height: 1.35; }
             table { width: 100%; border-collapse: collapse; margin-top: 10px; }
             th { background: #0f172a; color: #fff; padding: 6px; text-align: left; font-size: 8.5px; text-transform: uppercase; }
@@ -1444,11 +1439,9 @@ export const VoucherPage: React.FC = () => {
         <body>
           <div class="header">
             <h1>${compProfile.name}</h1>
-            ${compProfile.unitSubtitle ? `<div class="sub">${compProfile.unitSubtitle}</div>` : ''}
             <div class="meta">
               ${[compProfile.division, compProfile.plantMake].filter(Boolean).join(' • ')}<br/>
               ${compProfile.address ? `Address: ${compProfile.address}` : ''}
-              ${compProfile.gstin ? ` | GSTIN: <strong>${compProfile.gstin}</strong>` : ''}
               ${contacts ? ` | Contact: <strong>${contacts}</strong>` : ''}
             </div>
           </div>
