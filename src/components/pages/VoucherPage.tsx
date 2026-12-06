@@ -130,17 +130,28 @@ const mapVoucherCategoryToOwnerExpense = (cat: VoucherCategoryType): ExpenseCate
   return 'OTHER';
 };
 
-const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] => {
-  const siteKeys = new Set<string>([extractCleanSiteName(fallbackSiteKey)]);
+const getAllVoucherSiteKeys = (fallbackSiteKey: string): string[] => {
+  const voucherPrefix = 'concrete360_site_vouchers_';
+  const invoicePrefix = 'concrete360_site_invoices_';
+  const siteSet = new Set<string>([extractCleanSiteName(fallbackSiteKey)]);
+
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && key.startsWith('concrete360_site_invoices_')) {
-        siteKeys.add(extractCleanSiteName(key.slice('concrete360_site_invoices_'.length)));
+      if (!key) continue;
+      if (key.startsWith(voucherPrefix)) {
+        siteSet.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+      } else if (key.startsWith(invoicePrefix)) {
+        siteSet.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
       }
     }
   } catch {}
 
+  return Array.from(siteSet).filter(Boolean);
+};
+
+const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] => {
+  const siteKeys = getAllVoucherSiteKeys(fallbackSiteKey);
   const map = new Map<string, WorkDoneClientOption>();
 
   siteKeys.forEach((sKey) => {
@@ -212,7 +223,6 @@ export const VoucherPage: React.FC = () => {
   };
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
-  const [scopeMode, setScopeMode] = useState<'ACTIVE_SITE' | 'ALL_SITES'>('ACTIVE_SITE');
   const [directionFilter, setDirectionFilter] = useState<'ALL' | VoucherDirectionType>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | VoucherCategoryType>('ALL');
   const [fromDate, setFromDate] = useState<string>('');
@@ -222,6 +232,7 @@ export const VoucherPage: React.FC = () => {
   // Create / Edit Voucher Modal
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
+  const [editingVoucherSiteKey, setEditingVoucherSiteKey] = useState<string | null>(null);
   const [vDirection, setVDirection] = useState<VoucherDirectionType>('RECEIVED');
   const [vCategory, setVCategory] = useState<VoucherCategoryType>('CLIENT_PAYMENT');
   const [vDate, setVDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
@@ -395,6 +406,7 @@ export const VoucherPage: React.FC = () => {
     presetCategory?: VoucherCategoryType
   ) => {
     setEditingVoucherId(null);
+    setEditingVoucherSiteKey(null);
     setVDirection(direction);
     setVCategory(
       presetCategory || (direction === 'RECEIVED' ? 'CLIENT_PAYMENT' : 'STAFF_LABOUR')
@@ -425,6 +437,7 @@ export const VoucherPage: React.FC = () => {
 
   const openEditVoucherModal = (entry: VoucherEntry) => {
     setEditingVoucherId(entry.id);
+    setEditingVoucherSiteKey(extractCleanSiteName(entry.siteKey || currentSiteKey));
     setVDirection(entry.direction);
     setVCategory(entry.category);
     setVDate(entry.date || new Date().toISOString().split('T')[0]);
@@ -456,7 +469,7 @@ export const VoucherPage: React.FC = () => {
   const handleSaveVoucher = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const targetSite = extractCleanSiteName(currentSiteKey);
+    const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
     const currentList = readVouchersForSite(targetSite);
     const existingItem = editingVoucherId
       ? currentList.find((row) => row.id === editingVoucherId)
@@ -524,6 +537,7 @@ export const VoucherPage: React.FC = () => {
 
     setIsModalOpen(false);
     setEditingVoucherId(null);
+    setEditingVoucherSiteKey(null);
   };
 
   const handleDeleteVoucher = (entry: VoucherEntry) => {
@@ -544,24 +558,12 @@ export const VoucherPage: React.FC = () => {
     }
   };
 
+  // Always aggregate across ALL sites
   const voucherSummary = useMemo(() => {
-    const voucherPrefix = 'concrete360_site_vouchers_';
-    const siteSet = new Set<string>([currentSiteKey]);
-
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith(voucherPrefix)) {
-          siteSet.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-        }
-      }
-    } catch {}
-
-    const targetSites =
-      scopeMode === 'ALL_SITES' ? Array.from(siteSet).filter(Boolean) : [currentSiteKey];
-
+    const allSites = getAllVoucherSiteKeys(currentSiteKey);
     const collected: VoucherEntry[] = [];
-    targetSites.forEach((sKey) => {
+
+    allSites.forEach((sKey) => {
       const siteEntries = readVouchersForSite(sKey).filter((v) =>
         isWithinDateFilter(v.date, fromDate, toDate)
       );
@@ -601,7 +603,7 @@ export const VoucherPage: React.FC = () => {
       netBalance: Math.round(totalReceived - totalGiven),
       filteredRows,
     };
-  }, [currentSiteKey, scopeMode, directionFilter, categoryFilter, fromDate, toDate, refreshTick]);
+  }, [currentSiteKey, directionFilter, categoryFilter, fromDate, toDate, refreshTick]);
 
   const handlePrintVouchers = () => {
     const win = window.open('', '_blank');
@@ -628,7 +630,7 @@ export const VoucherPage: React.FC = () => {
     win.document.write(`
       <html>
         <head>
-          <title>Voucher Register - BILGI BUILDCON RMC</title>
+          <title>Voucher Register (All Sites) - BILGI BUILDCON RMC</title>
           <style>
             @page { size: A4; margin: 12mm; }
             body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; font-size: 10px; }
@@ -640,7 +642,7 @@ export const VoucherPage: React.FC = () => {
           </style>
         </head>
         <body>
-          <h1>BILGI BUILDCON RMC — PAYMENT VOUCHER REGISTER</h1>
+          <h1>BILGI BUILDCON RMC — PAYMENT VOUCHER REGISTER (ALL SITES)</h1>
           <div>Received: ₹${voucherSummary.totalReceived.toLocaleString('en-IN')} | Given: ₹${voucherSummary.totalGiven.toLocaleString('en-IN')} (Staff: ₹${voucherSummary.staffGiven.toLocaleString('en-IN')}, Diesel: ₹${voucherSummary.dieselGiven.toLocaleString('en-IN')}, Other: ₹${voucherSummary.otherGiven.toLocaleString('en-IN')}) | Net: ₹${voucherSummary.netBalance.toLocaleString('en-IN')}</div>
           <table>
             <thead>
@@ -673,12 +675,12 @@ export const VoucherPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[10px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1">
               <Receipt className="w-3 h-3" />
-              <span>{scopeMode === 'ALL_SITES' ? 'All Sites Vouchers' : `Site: ${currentSiteKey}`}</span>
+              <span>All Sites Vouchers</span>
             </span>
           </div>
           <h2 className="text-2xl font-black text-white mt-2 tracking-tight">Payment Vouchers</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Log payments received and payments given to staff, diesel, or other expenses.
+            All sites payments received and payments given to staff, diesel, or other expenses.
           </p>
         </div>
 
@@ -734,7 +736,7 @@ export const VoucherPage: React.FC = () => {
             ₹{voucherSummary.totalReceived.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Total Receipts Logged
+            All Sites Receipts Logged
           </span>
         </div>
 
@@ -768,7 +770,7 @@ export const VoucherPage: React.FC = () => {
             {voucherSummary.netBalance < 0 ? '-' : ''}₹{Math.abs(voucherSummary.netBalance).toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Received minus Given
+            Received minus Given (All Sites)
           </span>
         </div>
       </div>
@@ -805,27 +807,6 @@ export const VoucherPage: React.FC = () => {
             <option value="HAULAGE_MATERIAL">Haulage / Material</option>
             <option value="OTHER_EXPENSE">Other Expense</option>
           </select>
-
-          <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setScopeMode('ACTIVE_SITE')}
-              className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ACTIVE_SITE' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {currentSiteKey}
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeMode('ALL_SITES')}
-              className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
-                scopeMode === 'ALL_SITES' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              All Sites
-            </button>
-          </div>
 
           <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
             <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
@@ -865,7 +846,7 @@ export const VoucherPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400">
-          Showing <strong className="text-white">{voucherSummary.filteredRows.length}</strong> voucher(s)
+          All Sites • Showing <strong className="text-white">{voucherSummary.filteredRows.length}</strong> voucher(s)
         </div>
       </div>
 
@@ -873,7 +854,7 @@ export const VoucherPage: React.FC = () => {
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
         <div className="px-6 py-4 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
           <span className="text-xs font-bold uppercase tracking-wider text-white">
-            Voucher Log (Payments Received & Given)
+            All Sites Voucher Log (Payments Received & Given)
           </span>
           <span className="text-[11px] text-slate-400">
             {voucherSummary.filteredRows.length} Entry(ies)
