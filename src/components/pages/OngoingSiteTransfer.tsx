@@ -472,6 +472,12 @@ export const OngoingSiteTransfer: React.FC = () => {
             (supabase as any).from('site_tests').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
             (supabase as any).from('site_measurements').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
             (supabase as any).from('batch_reports').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('batch_mix_designs').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('mix_designs').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('material_categories').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('vouchers').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('owner_expenses').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
+            (supabase as any).from('site_payments').update({ site_name: siteObj.id, updated_at: new Date().toISOString() }).eq('site_name', previousKey),
             (supabase as any).from('transit_mixers').update({ site_key: siteObj.id, updated_at: new Date().toISOString() }).eq('site_key', previousKey)
           ]);
         }
