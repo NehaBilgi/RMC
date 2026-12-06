@@ -358,6 +358,47 @@ export const syncHaulageTripsFromBill = async (
   }
 };
 
+export const syncAllSiteInvoicesToHaulageTrips = async (
+  siteKey: string
+): Promise<HaulageTripRecord[]> => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const invKeys = [
+    `concrete360_site_invoices_${cleanSite}`,
+    `concrete360_invoices_${cleanSite}`,
+  ];
+
+  const invoiceList: any[] = [];
+  for (const k of invKeys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        invoiceList.push(...parsed);
+      }
+    } catch {}
+  }
+
+  for (const inv of invoiceList) {
+    const vol = Number(inv?.volumeM3 ?? inv?.volume ?? 0) || 0;
+    const invId = String(inv?.id || inv?.invoiceNo || '').trim();
+    if (!invId || vol <= 0) continue;
+
+    await syncHaulageTripsFromBill(cleanSite, {
+      id: invId,
+      invoiceNo: inv.invoiceNo || inv.billNo || invId,
+      date: normalizeIsoDate(
+        String(inv.date || inv.tripDate || new Date().toISOString().split('T')[0])
+      ),
+      vehicleNo: inv.vehicleNo || inv.vehicleNumber,
+      mixGrade: inv.mixGrade || inv.grade || 'M25',
+      volumeM3: vol,
+    });
+  }
+
+  return readStoredHaulageTrips(cleanSite);
+};
+
 export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<HaulageTripRecord[]> => {
   const cleanSite = extractCleanSiteName(siteKey);
   const existingTrips = readStoredHaulageTrips(cleanSite);
@@ -573,7 +614,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   );
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Keep date filters empty by default so trips from any date remain visible after billing
+  // Keep date filters empty by default so trips from any date (including 29-11-2026) remain visible
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
 
@@ -597,10 +638,17 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       setRefreshTick((t) => t + 1);
     };
 
+    const siteAtMount = getActiveSiteKey();
     reloadFromStorage();
-    void autoSyncSiteReportBrassTrips(getActiveSiteKey()).then((synced) => {
-      if (synced.length > 0) setTrips(synced);
-    });
+
+    void syncAllSiteInvoicesToHaulageTrips(siteAtMount)
+      .then((afterBills) => {
+        if (afterBills.length > 0) setTrips(afterBills);
+        return autoSyncSiteReportBrassTrips(siteAtMount);
+      })
+      .then((synced) => {
+        if (synced.length > 0) setTrips(synced);
+      });
 
     window.addEventListener('concrete360_site_switched', reloadFromStorage);
     window.addEventListener('concrete360_trips_updated', reloadFromStorage);
