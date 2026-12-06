@@ -715,50 +715,45 @@ export const BillingRMC: React.FC = () => {
   useEffect(() => {
     void cloudStorage.pullFromCloud();
     loadSiteData(false);
+  }, []);
+
+  useEffect(() => {
+    loadSiteData(isModalOpen);
+
+    const handleCatalogUpdate = () => {
+      const activeSite = getActiveSiteKey() || currentSiteKey;
+      const latestCatalog = loadMaterialCategories(activeSite);
+      const code = extractGradeCode({ grade: mixGrade }) || 'M25';
+      const updatedRate = fetchRateForGrade(code, latestCatalog);
+      if (updatedRate > 0) {
+        setUnitRate(updatedRate);
+      }
+    };
 
     const handleSync = () => {
       loadSiteData(isModalOpen);
     };
 
-    const pollInterval = window.setInterval(() => {
-      const activeSite = getActiveSiteKey() || currentSiteKey;
-      const latestCatalog = readCatalogGradeList(activeSite);
-      setMaterialGrades(prev => {
-        const prevStr = JSON.stringify(prev.map(g => [extractGradeCode(g), extractItemRate(g)]));
-        const nextStr = JSON.stringify(latestCatalog.map(g => [extractGradeCode(g), extractItemRate(g)]));
-        if (prevStr !== nextStr) {
-          const code = extractGradeCode({ grade: mixGrade }) || 'M25';
-          const updatedRate = fetchRateForGrade(code, latestCatalog);
-          if (updatedRate > 0) setUnitRate(updatedRate);
-          return latestCatalog;
-        }
-        return prev;
-      });
-    }, 1000);
-
     window.addEventListener('concrete360_site_switched', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_fleet_updated', handleSync);
-    window.addEventListener('concrete360_mix_designs_updated', handleSync);
+    window.addEventListener('concrete360_mix_designs_updated', handleCatalogUpdate);
     window.addEventListener('concrete360_measurement_updated', handleSync);
-    window.addEventListener('concrete360_material_categories_updated', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
+    window.addEventListener('concrete360_material_categories_updated', handleCatalogUpdate);
+    window.addEventListener('storage', handleCatalogUpdate);
+    window.addEventListener('focus', handleCatalogUpdate);
     
     return () => {
-      window.clearInterval(pollInterval);
       window.removeEventListener('concrete360_site_switched', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_fleet_updated', handleSync);
-      window.removeEventListener('concrete360_mix_designs_updated', handleSync);
+      window.removeEventListener('concrete360_mix_designs_updated', handleCatalogUpdate);
       window.removeEventListener('concrete360_measurement_updated', handleSync);
-      window.removeEventListener('concrete360_material_categories_updated', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
+      window.removeEventListener('concrete360_material_categories_updated', handleCatalogUpdate);
+      window.removeEventListener('storage', handleCatalogUpdate);
+      window.removeEventListener('focus', handleCatalogUpdate);
     };
   }, [selectedWorkId, isModalOpen, sortDirection, mixGrade, currentSiteKey]);
 
