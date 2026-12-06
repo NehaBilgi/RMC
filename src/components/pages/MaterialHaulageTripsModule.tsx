@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
+import {
   Plus,
   Search,
   X,
@@ -8,7 +8,7 @@ import {
   Truck,
   Printer,
   RotateCcw,
-  Eye
+  Eye,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
@@ -96,31 +96,29 @@ const extractCleanSiteName = (name: string): string => {
   return clean.toUpperCase();
 };
 
+const normalizeIsoDate = (raw?: string): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return s;
+};
+
 const formatDateDMY = (dateStr: string) => {
-  if (!dateStr) return '';
-  const parts = dateStr.split('-');
+  const iso = normalizeIsoDate(dateStr);
+  if (!iso) return '';
+  const parts = iso.split('-');
   if (parts.length === 3) {
     const [year, month, day] = parts;
     return `${day}-${month}-${year}`;
   }
   return dateStr;
-};
-
-const getCurrentMonthBounds = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const lastDay = new Date(year, month + 1, 0);
-
-  const format = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
-  return { start: format(firstDay), end: format(lastDay) };
 };
 
 const loadRawMaterialsCatalog = (siteKey: string): RawMaterialBrassCatalogItem[] => {
@@ -205,6 +203,40 @@ const lookupCatalogRateForMaterial = (
   return genericAgg && genericAgg.rate > 0 ? genericAgg.rate : 1800;
 };
 
+const readStoredHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  try {
+    const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t) => extractCleanSiteName(t.siteName || t.site_name || cleanSite) === cleanSite)
+      .map((t: any, idx: number) => ({
+        id: String(t.id || `TRIP-${cleanSite}-${idx}`),
+        tripDate: normalizeIsoDate(t.tripDate || t.trip_date || t.date || ''),
+        siteName: cleanSite,
+        vehicleNumber: String(t.vehicleNumber || t.vehicle_number || 'BRASS-HAULAGE'),
+        materialName: String(t.materialName || t.material_name || 'M-SAND'),
+        purchasedFrom: String(t.purchasedFrom || t.purchased_from || 'RAW MATERIAL CATALOG'),
+        dayTrips: Math.max(0, Number(t.dayTrips ?? t.day_trips ?? 1) || 0),
+        brassPerTrip: Math.max(0, Number(t.brassPerTrip ?? t.brass_per_trip ?? 0) || 0),
+        ratePerBrass: Math.max(0, Number(t.ratePerBrass ?? t.rate_per_brass ?? 0) || 0),
+        totalAmount: Math.max(0, Number(t.totalAmount ?? t.total_amount ?? 0) || 0),
+      }));
+  } catch {}
+  return [];
+};
+
+const writeStoredHaulageTrips = (siteKey: string, list: HaulageTripRecord[]) => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  cloudStorage.runWithoutCloudQueue(() => {
+    try {
+      localStorage.setItem(`concrete360_site_haulage_trips_${cleanSite}`, JSON.stringify(list));
+    } catch {}
+  });
+};
+
 export const syncHaulageTripsFromBill = async (
   siteKey: string,
   bill: {
@@ -272,14 +304,7 @@ export const syncHaulageTripsFromBill = async (
     },
   ];
 
-  const storageKey = `concrete360_site_haulage_trips_${cleanSite}`;
-  let existingTrips: HaulageTripRecord[] = [];
-  try {
-    const raw = localStorage.getItem(storageKey);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) existingTrips = parsed;
-  } catch {}
-
+  const existingTrips = readStoredHaulageTrips(cleanSite);
   const withoutBillRecords = existingTrips.filter(
     (t) => !(t.id && String(t.id).startsWith(`BILL-${bill.id}-`))
   );
@@ -288,7 +313,7 @@ export const syncHaulageTripsFromBill = async (
     vol > 0
       ? specs.map((s) => ({
           id: `BILL-${bill.id}-${s.suffix}`,
-          tripDate: bill.date,
+          tripDate: normalizeIsoDate(bill.date),
           siteName: cleanSite,
           vehicleNumber: 'BRASS-HAULAGE',
           materialName: s.materialName,
@@ -301,12 +326,8 @@ export const syncHaulageTripsFromBill = async (
       : [];
 
   const mergedTrips = [...generatedRecords, ...withoutBillRecords];
+  writeStoredHaulageTrips(cleanSite, mergedTrips);
 
-  cloudStorage.runWithoutCloudQueue(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(mergedTrips));
-    } catch {}
-  });
   window.dispatchEvent(new CustomEvent('concrete360_trips_updated', { detail: { siteKey: cleanSite } }));
 
   if (supabase) {
@@ -339,16 +360,7 @@ export const syncHaulageTripsFromBill = async (
 
 export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<HaulageTripRecord[]> => {
   const cleanSite = extractCleanSiteName(siteKey);
-  const storageKey = `concrete360_site_haulage_trips_${cleanSite}`;
-
-  let existingTrips: HaulageTripRecord[] = [];
-  try {
-    const raw = localStorage.getItem(storageKey);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      existingTrips = parsed.filter((t) => extractCleanSiteName(t.siteName || cleanSite) === cleanSite);
-    }
-  } catch {}
+  const existingTrips = readStoredHaulageTrips(cleanSite);
 
   const catalog = loadRawMaterialsCatalog(cleanSite);
   let customMixMap: Record<string, any> = {};
@@ -396,7 +408,7 @@ export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<Hau
             agg20Kg += vol * rates.a20RateKg;
             agg10Kg += vol * rates.a10RateKg;
           }
-          if (item.date) latestDate = String(item.date);
+          if (item.date) latestDate = normalizeIsoDate(String(item.date));
         });
         break;
       }
@@ -415,7 +427,7 @@ export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<Hau
               agg20Kg += vol * rates.a20RateKg;
               agg10Kg += vol * rates.a10RateKg;
             }
-            if (b.date) latestDate = String(b.date);
+            if (b.date) latestDate = normalizeIsoDate(String(b.date));
           });
         }
       }
@@ -476,12 +488,7 @@ export const autoSyncSiteReportBrassTrips = async (siteKey: string): Promise<Hau
     }));
 
   const finalTrips = [...generatedAutoTrips, ...nonAutoTrips];
-
-  cloudStorage.runWithoutCloudQueue(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(finalTrips));
-    } catch {}
-  });
+  writeStoredHaulageTrips(cleanSite, finalTrips);
 
   if (supabase) {
     try {
@@ -561,25 +568,14 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     [currentSiteKey, refreshTick]
   );
 
-  const loadSiteTrips = (siteKey: string): HaulageTripRecord[] => {
-    try {
-      const siteTripsRaw = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
-      if (siteTripsRaw) {
-        const parsed = JSON.parse(siteTripsRaw);
-        if (Array.isArray(parsed)) {
-          return parsed.filter(t => extractCleanSiteName(t.siteName || siteKey) === siteKey);
-        }
-      }
-    } catch {}
-    return [];
-  };
-
-  const [trips, setTrips] = useState<HaulageTripRecord[]>(() => loadSiteTrips(getActiveSiteKey()));
+  const [trips, setTrips] = useState<HaulageTripRecord[]>(() =>
+    readStoredHaulageTrips(getActiveSiteKey())
+  );
   const [searchQuery, setSearchQuery] = useState('');
-  
-  const monthBounds = getCurrentMonthBounds();
-  const [fromDate, setFromDate] = useState<string>(monthBounds.start);
-  const [toDate, setToDate] = useState<string>(monthBounds.end);
+
+  // Keep date filters empty by default so trips from any date remain visible after billing
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -594,40 +590,38 @@ export const MaterialHaulageTripsModule: React.FC = () => {
   const [ratePerBrass, setRatePerBrass] = useState<number | ''>(defaultMat.rate);
 
   useEffect(() => {
-    void cloudStorage.pullFromCloud();
-
-    const runAutoSyncAndLoad = () => {
+    const reloadFromStorage = () => {
       const siteKey = getActiveSiteKey();
       setCurrentSiteKey(siteKey);
-      void autoSyncSiteReportBrassTrips(siteKey).then((synced) => {
-        setTrips(synced.length > 0 ? synced : loadSiteTrips(siteKey));
-      });
-      setTrips(loadSiteTrips(siteKey));
+      setTrips(readStoredHaulageTrips(siteKey));
       setRefreshTick((t) => t + 1);
     };
 
-    runAutoSyncAndLoad();
+    reloadFromStorage();
+    void autoSyncSiteReportBrassTrips(getActiveSiteKey()).then((synced) => {
+      if (synced.length > 0) setTrips(synced);
+    });
 
-    window.addEventListener('concrete360_site_switched', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_cloud_synced', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_trips_updated', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_measurement_updated', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_mix_designs_updated', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_raw_materials_updated', runAutoSyncAndLoad);
-    window.addEventListener('concrete360_material_categories_updated', runAutoSyncAndLoad);
-    window.addEventListener('storage', runAutoSyncAndLoad);
-    window.addEventListener('focus', runAutoSyncAndLoad);
+    window.addEventListener('concrete360_site_switched', reloadFromStorage);
+    window.addEventListener('concrete360_trips_updated', reloadFromStorage);
+    window.addEventListener('concrete360_invoices_updated', reloadFromStorage);
+    window.addEventListener('concrete360_measurement_updated', reloadFromStorage);
+    window.addEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+    window.addEventListener('concrete360_raw_materials_updated', reloadFromStorage);
+    window.addEventListener('concrete360_material_categories_updated', reloadFromStorage);
+    window.addEventListener('storage', reloadFromStorage);
+    window.addEventListener('focus', reloadFromStorage);
 
     return () => {
-      window.removeEventListener('concrete360_site_switched', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_cloud_synced', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_trips_updated', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_measurement_updated', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_mix_designs_updated', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_raw_materials_updated', runAutoSyncAndLoad);
-      window.removeEventListener('concrete360_material_categories_updated', runAutoSyncAndLoad);
-      window.removeEventListener('storage', runAutoSyncAndLoad);
-      window.removeEventListener('focus', runAutoSyncAndLoad);
+      window.removeEventListener('concrete360_site_switched', reloadFromStorage);
+      window.removeEventListener('concrete360_trips_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_invoices_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_measurement_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_mix_designs_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_raw_materials_updated', reloadFromStorage);
+      window.removeEventListener('concrete360_material_categories_updated', reloadFromStorage);
+      window.removeEventListener('storage', reloadFromStorage);
+      window.removeEventListener('focus', reloadFromStorage);
     };
   }, []);
 
@@ -650,13 +644,17 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     return trips.filter((t) => {
       if (extractCleanSiteName(t.siteName || currentSiteKey) !== currentSiteKey) return false;
 
-      const matchDate = (!fromDate || t.tripDate >= fromDate) && (!toDate || t.tripDate <= toDate);
+      const isoTripDate = normalizeIsoDate(t.tripDate);
+      const matchDate =
+        (!fromDate || !isoTripDate || isoTripDate >= fromDate) &&
+        (!toDate || !isoTripDate || isoTripDate <= toDate);
+
       const q = searchQuery.toLowerCase().trim();
       const matchQuery =
         !q ||
         t.materialName.toLowerCase().includes(q) ||
-        t.tripDate.includes(q) ||
-        formatDateDMY(t.tripDate).includes(q);
+        t.tripDate.toLowerCase().includes(q) ||
+        formatDateDMY(t.tripDate).toLowerCase().includes(q);
 
       return matchDate && matchQuery;
     });
@@ -708,7 +706,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       return;
     }
     setEditingId(trip.id);
-    setTripDate(trip.tripDate);
+    setTripDate(normalizeIsoDate(trip.tripDate));
     setVehicleNumber(trip.vehicleNumber || 'BRASS-HAULAGE');
     setMaterialName(trip.materialName);
     setDayTrips(trip.dayTrips);
@@ -725,15 +723,12 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     if (window.confirm('Delete this trip record for current site?')) {
       const updated = trips.filter((t) => t.id !== id);
       setTrips(updated);
-      cloudStorage.runWithoutCloudQueue(() => {
-        try {
-          localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updated));
-        } catch {}
-      });
+      writeStoredHaulageTrips(currentSiteKey, updated);
 
       if (supabase) {
-        await (supabase as any).from('haulage_trips').delete().eq('id', id);
-        await cloudStorage.pullFromCloud();
+        try {
+          await (supabase as any).from('haulage_trips').delete().eq('id', id);
+        } catch {}
       }
     }
   };
@@ -750,7 +745,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
 
     const record: HaulageTripRecord = {
       id: editingId || `TRIP-${Date.now().toString().slice(-4)}`,
-      tripDate,
+      tripDate: normalizeIsoDate(tripDate),
       siteName: currentSiteKey,
       vehicleNumber: vehicleNumber || 'BRASS-HAULAGE',
       purchasedFrom: 'RAW MATERIAL CATALOG',
@@ -758,38 +753,38 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       dayTrips: Number(dayTrips),
       brassPerTrip: Number(brassPerTrip),
       ratePerBrass: Number(ratePerBrass),
-      totalAmount: computedTotalAmount
+      totalAmount: computedTotalAmount,
     };
 
-    let updatedTrips: HaulageTripRecord[];
-    if (editingId) {
-      updatedTrips = trips.map((t) => (t.id === editingId ? record : t));
-    } else {
-      updatedTrips = [record, ...trips];
-    }
+    const updatedTrips = editingId
+      ? trips.map((t) => (t.id === editingId ? record : t))
+      : [record, ...trips];
+
     setTrips(updatedTrips);
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem(`concrete360_site_haulage_trips_${currentSiteKey}`, JSON.stringify(updatedTrips));
-      } catch {}
-    });
+    writeStoredHaulageTrips(currentSiteKey, updatedTrips);
 
     if (supabase) {
-      await (supabase as any).from('haulage_trips').upsert({
-        id: record.id,
-        site_name: currentSiteKey,
-        trip_date: record.tripDate,
-        vehicle_number: record.vehicleNumber,
-        material_name: record.materialName,
-        purchased_from: record.purchasedFrom,
-        day_trips: record.dayTrips,
-        brass_per_trip: record.brassPerTrip,
-        rate_per_brass: record.ratePerBrass,
-        total_amount: record.totalAmount,
-        raw_data: record,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      await cloudStorage.pullFromCloud();
+      try {
+        await (supabase as any)
+          .from('haulage_trips')
+          .upsert(
+            {
+              id: record.id,
+              site_name: currentSiteKey,
+              trip_date: record.tripDate,
+              vehicle_number: record.vehicleNumber,
+              material_name: record.materialName,
+              purchased_from: record.purchasedFrom,
+              day_trips: record.dayTrips,
+              brass_per_trip: record.brassPerTrip,
+              rate_per_brass: record.ratePerBrass,
+              total_amount: record.totalAmount,
+              raw_data: record,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'id' }
+          );
+      } catch {}
     }
 
     setIsModalOpen(false);
@@ -813,8 +808,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
 
         <div className="flex items-center gap-2">
           {canPrint && (
-            <button 
-              onClick={handlePrint} 
+            <button
+              onClick={handlePrint}
               className="px-3.5 py-2.5 rounded-xl bg-[#131d33] hover:bg-[#1a2847] border border-[#1E293B] text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
             >
               <Printer className="w-4 h-4 text-slate-300" />
@@ -823,8 +818,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
           )}
 
           {canCreate && (
-            <button 
-              onClick={handleOpenAdd} 
+            <button
+              onClick={handleOpenAdd}
               className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer shadow-lg shadow-blue-600/30 transition active:scale-95"
             >
               <Plus className="w-4 h-4" />
@@ -838,13 +833,19 @@ export const MaterialHaulageTripsModule: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 no-print font-mono">
         <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
           <div className="text-[10px] font-bold uppercase text-slate-400 font-sans">Gross Haulage Total</div>
-          <div className="trip-summary-accent text-xl font-black text-white mt-1">₹{overallTotals.amount.toLocaleString('en-IN')}</div>
-          <div className="text-[10px] text-slate-500">{overallTotals.trips} Trips ({overallTotals.brass} Brass)</div>
+          <div className="trip-summary-accent text-xl font-black text-white mt-1">
+            ₹{overallTotals.amount.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-slate-500">
+            {overallTotals.trips} Trips ({overallTotals.brass} Brass)
+          </div>
         </div>
 
         <div className="trip-summary-card p-4 rounded-2xl bg-[#0B1220] border border-[#1E293B]">
           <div className="text-[10px] font-bold uppercase text-cyan-400 font-sans">Total Brass Hauled</div>
-          <div className="trip-summary-accent text-xl font-black text-cyan-300 mt-1">{overallTotals.brass.toFixed(2)} Brass</div>
+          <div className="trip-summary-accent text-xl font-black text-cyan-300 mt-1">
+            {overallTotals.brass.toFixed(2)} Brass
+          </div>
           <div className="text-[10px] text-slate-500">Site: {currentSiteKey}</div>
         </div>
       </div>
@@ -886,9 +887,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
           {(fromDate || toDate || searchQuery) && (
             <button
               onClick={() => {
-                const b = getCurrentMonthBounds();
-                setFromDate(b.start);
-                setToDate(b.end);
+                setFromDate('');
+                setToDate('');
                 setSearchQuery('');
               }}
               className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
@@ -901,7 +901,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
         </div>
 
         <div className="text-slate-400 text-right">
-          Showing <strong className="text-white">{filtered.length}</strong> of {trips.length} records for <strong className="text-blue-400">{currentSiteKey}</strong>
+          Showing <strong className="text-white">{filtered.length}</strong> of {trips.length} records for{' '}
+          <strong className="text-blue-400">{currentSiteKey}</strong>
         </div>
       </div>
 
@@ -941,10 +942,8 @@ export const MaterialHaulageTripsModule: React.FC = () => {
 
                       <td className="py-3 px-4 font-bold text-cyan-300 font-sans">{t.materialName}</td>
                       <td className="py-3 px-3 text-center font-mono font-bold">{t.dayTrips}</td>
-                      
-                      <td className="py-3 px-3 text-right font-mono">
-                        {t.brassPerTrip} Brass
-                      </td>
+
+                      <td className="py-3 px-3 text-right font-mono">{t.brassPerTrip} Brass</td>
 
                       <td className="py-3 px-3 text-right font-mono text-emerald-400">
                         ₹{Number(t.ratePerBrass || 0).toLocaleString('en-IN')} / Brass
@@ -957,15 +956,15 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                       <td className="py-3 px-4 text-center no-print">
                         {canEditOrDelete ? (
                           <div className="flex items-center justify-center gap-1.5">
-                            <button 
-                              onClick={() => handleEdit(t)} 
+                            <button
+                              onClick={() => handleEdit(t)}
                               className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 cursor-pointer transition"
                               title="Edit Trip"
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
-                            <button 
-                              onClick={() => handleDelete(t.id)} 
+                            <button
+                              onClick={() => handleDelete(t.id)}
                               className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
                               title="Delete Trip"
                             >
@@ -995,7 +994,11 @@ export const MaterialHaulageTripsModule: React.FC = () => {
             <div className="flex justify-between items-center border-b border-[#1E293B] pb-3">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Truck className="w-4 h-4 text-blue-400" />
-                <span>{editingId ? `Edit Haulage Trip (${currentSiteKey})` : `Log Haulage Trips for ${currentSiteKey}`}</span>
+                <span>
+                  {editingId
+                    ? `Edit Haulage Trip (${currentSiteKey})`
+                    : `Log Haulage Trips for ${currentSiteKey}`}
+                </span>
               </h3>
               <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-5 h-5" />
@@ -1014,9 +1017,10 @@ export const MaterialHaulageTripsModule: React.FC = () => {
                 />
               </div>
 
-              {/* Raw Material Selection */}
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Select Raw Material (Raw Materials Catalog) *</label>
+                <label className="block text-slate-300 font-bold mb-1">
+                  Select Raw Material (Raw Materials Catalog) *
+                </label>
                 <select
                   value={materialName}
                   onChange={(e) => handleMaterialChange(e.target.value)}
@@ -1090,10 +1094,17 @@ export const MaterialHaulageTripsModule: React.FC = () => {
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-[#1E293B]">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-400 hover:text-white cursor-pointer font-sans">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 text-slate-400 hover:text-white cursor-pointer font-sans"
+                >
                   Cancel
                 </button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer font-sans shadow-lg shadow-blue-600/30 transition">
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer font-sans shadow-lg shadow-blue-600/30 transition"
+                >
                   {editingId ? 'Update Record' : `Save for ${currentSiteKey}`}
                 </button>
               </div>
