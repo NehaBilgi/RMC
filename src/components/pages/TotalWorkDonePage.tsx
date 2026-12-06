@@ -118,9 +118,10 @@ const computeBillBreakdown = (inv: any) => {
   const taxable = Math.max(0, concreteSub - discAmt + pumpCharge);
   const gstEnabled = inv.applyGst !== false;
   const gstAmt = gstEnabled ? taxable * 0.18 : 0;
-  const total = inv.grandTotal !== undefined && inv.grandTotal !== null
-    ? Number(inv.grandTotal) || 0
-    : Math.round(taxable + gstAmt);
+  const total =
+    inv.grandTotal !== undefined && inv.grandTotal !== null
+      ? Number(inv.grandTotal) || 0
+      : Math.round(taxable + gstAmt);
 
   return {
     vol,
@@ -165,6 +166,8 @@ export const TotalWorkDonePage: React.FC = () => {
   const ledgerData = useMemo(() => {
     const accountMap: Record<string, ClientLedgerAccount> = {};
     const allBills: BillDispatchItem[] = [];
+    const seenBillKeys = new Set<string>();
+    const receivedVoucherByKey: Record<string, number> = {};
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -184,11 +187,21 @@ export const TotalWorkDonePage: React.FC = () => {
               if (fromDate && inv.date && inv.date < fromDate) return;
               if (toDate && inv.date && inv.date > toDate) return;
 
-              const billId = String(inv.id || `${siteKey}-${idx}`);
+              const calc = computeBillBreakdown(inv);
+              const rawId = String(inv.id || '').trim();
+              const dedupKey =
+                rawId ||
+                `${siteKey}|${String(inv.invoiceNo || inv.billNo || idx).trim()}|${String(
+                  inv.date || ''
+                ).trim()}|${calc.vol}|${calc.total}`;
+
+              if (seenBillKeys.has(dedupKey)) return;
+              seenBillKeys.add(dedupKey);
+
+              const billId = rawId || dedupKey;
               const clientLabel = String(inv.clientName || siteKey).trim();
               const ledgerKey = clientLabel.toUpperCase();
               const grade = String(inv.mixGrade || 'M25').toUpperCase();
-              const calc = computeBillBreakdown(inv);
               const pay = resolvePaymentState(calc.total, paymentMap[billId]);
 
               const billItem: BillDispatchItem = {
@@ -236,7 +249,6 @@ export const TotalWorkDonePage: React.FC = () => {
               acc.totalVolumeM3 = Number((acc.totalVolumeM3 + calc.vol).toFixed(2));
               acc.totalBilledAmount += calc.total;
               acc.totalPaidAmount += pay.paidAmount;
-              acc.totalBalanceAmount += pay.balanceAmount;
               acc.bills.push(billItem);
 
               if (billItem.siteName && !acc.sites.includes(billItem.siteName)) {
@@ -253,7 +265,8 @@ export const TotalWorkDonePage: React.FC = () => {
         }
       }
 
-      // Include received vouchers logged in Voucher page
+      // Include deduplicated RECEIVED vouchers logged in Voucher page
+      const seenVoucherIds = new Set<string>();
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key || !key.startsWith('concrete360_site_vouchers_')) continue;
@@ -261,10 +274,17 @@ export const TotalWorkDonePage: React.FC = () => {
         const vouchers = JSON.parse(localStorage.getItem(key) || '[]');
         if (!Array.isArray(vouchers)) continue;
 
-        vouchers.forEach((v: any) => {
+        vouchers.forEach((v: any, vIdx: number) => {
           if (v?.direction !== 'RECEIVED') return;
           if (fromDate && v.date && v.date < fromDate) return;
           if (toDate && v.date && v.date > toDate) return;
+
+          const vId = String(v?.id || '').trim();
+          const vKey =
+            vId ||
+            `${siteKey}|${v?.date || ''}|${v?.partyName || ''}|${v?.amount || 0}|${vIdx}`;
+          if (seenVoucherIds.has(vKey)) return;
+          seenVoucherIds.add(vKey);
 
           const lines =
             Array.isArray(v.allocations) && v.allocations.length > 0
@@ -275,27 +295,31 @@ export const TotalWorkDonePage: React.FC = () => {
             const amt = Math.max(0, Math.round(Number(ln.amount) || 0));
             if (amt <= 0) return;
             const partyLabel = String(ln.partyName || v.partyName || siteKey).trim();
-            const matchedKey =
-              Object.keys(accountMap).find(
-                (k) =>
-                  k === partyLabel.toUpperCase() ||
-                  accountMap[k].sites.some((s) => s.toUpperCase() === partyLabel.toUpperCase())
-              ) || partyLabel.toUpperCase();
-
-            const acc = accountMap[matchedKey];
-            if (acc) {
-              acc.totalPaidAmount += amt;
-              acc.totalBalanceAmount = Math.max(0, acc.totalBilledAmount - acc.totalPaidAmount);
+            const matchedKey = Object.keys(accountMap).find(
+              (k) =>
+                k === partyLabel.toUpperCase() ||
+                accountMap[k].sites.some((s) => s.toUpperCase() === partyLabel.toUpperCase())
+            );
+            if (matchedKey) {
+              receivedVoucherByKey[matchedKey] = (receivedVoucherByKey[matchedKey] || 0) + amt;
             }
           });
         });
       }
     } catch {}
 
-    const allAccounts = Object.values(accountMap).map((acc) => ({
-      ...acc,
-      bills: [...acc.bills].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
-    }));
+    const allAccounts = Object.values(accountMap).map((acc) => {
+      const voucherPaid = receivedVoucherByKey[acc.ledgerKey] || 0;
+      const combinedPaid = Math.min(acc.totalBilledAmount, acc.totalPaidAmount + voucherPaid);
+      const balanceDue = Math.max(0, acc.totalBilledAmount - combinedPaid);
+
+      return {
+        ...acc,
+        totalPaidAmount: combinedPaid,
+        totalBalanceAmount: balanceDue,
+        bills: [...acc.bills].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
+      };
+    });
 
     allAccounts.sort((a, b) => b.totalBilledAmount - a.totalBilledAmount);
 
