@@ -150,19 +150,17 @@ export const MaterialCategory: React.FC = () => {
     void cloudStorage.pullFromCloud();
     reloadForSite();
 
-    const handleSync = () => {
+    const handleSiteSwitch = () => {
       reloadForSite();
     };
 
-    window.addEventListener('concrete360_site_switched', handleSync);
-    window.addEventListener('concrete360_cloud_synced', handleSync);
-    window.addEventListener('storage', handleSync);
-    window.addEventListener('focus', handleSync);
+    window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('storage', handleSiteSwitch);
+    window.addEventListener('focus', handleSiteSwitch);
     return () => {
-      window.removeEventListener('concrete360_site_switched', handleSync);
-      window.removeEventListener('concrete360_cloud_synced', handleSync);
-      window.removeEventListener('storage', handleSync);
-      window.removeEventListener('focus', handleSync);
+      window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('storage', handleSiteSwitch);
+      window.removeEventListener('focus', handleSiteSwitch);
     };
   }, []);
 
@@ -234,15 +232,19 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can edit concrete grades.');
       return;
     }
+    const latestFromList =
+      concreteGrades.find(
+        g => g.id === item.id || String(g.code).toUpperCase() === String(item.code || '').toUpperCase()
+      ) || item;
     const defaultMatch = DEFAULT_CONCRETE_GRADES.find(
-      d => d.code.toUpperCase() === String(item.code || '').toUpperCase()
+      d => d.code.toUpperCase() === String(latestFromList.code || '').toUpperCase()
     );
-    setEditingConcrete(item);
-    setCode(item.code);
-    setType(item.type);
-    setTargetStrength(item.targetStrength);
-    setSlump(item.slump);
-    setRatePerM3(Number(item.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500));
+    setEditingConcrete(latestFromList);
+    setCode(latestFromList.code);
+    setType(latestFromList.type);
+    setTargetStrength(latestFromList.targetStrength);
+    setSlump(latestFromList.slump);
+    setRatePerM3(Number(latestFromList.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500));
     setIsConcreteModalOpen(true);
   };
 
@@ -274,7 +276,11 @@ export const MaterialCategory: React.FC = () => {
         slump,
         ratePerM3: resolvedRate
       };
-      updated = concreteGrades.map(item => item.id === editingConcrete.id ? targetItem : item);
+      updated = concreteGrades.map(item =>
+        item.id === editingConcrete.id || String(item.code).toUpperCase() === cleanCode
+          ? targetItem
+          : item
+      );
     } else {
       targetItem = {
         id: `c-${cleanCode}-${currentSiteKey}`,
@@ -290,25 +296,26 @@ export const MaterialCategory: React.FC = () => {
 
     setConcreteGrades(updated);
     persistSiteGrades(currentSiteKey, updated);
+    setIsConcreteModalOpen(false);
+    setEditingConcrete(null);
 
     if (supabase) {
-      await (supabase as any).from('material_categories').upsert({
-        id: `${currentSiteKey}_${targetItem.id}`,
-        site_name: currentSiteKey,
-        category_type: 'concrete',
-        code: targetItem.code,
-        name: targetItem.type,
-        unit: 'm³',
-        rate: targetItem.ratePerM3,
-        target_strength: targetItem.targetStrength,
-        slump: targetItem.slump,
-        status: targetItem.status || 'Active',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      await cloudStorage.pullFromCloud();
+      try {
+        await (supabase as any).from('material_categories').upsert({
+          id: `${currentSiteKey}_${targetItem.id}`,
+          site_name: currentSiteKey,
+          category_type: 'concrete',
+          code: targetItem.code,
+          name: targetItem.type,
+          unit: 'm³',
+          rate: targetItem.ratePerM3,
+          target_strength: targetItem.targetStrength,
+          slump: targetItem.slump,
+          status: targetItem.status || 'Active',
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+      } catch {}
     }
-
-    setIsConcreteModalOpen(false);
   };
 
   const handleDeleteConcrete = async (id: string) => {
@@ -322,8 +329,9 @@ export const MaterialCategory: React.FC = () => {
     persistSiteGrades(currentSiteKey, updated);
 
     if (supabase) {
-      await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
-      await cloudStorage.pullFromCloud();
+      try {
+        await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
+      } catch {}
     }
   };
 
@@ -351,25 +359,25 @@ export const MaterialCategory: React.FC = () => {
     const updated = [newItem, ...rawMaterials.filter(r => r.id !== newItem.id)];
     setRawMaterials(updated);
     persistSiteRawMaterials(currentSiteKey, updated);
-
-    if (supabase) {
-      await (supabase as any).from('material_categories').upsert({
-        id: newItem.id,
-        site_name: currentSiteKey,
-        category_type: 'raw',
-        code: newItem.id,
-        name: newItem.name,
-        unit: 'Brass',
-        rate: newItem.ratePerBrass,
-        status: 'Active',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
-      await cloudStorage.pullFromCloud();
-    }
-
     setIsRawModalOpen(false);
     setRawName('');
     setRatePerBrass(1200);
+
+    if (supabase) {
+      try {
+        await (supabase as any).from('material_categories').upsert({
+          id: newItem.id,
+          site_name: currentSiteKey,
+          category_type: 'raw',
+          code: newItem.id,
+          name: newItem.name,
+          unit: 'Brass',
+          rate: newItem.ratePerBrass,
+          status: 'Active',
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'id' });
+      } catch {}
+    }
   };
 
   const handleDeleteRawMaterial = async (id: string) => {
@@ -383,8 +391,9 @@ export const MaterialCategory: React.FC = () => {
     persistSiteRawMaterials(currentSiteKey, updated);
 
     if (supabase) {
-      await (supabase as any).from('material_categories').delete().eq('id', id);
-      await cloudStorage.pullFromCloud();
+      try {
+        await (supabase as any).from('material_categories').delete().eq('id', id);
+      } catch {}
     }
   };
 
