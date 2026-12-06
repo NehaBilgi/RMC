@@ -17,7 +17,7 @@ import {
   CalendarRange,
   Fuel,
   Users,
-  Truck,
+  Package,
 } from 'lucide-react';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
@@ -55,6 +55,7 @@ interface PnlBreakdownRow {
   pending: number;
   cementAmount: number;
   ggbsAmount: number;
+  materialAmount: number;
   expenses: number;
   pnl: number;
 }
@@ -62,7 +63,7 @@ interface PnlBreakdownRow {
 const CATEGORY_LABELS: Record<ExpenseCategoryType, string> = {
   LABOUR_PAYMENT: 'Labour Payment',
   DIESEL: 'Diesel',
-  HAULAGE_MATERIAL: 'Haulage / Material',
+  HAULAGE_MATERIAL: 'Other Expense (Material)',
   MAINTENANCE: 'Maintenance',
   OTHER: 'Other Expense',
 };
@@ -261,32 +262,102 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
   return { cementRate, ggbsRate };
 };
 
-const computeSiteHaulageTripCost = (siteKey: string, fromStr: string, toStr: string): number => {
+interface HaulageMaterialRow {
+  tripDate: string;
+  materialName: string;
+  brass: number;
+  amount: number;
+}
+
+/**
+ * Reads Material Haulage Trips for a site identically to MaterialHaulageTripsModule:
+ * deduplicating by id and grouping by (date + material) so Gross Haulage Total matches
+ * the Material Haulage Trips page rupee-for-rupee.
+ */
+const readSiteMaterialHaulageRows = (
+  siteKey: string,
+  fromStr: string,
+  toStr: string
+): HaulageMaterialRow[] => {
   const cleanSite = extractCleanSiteName(siteKey);
   try {
     const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
-    if (!raw) return 0;
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return 0;
+    if (!Array.isArray(parsed)) return [];
 
-    return parsed
-      .filter(
-        (t: any) => extractCleanSiteName(t?.siteName || t?.site_name || cleanSite) === cleanSite
-      )
-      .filter((t: any) => isWithinDateFilter(t?.tripDate || t?.trip_date || t?.date, fromStr, toStr))
-      .reduce((sum: number, t: any) => {
-        const tripsCount = Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0;
-        const brass = Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0;
-        const rate = Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0;
-        const isAggregated =
-          String(t?.id || '').startsWith('DAY-') ||
-          String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
-          String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN');
-        const amt = isAggregated ? brass * rate : tripsCount * brass * rate;
-        return sum + Math.round(amt || 0);
-      }, 0);
+    const seenIds = new Set<string>();
+    const grouped = new Map<string, HaulageMaterialRow>();
+
+    parsed.forEach((t: any, idx: number) => {
+      const rowSite = extractCleanSiteName(t?.siteName || t?.site_name || cleanSite);
+      if (rowSite !== cleanSite) return;
+
+      const rawDate = t?.tripDate || t?.trip_date || t?.date || '';
+      if (!isWithinDateFilter(rawDate, fromStr, toStr)) return;
+
+      // Skip equipment/pump rental rows that don't have brass/material haulage
+      const pumpTypeStr = String(t?.pumpType || '').trim();
+      const rawMatStr = String(t?.materialName || t?.material_name || t?.rawMaterial || '').trim();
+      if (pumpTypeStr && (!rawMatStr || rawMatStr.toUpperCase() === 'PUMP RENTAL')) return;
+
+      const idStr = String(t?.id || '').trim();
+      const dateIso = normalizeIsoDate(rawDate);
+      const matName = (rawMatStr || 'M-SAND').toUpperCase();
+      const tripsCount = Math.max(0, Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0);
+      const brassVal = Math.max(0, Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0);
+      const rateVal = Math.max(0, Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0);
+
+      const dedupKey = idStr || `${cleanSite}|${dateIso}|${matName}|${tripsCount}|${brassVal}|${rateVal}|${idx}`;
+      if (seenIds.has(dedupKey)) return;
+      seenIds.add(dedupKey);
+
+      const isAggregatedRow =
+        idStr.startsWith('DAY-') ||
+        String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
+        String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN');
+
+      const rowBrass = isAggregatedRow ? brassVal : tripsCount * brassVal;
+      const explicitTotal = Number(t?.totalAmount ?? t?.total_amount);
+      const rowAmt =
+        Number.isFinite(explicitTotal) && explicitTotal > 0
+          ? Math.round(explicitTotal)
+          : Math.round(rowBrass * rateVal);
+
+      if (rowAmt <= 0 && rowBrass <= 0) return;
+
+      const groupKey = `${dateIso || 'NO-DATE'}__${matName}`;
+      const prev = grouped.get(groupKey);
+      if (!prev) {
+        grouped.set(groupKey, {
+          tripDate: dateIso,
+          materialName: matName,
+          brass: Number(rowBrass.toFixed(2)),
+          amount: rowAmt,
+        });
+      } else {
+        // If an aggregated DAY- row already exists for this date+material, avoid double counting
+        if (isAggregatedRow) {
+          grouped.set(groupKey, {
+            tripDate: dateIso,
+            materialName: matName,
+            brass: Number(rowBrass.toFixed(2)),
+            amount: rowAmt,
+          });
+        } else {
+          grouped.set(groupKey, {
+            tripDate: dateIso,
+            materialName: matName,
+            brass: Number((prev.brass + rowBrass).toFixed(2)),
+            amount: prev.amount + rowAmt,
+          });
+        }
+      }
+    });
+
+    return Array.from(grouped.values());
   } catch {}
-  return 0;
+  return [];
 };
 
 export const OwnerViewPage: React.FC = () => {
@@ -427,6 +498,7 @@ export const OwnerViewPage: React.FC = () => {
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
+    const haulagePrefix = 'concrete360_site_haulage_trips_';
 
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -438,6 +510,8 @@ export const OwnerViewPage: React.FC = () => {
           allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
         } else if (key.startsWith(voucherPrefix)) {
           allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+        } else if (key.startsWith(haulagePrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
         }
       }
     } catch {}
@@ -448,13 +522,14 @@ export const OwnerViewPage: React.FC = () => {
     let totalSaleAmount = 0;
     let totalClearedAmount = 0;
     let totalPendingAmount = 0;
-    const vehicleRentTotal = 0;
-    let haulageTotal = 0;
+    let materialHaulageTotal = 0;
+    let materialHaulageBrass = 0;
     let totalCementKg = 0;
     let totalGgbsKg = 0;
     let cementAmount = 0;
     let ggbsAmount = 0;
     const allManualExpenses: OwnerExpenseItem[] = [];
+    const seenInvoiceIds = new Set<string>();
 
     const timeBuckets = new Map<string, PnlBreakdownRow & { sortKey: number }>();
 
@@ -466,6 +541,7 @@ export const OwnerViewPage: React.FC = () => {
         pending?: number;
         cementAmount?: number;
         ggbsAmount?: number;
+        materialAmount?: number;
         expenses?: number;
       }
     ) => {
@@ -481,6 +557,7 @@ export const OwnerViewPage: React.FC = () => {
         pending: 0,
         cementAmount: 0,
         ggbsAmount: 0,
+        materialAmount: 0,
         expenses: 0,
         pnl: 0,
       };
@@ -490,6 +567,7 @@ export const OwnerViewPage: React.FC = () => {
       existing.pending += Math.round(delta.pending || 0);
       existing.cementAmount += Math.round(delta.cementAmount || 0);
       existing.ggbsAmount += Math.round(delta.ggbsAmount || 0);
+      existing.materialAmount += Math.round(delta.materialAmount || 0);
       existing.expenses += Math.round(delta.expenses || 0);
       existing.pnl = existing.sale - existing.expenses;
 
@@ -516,11 +594,18 @@ export const OwnerViewPage: React.FC = () => {
         const invRaw = localStorage.getItem(`${invoicePrefix}${cleanSite}`);
         const invList = invRaw ? JSON.parse(invRaw) : [];
         if (Array.isArray(invList)) {
-          invList.forEach((inv: any) => {
+          invList.forEach((inv: any, idx: number) => {
             if (!isWithinDateFilter(inv.date, fromDate, toDate)) return;
 
             const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
-            const pay = resolveInvoicePayment(total, paymentMap[inv.id]);
+            const rawId = String(inv.id || '').trim();
+            const dedupKey =
+              rawId ||
+              `${cleanSite}|${String(inv.invoiceNo || idx).trim()}|${String(inv.date || '').trim()}|${total}`;
+            if (seenInvoiceIds.has(dedupKey)) return;
+            seenInvoiceIds.add(dedupKey);
+
+            const pay = resolveInvoicePayment(total, paymentMap[rawId || dedupKey]);
             sSale += total;
             sCleared += pay.paidAmount;
             sPending += pay.pendingAmount;
@@ -561,6 +646,18 @@ export const OwnerViewPage: React.FC = () => {
         }
       } catch {}
 
+      // 1. Material Haulage Trips (from Material Haulage Trips module)
+      const siteMaterialRows = readSiteMaterialHaulageRows(cleanSite, fromDate, toDate);
+      siteMaterialRows.forEach((mRow) => {
+        materialHaulageTotal += mRow.amount;
+        materialHaulageBrass += mRow.brass;
+        addToTimeBucket(mRow.tripDate, {
+          materialAmount: mRow.amount,
+          expenses: mRow.amount,
+        });
+      });
+
+      // 2. Labour Payment, Diesel & Other Expenses (from Vouchers + Owner Expenses)
       const manualList = readExpensesForSite(cleanSite);
       const voucherExpList = readVoucherExpensesForSite(cleanSite);
       const existingIds = new Set(manualList.map((e) => e.id));
@@ -578,8 +675,6 @@ export const OwnerViewPage: React.FC = () => {
           expenses: exp.amount,
         });
       });
-
-      haulageTotal += computeSiteHaulageTripCost(cleanSite, fromDate, toDate);
 
       const sCementAmt = Math.round(sCementKg * cementRate);
       const sGgbsAmt = Math.round(sGgbsKg * ggbsRate);
@@ -608,14 +703,16 @@ export const OwnerViewPage: React.FC = () => {
       )
       .reduce((sum, e) => sum + e.amount, 0);
 
+    const materialTotal = Math.round(materialHaulageTotal);
+
+    // Total Expenses = Cement used + GGBS + Material (Haulage Trips) + Labour Payment + Diesel + Other Expenses
     const totalExpenses = Math.round(
-      labourTotal +
+      cementAmount +
+        ggbsAmount +
+        materialTotal +
+        labourTotal +
         dieselTotal +
-        vehicleRentTotal +
-        otherExpensesTotal +
-        haulageTotal +
-        cementAmount +
-        ggbsAmount
+        otherExpensesTotal
     );
 
     const saleRounded = Math.round(totalSaleAmount);
@@ -638,9 +735,11 @@ export const OwnerViewPage: React.FC = () => {
       totalClearedAmount: clearedRounded,
       totalPendingAmount: pendingRounded,
       totalExpenses,
+      materialTotal,
+      materialBrass: Number(materialHaulageBrass.toFixed(2)),
       labourTotal: Math.round(labourTotal),
       dieselTotal: Math.round(dieselTotal),
-      vehicleRentTotal: Math.round(vehicleRentTotal),
+      otherExpensesTotal: Math.round(otherExpensesTotal),
       cementKg: Math.round(totalCementKg),
       ggbsKg: Math.round(totalGgbsKg),
       cementAmount,
@@ -715,6 +814,7 @@ export const OwnerViewPage: React.FC = () => {
             <td class="right">₹${r.pending.toLocaleString('en-IN')}</td>
             <td class="right">₹${r.cementAmount.toLocaleString('en-IN')}</td>
             <td class="right">₹${r.ggbsAmount.toLocaleString('en-IN')}</td>
+            <td class="right">₹${r.materialAmount.toLocaleString('en-IN')}</td>
             <td class="right">₹${r.expenses.toLocaleString('en-IN')}</td>
             <td>${r.pnl >= 0 ? 'PROFIT' : 'LOSS'}</td>
             <td class="right"><strong>${r.pnl < 0 ? '-' : ''}₹${Math.abs(r.pnl).toLocaleString('en-IN')}</strong></td>
@@ -750,6 +850,7 @@ export const OwnerViewPage: React.FC = () => {
                 <th class="right">Pending</th>
                 <th class="right">Cement</th>
                 <th class="right">GGBS</th>
+                <th class="right">Material</th>
                 <th class="right">Expenses</th>
                 <th>P&L</th>
                 <th class="right">Amount</th>
@@ -798,7 +899,7 @@ export const OwnerViewPage: React.FC = () => {
             Owner Profit & Loss Dashboard
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Total sales, cleared and pending payments, cement & GGBS cost, expenses, and monthly / yearly P&L.
+            Total sales, cleared and pending payments, cement, GGBS, material, labour, diesel & other expenses.
           </p>
         </div>
 
@@ -872,17 +973,17 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.totalExpenses.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Cement, GGBS, Labour & Expenses
+            Cement, GGBS, Material, Labour & Diesel
           </span>
         </div>
       </div>
 
-      {/* Cost Breakdown Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+      {/* Expense Component Breakdown Cards: Cement Used, GGBS, Material, Labour Payment, Diesel, Other Expenses */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Cement
+              Cement Used
             </span>
             <Layers className="w-4 h-4 text-cyan-400" />
           </div>
@@ -906,6 +1007,21 @@ export const OwnerViewPage: React.FC = () => {
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
             {(summaryData.ggbsKg / 1000).toFixed(2)} MT GGBS Cost
+          </span>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
+              Material (Haulage Trips)
+            </span>
+            <Package className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div className="text-2xl font-black text-emerald-400 mt-2">
+            ₹{summaryData.materialTotal.toLocaleString('en-IN')}
+          </div>
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            {summaryData.materialBrass.toFixed(2)} Brass from Material Haulage Trips
           </span>
         </div>
 
@@ -939,18 +1055,18 @@ export const OwnerViewPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl sm:col-span-2 lg:col-span-4">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-2xl shadow-xl">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 uppercase font-bold tracking-wider">
-              Vehicle Rent
+              Other Expenses
             </span>
-            <Truck className="w-4 h-4 text-rose-400" />
+            <Wrench className="w-4 h-4 text-rose-400" />
           </div>
           <div className="text-2xl font-black text-rose-400 mt-2">
-            ₹{summaryData.vehicleRentTotal.toLocaleString('en-IN')}
+            ₹{summaryData.otherExpensesTotal.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Vehicle Rental
+            Maintenance & Site Expenses
           </span>
         </div>
       </div>
@@ -1091,6 +1207,7 @@ export const OwnerViewPage: React.FC = () => {
                   <div className="pt-2 border-t border-[#1b273d] flex items-center justify-between text-[10px] text-slate-400">
                     <span>Cem: ₹{row.cementAmount.toLocaleString('en-IN')}</span>
                     <span>GGBS: ₹{row.ggbsAmount.toLocaleString('en-IN')}</span>
+                    <span>Mat: ₹{row.materialAmount.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
               );
