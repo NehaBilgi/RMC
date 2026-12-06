@@ -1261,7 +1261,7 @@ export const VoucherPage: React.FC = () => {
       const numericAmt = Number(vAmount) > 0 ? Number(vAmount) : computedRent;
       if (!cleanRentedVNo || !cleanParty || !numericAmt || numericAmt <= 0) return;
 
-      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+      const targetSite = 'DIRECT_PARTY';
       const existingCfg = loadRentedRateConfig(targetSite);
       if (rateNum > 0) {
         persistRentedRateConfig(targetSite, {
@@ -1269,6 +1269,12 @@ export const VoucherPage: React.FC = () => {
           engageRate: rentalBasis === 'ENGAGE' ? rateNum : existingCfg.engageRate,
           locked: isRentedRateLocked,
         });
+      }
+
+      if (editingVoucherId && editingVoucherSiteKey && extractCleanSiteName(editingVoucherSiteKey) !== targetSite) {
+        const oldCleanSite = extractCleanSiteName(editingVoucherSiteKey);
+        const oldFiltered = readVouchersForSite(oldCleanSite).filter((row) => row.id !== editingVoucherId);
+        writeVouchersForSite(oldCleanSite, oldFiltered);
       }
 
       const currentList = readVouchersForSite(targetSite);
@@ -1285,7 +1291,7 @@ export const VoucherPage: React.FC = () => {
           `RCV-${Math.floor(1000 + Math.random() * 9000)}`,
         date: vDate,
         siteKey: targetSite,
-        siteLocation: vSiteLocation.trim() || undefined,
+        siteLocation: undefined,
         direction: 'RECEIVED',
         category: 'RENTED_VEHICLE',
         partyName: `${cleanParty} • V.No: ${cleanRentedVNo} (${unitsNum || 1} ${basisText} @ ₹${rateNum})`,
@@ -1695,7 +1701,11 @@ export const VoucherPage: React.FC = () => {
             <td>${idx + 1}</td>
             <td><strong>${v.voucherNo}</strong></td>
             <td>${formatDateDMY(v.date)}</td>
-            <td>${v.siteKey}${v.siteLocation ? `<br/><span style="color:#475569;font-size:8.5px;">${v.siteLocation}</span>` : ''}</td>
+            <td>${
+              v.category === 'RENTED_VEHICLE' || v.siteKey === 'DIRECT_PARTY'
+                ? 'Direct Party'
+                : `${v.siteKey}${v.siteLocation ? `<br/><span style="color:#475569;font-size:8.5px;">${v.siteLocation}</span>` : ''}`
+            }</td>
             <td>${VOUCHER_CATEGORY_LABELS[v.category]}</td>
             <td><strong>${v.partyName}</strong>${v.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${v.notes}</span>` : ''}</td>
             <td class="right"><strong>₹${v.amount.toLocaleString('en-IN')}</strong></td>
@@ -2042,9 +2052,17 @@ export const VoucherPage: React.FC = () => {
                       <td className="py-3.5 px-5 font-bold text-cyan-300">{v.voucherNo}</td>
                       <td className="py-3.5 px-5 text-slate-300">{formatDateDMY(v.date)}</td>
                       <td className="py-3.5 px-5">
-                        <div className="text-slate-300 font-bold">{v.siteKey}</div>
-                        {v.siteLocation && (
-                          <div className="text-[10px] text-cyan-300 mt-0.5">{v.siteLocation}</div>
+                        {v.category === 'RENTED_VEHICLE' || v.siteKey === 'DIRECT_PARTY' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-lg bg-slate-800/80 text-slate-300 font-bold text-[11px]">
+                            Direct Party
+                          </span>
+                        ) : (
+                          <>
+                            <div className="text-slate-300 font-bold">{v.siteKey}</div>
+                            {v.siteLocation && (
+                              <div className="text-[10px] text-cyan-300 mt-0.5">{v.siteLocation}</div>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="py-3.5 px-5">
@@ -2126,7 +2144,11 @@ export const VoucherPage: React.FC = () => {
             <div className="flex items-center justify-between px-7 py-5 border-b border-[#1e293b]">
               <div>
                 <h3 className="text-white font-bold text-lg">
-                  {editingVoucherId ? 'Edit Voucher' : `New Voucher (${currentSiteKey})`}
+                  {editingVoucherId
+                    ? 'Edit Voucher'
+                    : vCategory === 'RENTED_VEHICLE'
+                      ? 'New Voucher (Direct Party)'
+                      : `New Voucher (${currentSiteKey})`}
                 </h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">
                   Payment received or given (staff, rented vehicle, diesel, other)
@@ -2213,7 +2235,7 @@ export const VoucherPage: React.FC = () => {
                 </div>
               </div>
 
-              {activeSiteLocations.length > 0 && vCategory !== 'CLIENT_PAYMENT' && (
+              {activeSiteLocations.length > 0 && vCategory !== 'CLIENT_PAYMENT' && vCategory !== 'RENTED_VEHICLE' && (
                 <div>
                   <label className="flex items-center gap-1.5 text-cyan-300 font-bold mb-1.5 text-xs">
                     <MapPin className="w-3.5 h-3.5 text-cyan-400" />
@@ -2385,13 +2407,22 @@ export const VoucherPage: React.FC = () => {
                   </div>
 
                   {receivedRows.map((row, index) => {
+                    const matchedClient = workDoneClients.find(
+                      (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
+                    );
                     const rowLocations = row.partyName
                       ? getLocationsForClientOption(row.partyName)
                       : [];
-                    const selectValue =
-                      row.partyName && row.siteLocation && rowLocations.includes(row.siteLocation)
-                        ? `${row.partyName}||${row.siteLocation}`
-                        : row.partyName;
+                    const matchedLoc = matchedClient
+                      ? matchedClient.locations.find(
+                          (l) => l.toLowerCase() === (row.siteLocation || '').trim().toLowerCase()
+                        ) || matchedClient.locations[0] || ''
+                      : '';
+                    const selectValue = matchedClient
+                      ? matchedClient.locations.length > 1 && matchedLoc
+                        ? `${matchedClient.clientName}||${matchedLoc}`
+                        : matchedClient.clientName
+                      : row.partyName || '';
 
                     return (
                       <div
@@ -2449,6 +2480,15 @@ export const VoucherPage: React.FC = () => {
                                   </option>,
                                 ];
                               })}
+                              {row.partyName &&
+                                !workDoneClients.some(
+                                  (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
+                                ) && (
+                                  <option value={row.partyName}>
+                                    {row.partyName}
+                                    {row.siteLocation ? ` (${row.siteLocation})` : ''}
+                                  </option>
+                                )}
                             </select>
                           </div>
 
