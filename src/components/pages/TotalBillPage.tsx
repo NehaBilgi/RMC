@@ -154,11 +154,16 @@ const readInvoicesForSite = (siteKey: string): any[] => {
   }
 };
 
-const getReceivedVoucherTotalForSite = (siteKey: string): number => {
-  const target = normalizeEntityKey(siteKey);
-  if (!target) return 0;
+interface VoucherPaymentEntry {
+  amount: number;
+  siteLocation: string;
+}
 
-  let sum = 0;
+const getReceivedVoucherEntriesForSite = (siteKey: string): VoucherPaymentEntry[] => {
+  const target = normalizeEntityKey(siteKey);
+  if (!target) return [];
+
+  const entries: VoucherPaymentEntry[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -172,7 +177,7 @@ const getReceivedVoucherTotalForSite = (siteKey: string): number => {
         const lines =
           Array.isArray(v.allocations) && v.allocations.length > 0
             ? v.allocations
-            : [{ partyName: v.partyName || suffixSite, amount: Number(v.amount) || 0 }];
+            : [{ partyName: v.partyName || suffixSite, siteLocation: v.siteLocation, amount: Number(v.amount) || 0 }];
 
         lines.forEach((ln: any) => {
           const amt = Math.max(0, Number(ln.amount) || 0);
@@ -180,14 +185,17 @@ const getReceivedVoucherTotalForSite = (siteKey: string): number => {
           const partyKey = normalizeEntityKey(ln.partyName || v.partyName || '');
           const vSiteKey = normalizeEntityKey(v.siteKey || suffixSite);
           if (partyKey === target || vSiteKey === target) {
-            sum += amt;
+            entries.push({
+              amount: Math.round(amt),
+              siteLocation: String(ln.siteLocation || v.siteLocation || '').trim(),
+            });
           }
         });
       });
     }
   } catch {}
 
-  return Math.round(sum);
+  return entries;
 };
 
 const formatDateDDMMYYYY = (dateStr: string) => {
@@ -276,30 +284,57 @@ const resolvePaymentState = (
 
 const applyVoucherPaymentsToLedger = (
   items: LedgerItem[],
-  voucherReceivedTotal: number
+  voucherEntries: VoucherPaymentEntry[]
 ): LedgerItem[] => {
-  let remainingVoucher = Math.max(0, voucherReceivedTotal);
-  if (remainingVoucher <= 0) return items;
+  if (!Array.isArray(voucherEntries) || voucherEntries.length === 0) return items;
 
-  return items.map((row) => {
-    const total = Math.max(0, Number(row.grandTotal) || 0);
-    const currentPaid = Math.min(total, Math.max(0, Number(row.paidAmount) || 0));
-    const currentPending = Math.max(0, total - currentPaid);
-    const extraFromVoucher = Math.min(currentPending, remainingVoucher);
-    remainingVoucher = Math.max(0, remainingVoucher - extraFromVoucher);
+  const working = items.map((row) => ({ ...row }));
 
-    const paid = currentPaid + extraFromVoucher;
-    const pending = Math.max(0, total - paid);
-    const status: PaymentStatusType =
-      paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
-
-    return {
-      ...row,
-      paidAmount: paid,
-      pendingAmount: pending,
-      paymentStatus: status
-    };
+  // 1. Apply location-targeted vouchers strictly to matching location rows first
+  voucherEntries.forEach((entry) => {
+    const locTarget = entry.siteLocation.trim().toLowerCase();
+    if (!locTarget) return;
+    let remaining = Math.max(0, entry.amount);
+    for (let i = 0; i < working.length && remaining > 0; i++) {
+      const row = working[i];
+      if (String(row.siteLocation || '').trim().toLowerCase() !== locTarget) continue;
+      const total = Math.max(0, Number(row.grandTotal) || 0);
+      const currentPaid = Math.min(total, Math.max(0, Number(row.paidAmount) || 0));
+      const pendingBefore = Math.max(0, total - currentPaid);
+      if (pendingBefore <= 0) continue;
+      const applied = Math.min(pendingBefore, remaining);
+      remaining -= applied;
+      const paid = currentPaid + applied;
+      const pending = Math.max(0, total - paid);
+      row.paidAmount = paid;
+      row.pendingAmount = pending;
+      row.paymentStatus = paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
+    }
   });
+
+  // 2. Apply general (location-unspecified) vouchers FIFO across remaining pending rows
+  let generalRemaining = voucherEntries
+    .filter((e) => !e.siteLocation.trim())
+    .reduce((sum, e) => sum + Math.max(0, e.amount), 0);
+
+  if (generalRemaining > 0) {
+    for (let i = 0; i < working.length && generalRemaining > 0; i++) {
+      const row = working[i];
+      const total = Math.max(0, Number(row.grandTotal) || 0);
+      const currentPaid = Math.min(total, Math.max(0, Number(row.paidAmount) || 0));
+      const pendingBefore = Math.max(0, total - currentPaid);
+      if (pendingBefore <= 0) continue;
+      const applied = Math.min(pendingBefore, generalRemaining);
+      generalRemaining -= applied;
+      const paid = currentPaid + applied;
+      const pending = Math.max(0, total - paid);
+      row.paidAmount = paid;
+      row.pendingAmount = pending;
+      row.paymentStatus = paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
+    }
+  }
+
+  return working;
 };
 
 export const TotalBillPage: React.FC = () => {
@@ -375,7 +410,7 @@ export const TotalBillPage: React.FC = () => {
         if (payRaw) paymentMap = JSON.parse(payRaw) || {};
       } catch {}
 
-      const voucherReceivedTotal = getReceivedVoucherTotalForSite(siteKey);
+      const voucherEntries = getReceivedVoucherEntriesForSite(siteKey);
 
       // Gather client & site locations from Ongoing Sites
       const locsSet = new Set<string>();
@@ -470,8 +505,8 @@ export const TotalBillPage: React.FC = () => {
         : [];
 
       const mergedWithVoucher = applyVoucherPaymentsToLedger(
-        [...invoiceLedger, ...haulageLedger],
-        voucherReceivedTotal
+        sortByDateField([...invoiceLedger, ...haulageLedger], 'asc'),
+        voucherEntries
       );
       setLedgerItems(sortByDateField(mergedWithVoucher, sortDirection));
 
@@ -505,6 +540,7 @@ export const TotalBillPage: React.FC = () => {
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_trips_updated', handleSync);
     window.addEventListener('concrete360_payments_updated', handleSync);
+    window.addEventListener('concrete360_vouchers_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_site_tests_updated', handleSync);
     window.addEventListener('storage', handleSync);
@@ -515,6 +551,7 @@ export const TotalBillPage: React.FC = () => {
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_trips_updated', handleSync);
       window.removeEventListener('concrete360_payments_updated', handleSync);
+      window.removeEventListener('concrete360_vouchers_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_site_tests_updated', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -981,10 +1018,11 @@ export const TotalBillPage: React.FC = () => {
             td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; }
             .text-right { text-align: right; }
             .text-center { text-align: center; }
-            .bottom-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 20px; margin-top: 15px; }
-            .bank-box { width: 55%; border: 1px solid #cbd5e1; padding: 10px; background: #f8fafc; font-size: 10px; }
-            .totals-box { width: 42%; border: 1px solid #cbd5e1; }
-            .totals-row { display: flex; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
+            .bottom-section { display: flex; justify-content: ${hasRemittanceBank ? 'space-between' : 'flex-end'}; align-items: flex-start; gap: 16px; margin-top: 15px; }
+            .bank-box { flex: 1; border: 1px solid #cbd5e1; padding: 10px; background: #f8fafc; font-size: 10px; }
+            .totals-box { width: 42%; min-width: 210px; border: 1px solid #cbd5e1; }
+            .totals-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #cbd5e1; font-size: 10px; }
+            .totals-row span:last-child { white-space: nowrap; }
             .totals-row:last-child { border-bottom: none; font-weight: bold; background: #f1f5f9; font-size: 11px; color: #0f172a; }
           </style>
         </head>
