@@ -118,10 +118,17 @@ const computeBillBreakdown = (inv: any) => {
   const taxable = Math.max(0, concreteSub - discAmt + pumpCharge);
   const gstEnabled = inv.applyGst !== false;
   const gstAmt = gstEnabled ? taxable * 0.18 : 0;
+  const computedTotal = Math.round(taxable + gstAmt);
+
+  const explicit =
+    inv?.grandTotalINR !== undefined && inv?.grandTotalINR !== null
+      ? Number(inv.grandTotalINR)
+      : inv?.grandTotal !== undefined && inv?.grandTotal !== null
+        ? Number(inv.grandTotal)
+        : NaN;
+
   const total =
-    inv.grandTotal !== undefined && inv.grandTotal !== null
-      ? Number(inv.grandTotal) || 0
-      : Math.round(taxable + gstAmt);
+    Number.isFinite(explicit) && explicit >= 0 ? Math.round(explicit) : computedTotal;
 
   return {
     vol,
@@ -131,7 +138,7 @@ const computeBillBreakdown = (inv: any) => {
     taxable: Math.round(taxable),
     gstAmt: Math.round(gstAmt),
     gstEnabled,
-    total: Math.round(total),
+    total,
   };
 };
 
