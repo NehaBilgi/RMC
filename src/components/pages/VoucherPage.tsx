@@ -994,7 +994,7 @@ export const VoucherPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Add / Edit Voucher Modal (Wide & Big) */}
+      {/* Add / Edit Voucher Modal */}
       {isModalOpen && (
         <div
           onClick={() => setIsModalOpen(false)}
@@ -1093,9 +1093,14 @@ export const VoucherPage: React.FC = () => {
               {vDirection === 'RECEIVED' ? (
                 <div className="space-y-3.5 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-slate-200 font-bold text-xs">
-                      Received From (Client / Party) & Amount *
-                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="text-slate-200 font-bold text-xs">
+                        Received From (Client / Party) & Amount *
+                      </label>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {workDoneClients.length} active site(s)
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={handleAddReceivedSiteRow}
@@ -1134,37 +1139,33 @@ export const VoucherPage: React.FC = () => {
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                          <div className="sm:col-span-2">
+                          <div className="sm:col-span-2 space-y-2">
                             <input
                               type="text"
-                              required
-                              placeholder="Type site / client name to find..."
+                              placeholder="Type to filter client / site..."
                               value={row.partyName}
                               onChange={(e) => handleReceivedRowNameChange(row.id, e.target.value)}
-                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-white outline-none focus:border-cyan-500"
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-2.5 text-white text-xs outline-none focus:border-cyan-500"
                             />
-                            {suggestions.length > 0 && (
-                              <select
-                                value={
-                                  workDoneClients.some(
-                                    (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
-                                  )
-                                    ? row.partyName
-                                    : ''
-                                }
-                                onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
-                                className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2.5 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500 mt-2"
-                              >
-                                <option value="">
-                                  {q ? `Matching sites (${suggestions.length})...` : 'Pick active site from Total Work Done...'}
+                            <select
+                              required
+                              value={
+                                workDoneClients.some(
+                                  (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
+                                )
+                                  ? row.partyName
+                                  : ''
+                              }
+                              onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
+                            >
+                              <option value="">-- Choose Client / Site from Total Work Done --</option>
+                              {suggestions.map((c) => (
+                                <option key={c.clientName} value={c.clientName}>
+                                  {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} | Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')}
                                 </option>
-                                {suggestions.map((c) => (
-                                  <option key={c.clientName} value={c.clientName}>
-                                    {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')})
-                                  </option>
-                                ))}
-                              </select>
-                            )}
+                              ))}
+                            </select>
                           </div>
 
                           <div>
