@@ -155,10 +155,14 @@ export const MaterialCategory: React.FC = () => {
     };
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('concrete360_cloud_synced', handleSiteSwitch);
+    window.addEventListener('concrete360_material_categories_updated', handleSiteSwitch);
     window.addEventListener('storage', handleSiteSwitch);
     window.addEventListener('focus', handleSiteSwitch);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('concrete360_cloud_synced', handleSiteSwitch);
+      window.removeEventListener('concrete360_material_categories_updated', handleSiteSwitch);
       window.removeEventListener('storage', handleSiteSwitch);
       window.removeEventListener('focus', handleSiteSwitch);
     };
@@ -301,6 +305,7 @@ export const MaterialCategory: React.FC = () => {
 
     if (supabase) {
       try {
+        cloudStorage.markLocalWrite();
         await (supabase as any).from('material_categories').upsert({
           id: `${currentSiteKey}_${targetItem.id}`,
           site_name: currentSiteKey,
@@ -330,6 +335,7 @@ export const MaterialCategory: React.FC = () => {
 
     if (supabase) {
       try {
+        cloudStorage.markLocalWrite();
         await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
       } catch {}
     }
@@ -365,6 +371,7 @@ export const MaterialCategory: React.FC = () => {
 
     if (supabase) {
       try {
+        cloudStorage.markLocalWrite();
         await (supabase as any).from('material_categories').upsert({
           id: newItem.id,
           site_name: currentSiteKey,
@@ -392,6 +399,7 @@ export const MaterialCategory: React.FC = () => {
 
     if (supabase) {
       try {
+        cloudStorage.markLocalWrite();
         await (supabase as any).from('material_categories').delete().eq('id', id);
       } catch {}
     }
