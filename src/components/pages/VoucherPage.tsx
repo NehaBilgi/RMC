@@ -26,6 +26,12 @@ export type VoucherCategoryType =
 
 export type VoucherPaymentMode = 'UPI' | 'CASH' | 'BANK' | 'CHEQUE';
 
+export interface VoucherSiteAllocation {
+  id: string;
+  partyName: string;
+  amount: number;
+}
+
 export interface VoucherEntry {
   id: string;
   voucherNo: string;
@@ -34,6 +40,7 @@ export interface VoucherEntry {
   direction: VoucherDirectionType;
   category: VoucherCategoryType;
   partyName: string;
+  allocations?: VoucherSiteAllocation[];
   amount: number;
   paymentMode: VoucherPaymentMode;
   referenceNo?: string;
@@ -47,6 +54,12 @@ interface WorkDoneClientOption {
   totalBilled: number;
   amountPaid: number;
   balanceDue: number;
+}
+
+interface ReceivedLineDraft {
+  id: string;
+  partyName: string;
+  amount: string;
 }
 
 const VOUCHER_CATEGORY_LABELS: Record<VoucherCategoryType, string> = {
@@ -170,7 +183,7 @@ const loadWorkDoneClients = (fallbackSiteKey: string): WorkDoneClientOption[] =>
     });
   });
 
-  // Hide sites/clients where payment/balance is zero
+  // Hide sites/clients where both balance due and amount paid are zero
   return Array.from(map.values())
     .filter((c) => c.balanceDue > 0 || c.amountPaid > 0)
     .sort((a, b) => b.balanceDue - a.balanceDue || b.amountPaid - a.amountPaid);
@@ -214,6 +227,9 @@ export const VoucherPage: React.FC = () => {
   const [vDate, setVDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [vPartyName, setVPartyName] = useState<string>('');
   const [vAmount, setVAmount] = useState<string>('');
+  const [receivedRows, setReceivedRows] = useState<ReceivedLineDraft[]>([
+    { id: 'ROW-1', partyName: '', amount: '' },
+  ]);
   const [vMode, setVMode] = useState<VoucherPaymentMode>('UPI');
   const [vRefNo, setVRefNo] = useState<string>('');
   const [vNotes, setVNotes] = useState<string>('');
@@ -241,21 +257,67 @@ export const VoucherPage: React.FC = () => {
     [currentSiteKey, refreshTick]
   );
 
-  const matchingWorkDoneClients = useMemo(() => {
-    const q = vPartyName.trim().toLowerCase();
-    if (!q) return workDoneClients;
-    const filtered = workDoneClients.filter((c) => c.clientName.toLowerCase().includes(q));
-    return filtered.length > 0 ? filtered : workDoneClients;
-  }, [workDoneClients, vPartyName]);
-
-  const applyWorkDoneClientSelection = (clientName: string, clientsList: WorkDoneClientOption[]) => {
-    setVPartyName(clientName);
-    const found = clientsList.find((c) => c.clientName === clientName);
-    if (found) {
-      const suggested = found.balanceDue > 0 ? found.balanceDue : found.amountPaid;
-      setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
-    }
+  const getSuggestedAmountForClient = (name: string): string => {
+    const clean = name.trim().toLowerCase();
+    if (!clean) return '';
+    const found = workDoneClients.find((c) => c.clientName.toLowerCase() === clean);
+    if (!found) return '';
+    const suggested = found.balanceDue > 0 ? found.balanceDue : found.amountPaid;
+    return suggested > 0 ? String(Math.round(suggested)) : '';
   };
+
+  const handleReceivedRowNameChange = (rowId: string, typedName: string) => {
+    setReceivedRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== rowId) return r;
+        const suggested = getSuggestedAmountForClient(typedName);
+        return {
+          ...r,
+          partyName: typedName,
+          amount: suggested || r.amount,
+        };
+      })
+    );
+  };
+
+  const handleReceivedRowPickClient = (rowId: string, chosenClient: string) => {
+    if (!chosenClient) return;
+    setReceivedRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== rowId) return r;
+        const suggested = getSuggestedAmountForClient(chosenClient);
+        return {
+          ...r,
+          partyName: chosenClient,
+          amount: suggested || r.amount,
+        };
+      })
+    );
+  };
+
+  const handleAddReceivedSiteRow = () => {
+    setReceivedRows((prev) => [
+      ...prev,
+      {
+        id: `ROW-${Date.now()}-${prev.length + 1}`,
+        partyName: '',
+        amount: '',
+      },
+    ]);
+  };
+
+  const handleRemoveReceivedSiteRow = (rowId: string) => {
+    setReceivedRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
+  };
+
+  const computedReceivedTotal = useMemo(
+    () =>
+      receivedRows.reduce((sum, r) => {
+        const n = Number(r.amount);
+        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+      }, 0),
+    [receivedRows]
+  );
 
   const readVouchersForSite = (siteKey: string): VoucherEntry[] => {
     const cleanSite = extractCleanSiteName(siteKey);
@@ -273,6 +335,7 @@ export const VoucherPage: React.FC = () => {
             (item.category as VoucherCategoryType) ||
             (item.direction === 'GIVEN' ? 'OTHER_EXPENSE' : 'CLIENT_PAYMENT'),
           partyName: String(item.partyName || ''),
+          allocations: Array.isArray(item.allocations) ? item.allocations : undefined,
           amount: Math.max(0, Number(item.amount) || 0),
           paymentMode: (item.paymentMode as VoucherPaymentMode) || 'UPI',
           referenceNo: item.referenceNo ? String(item.referenceNo) : '',
@@ -345,14 +408,13 @@ export const VoucherPage: React.FC = () => {
       const clients = loadWorkDoneClients(currentSiteKey);
       const preferred =
         clients.find((c) => c.siteKey === extractCleanSiteName(currentSiteKey)) || clients[0];
-      if (preferred) {
-        setVPartyName(preferred.clientName);
-        const suggested = preferred.balanceDue > 0 ? preferred.balanceDue : preferred.amountPaid;
-        setVAmount(suggested > 0 ? String(Math.round(suggested)) : '');
-      } else {
-        setVPartyName('');
-        setVAmount('');
-      }
+      const initialName = preferred ? preferred.clientName : '';
+      const initialAmt = preferred
+        ? String(Math.round(preferred.balanceDue > 0 ? preferred.balanceDue : preferred.amountPaid))
+        : '';
+      setReceivedRows([{ id: `ROW-${Date.now()}`, partyName: initialName, amount: initialAmt }]);
+      setVPartyName(initialName);
+      setVAmount(initialAmt);
     } else {
       setVPartyName('');
       setVAmount('');
@@ -368,6 +430,23 @@ export const VoucherPage: React.FC = () => {
     setVDate(entry.date || new Date().toISOString().split('T')[0]);
     setVPartyName(entry.partyName);
     setVAmount(String(entry.amount));
+    if (entry.allocations && entry.allocations.length > 0) {
+      setReceivedRows(
+        entry.allocations.map((a, idx) => ({
+          id: a.id || `ROW-${idx}`,
+          partyName: a.partyName,
+          amount: String(a.amount),
+        }))
+      );
+    } else {
+      setReceivedRows([
+        {
+          id: `ROW-${Date.now()}`,
+          partyName: entry.partyName,
+          amount: String(entry.amount),
+        },
+      ]);
+    }
     setVMode(entry.paymentMode || 'UPI');
     setVRefNo(entry.referenceNo || '');
     setVNotes(entry.notes || '');
@@ -376,14 +455,38 @@ export const VoucherPage: React.FC = () => {
 
   const handleSaveVoucher = (e: React.FormEvent) => {
     e.preventDefault();
-    const numericAmt = Number(vAmount);
-    if (!numericAmt || numericAmt <= 0) return;
 
     const targetSite = extractCleanSiteName(currentSiteKey);
     const currentList = readVouchersForSite(targetSite);
     const existingItem = editingVoucherId
       ? currentList.find((row) => row.id === editingVoucherId)
       : undefined;
+
+    let finalPartyName = vPartyName.trim();
+    let numericAmt = Number(vAmount);
+    let allocations: VoucherSiteAllocation[] | undefined;
+
+    if (vDirection === 'RECEIVED') {
+      const validLines = receivedRows
+        .map((r) => ({
+          id: r.id,
+          partyName: r.partyName.trim().toUpperCase(),
+          amount: Math.max(0, Number(r.amount) || 0),
+        }))
+        .filter((r) => r.partyName && r.amount > 0);
+
+      if (validLines.length === 0) return;
+
+      allocations = validLines.map((l) => ({
+        id: l.id,
+        partyName: l.partyName,
+        amount: Math.round(l.amount),
+      }));
+      finalPartyName = validLines.map((l) => l.partyName).join(' + ');
+      numericAmt = validLines.reduce((sum, l) => sum + l.amount, 0);
+    } else if (!numericAmt || numericAmt <= 0) {
+      return;
+    }
 
     const voucherId = editingVoucherId || `VCH-${Date.now()}`;
     const resolvedCategory: VoucherCategoryType =
@@ -398,9 +501,8 @@ export const VoucherPage: React.FC = () => {
       siteKey: targetSite,
       direction: vDirection,
       category: resolvedCategory,
-      partyName:
-        vPartyName.trim() ||
-        (vDirection === 'RECEIVED' ? targetSite : VOUCHER_CATEGORY_LABELS[resolvedCategory]),
+      partyName: finalPartyName || VOUCHER_CATEGORY_LABELS[resolvedCategory],
+      allocations,
       amount: Math.round(numericAmt),
       paymentMode: vMode,
       referenceNo: vRefNo.trim(),
@@ -822,6 +924,13 @@ export const VoucherPage: React.FC = () => {
                       <td className="py-3.5 px-5 text-amber-300">{VOUCHER_CATEGORY_LABELS[v.category]}</td>
                       <td className="py-3.5 px-5 font-sans">
                         <div className="font-bold text-white">{v.partyName}</div>
+                        {v.allocations && v.allocations.length > 1 && (
+                          <div className="text-[11px] text-cyan-300 font-mono">
+                            {v.allocations
+                              .map((a) => `${a.partyName}: ₹${a.amount.toLocaleString('en-IN')}`)
+                              .join(' • ')}
+                          </div>
+                        )}
                         {(v.referenceNo || v.notes) && (
                           <div className="text-[11px] text-slate-400">
                             {[v.referenceNo, v.notes].filter(Boolean).join(' • ')}
@@ -873,7 +982,7 @@ export const VoucherPage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-md overflow-hidden shadow-2xl"
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
           >
             <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
               <div>
@@ -893,16 +1002,13 @@ export const VoucherPage: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveVoucher} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveVoucher} className="p-6 space-y-4 text-xs overflow-y-auto">
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setVDirection('RECEIVED');
                     setVCategory('CLIENT_PAYMENT');
-                    if (!vPartyName && workDoneClients[0]) {
-                      applyWorkDoneClientSelection(workDoneClients[0].clientName, workDoneClients);
-                    }
                   }}
                   className={`py-2.5 px-3 rounded-xl border font-bold cursor-pointer transition ${
                     vDirection === 'RECEIVED'
@@ -964,96 +1070,169 @@ export const VoucherPage: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-slate-400 font-bold mb-1">
-                  {vDirection === 'RECEIVED'
-                    ? 'Received From (Client / Party) *'
-                    : vCategory === 'STAFF_LABOUR'
-                      ? 'Staff / Worker Name *'
-                      : vCategory === 'DIESEL'
-                        ? 'Pump / Vehicle / Diesel Details *'
-                        : 'Payee / Expense Name *'}
-                </label>
+              {vDirection === 'RECEIVED' ? (
+                <div className="space-y-3 bg-[#0b0f17]/70 border border-[#1e293b] rounded-2xl p-3.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-slate-300 font-bold">
+                      Received From (Client / Party) & Amount *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAddReceivedSiteRow}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-bold text-[11px] flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Site & Amount</span>
+                    </button>
+                  </div>
 
-                <input
-                  type="text"
-                  required
-                  placeholder={
-                    vDirection === 'RECEIVED'
-                      ? 'Type or pick client from Total Work Done...'
-                      : vCategory === 'STAFF_LABOUR'
-                        ? 'e.g. Staff salary / labour wages'
+                  {receivedRows.map((row, index) => {
+                    const q = row.partyName.trim().toLowerCase();
+                    const suggestions = q
+                      ? workDoneClients.filter((c) => c.clientName.toLowerCase().includes(q))
+                      : workDoneClients;
+
+                    return (
+                      <div
+                        key={row.id}
+                        className="bg-[#121824] border border-[#2a374a] rounded-xl p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-mono uppercase text-cyan-400 font-bold">
+                            Site #{index + 1}
+                          </span>
+                          {receivedRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveReceivedSiteRow(row.id)}
+                              className="text-rose-400 hover:text-rose-300 p-1 cursor-pointer"
+                              title="Remove site row"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="sm:col-span-2">
+                            <input
+                              type="text"
+                              required
+                              placeholder="Type site / client name to find..."
+                              value={row.partyName}
+                              onChange={(e) => handleReceivedRowNameChange(row.id, e.target.value)}
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                            />
+                            {suggestions.length > 0 && (
+                              <select
+                                value={
+                                  workDoneClients.some(
+                                    (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
+                                  )
+                                    ? row.partyName
+                                    : ''
+                                }
+                                onChange={(e) => handleReceivedRowPickClient(row.id, e.target.value)}
+                                className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-2.5 py-1.5 text-cyan-300 font-mono text-[10px] font-bold outline-none focus:border-cyan-500 mt-1.5"
+                              >
+                                <option value="">
+                                  {q ? `Matching sites (${suggestions.length})...` : 'Pick active site from Total Work Done...'}
+                                </option>
+                                {suggestions.map((c) => (
+                                  <option key={c.clientName} value={c.clientName}>
+                                    {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-slate-400 font-bold mb-1">
+                              Amount (₹) *
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              step="any"
+                              required
+                              placeholder="0"
+                              value={row.amount}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setReceivedRows((prev) =>
+                                  prev.map((r) => (r.id === row.id ? { ...r, amount: val } : r))
+                                );
+                              }}
+                              className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-emerald-400 font-mono font-bold outline-none focus:border-cyan-500"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#0b0f17] border border-[#2a374a] font-mono">
+                    <span className="text-slate-400 text-[11px]">Total Received Amount:</span>
+                    <strong className="text-emerald-400 text-sm">
+                      ₹{Math.round(computedReceivedTotal).toLocaleString('en-IN')}
+                    </strong>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">
+                      {vCategory === 'STAFF_LABOUR'
+                        ? 'Staff / Worker Name *'
                         : vCategory === 'DIESEL'
-                          ? 'e.g. TM / pump diesel filling'
-                          : 'e.g. Site / material expense'
-                  }
-                  value={vPartyName}
-                  onChange={(e) => {
-                    const typed = e.target.value;
-                    setVPartyName(typed);
-                    if (vDirection === 'RECEIVED') {
-                      const exact = workDoneClients.find(
-                        (c) => c.clientName.toLowerCase() === typed.trim().toLowerCase()
-                      );
-                      if (exact) {
-                        const suggested = exact.balanceDue > 0 ? exact.balanceDue : exact.amountPaid;
-                        if (suggested > 0) setVAmount(String(Math.round(suggested)));
+                          ? 'Pump / Vehicle / Diesel Details *'
+                          : 'Payee / Expense Name *'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder={
+                        vCategory === 'STAFF_LABOUR'
+                          ? 'e.g. Staff salary / labour wages'
+                          : vCategory === 'DIESEL'
+                            ? 'e.g. TM / pump diesel filling'
+                            : 'e.g. Site / material expense'
                       }
-                    }
-                  }}
-                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
-                />
+                      value={vPartyName}
+                      onChange={(e) => setVPartyName(e.target.value)}
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-white outline-none focus:border-cyan-500"
+                    />
+                  </div>
 
-                {vDirection === 'RECEIVED' && matchingWorkDoneClients.length > 0 && (
-                  <select
-                    value={workDoneClients.some((c) => c.clientName === vPartyName) ? vPartyName : ''}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        applyWorkDoneClientSelection(e.target.value, workDoneClients);
-                      }
-                    }}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-cyan-300 font-mono text-[11px] font-bold outline-none focus:border-cyan-500 mt-2"
-                  >
-                    <option value="">Select from Total Work Done...</option>
-                    {matchingWorkDoneClients.map((c) => (
-                      <option key={c.clientName} value={c.clientName}>
-                        {c.clientName} — Due: ₹{Math.round(c.balanceDue).toLocaleString('en-IN')} (Paid: ₹{Math.round(c.amountPaid).toLocaleString('en-IN')})
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Amount (₹) *</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      required
+                      placeholder="0"
+                      value={vAmount}
+                      onChange={(e) => setVAmount(e.target.value)}
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 text-rose-400 font-mono font-bold outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </>
+              )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Amount (₹) *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    required
-                    placeholder="0"
-                    value={vAmount}
-                    onChange={(e) => setVAmount(e.target.value)}
-                    className={`w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3.5 py-2 font-mono font-bold outline-none focus:border-cyan-500 ${
-                      vDirection === 'RECEIVED' ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Payment Mode</label>
-                  <select
-                    value={vMode}
-                    onChange={(e) => setVMode(e.target.value as VoucherPaymentMode)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
-                  >
-                    <option value="UPI">UPI</option>
-                    <option value="CASH">Cash</option>
-                    <option value="BANK">Bank Transfer</option>
-                    <option value="CHEQUE">Cheque</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-slate-400 font-bold mb-1">Payment Mode</label>
+                <select
+                  value={vMode}
+                  onChange={(e) => setVMode(e.target.value as VoucherPaymentMode)}
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-3 py-2 text-white outline-none focus:border-cyan-500"
+                >
+                  <option value="UPI">UPI</option>
+                  <option value="CASH">Cash</option>
+                  <option value="BANK">Bank Transfer</option>
+                  <option value="CHEQUE">Cheque</option>
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
