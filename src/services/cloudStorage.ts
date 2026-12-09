@@ -186,16 +186,51 @@ class CloudStorageService {
       const allKnownSiteNames = new Set<string>();
 
       if (!sitesErr && Array.isArray(sitesData)) {
+        let localLocReg: Record<string, string[]> = {};
+        try {
+          const regRaw = window.localStorage.getItem('concrete360_site_locations_registry');
+          if (regRaw) localLocReg = JSON.parse(regRaw) || {};
+        } catch {}
+
+        const mergedLocReg: Record<string, string[]> = { ...localLocReg };
         const formattedSites = sitesData.map((s: any) => {
           const sName = (s.name || s.site_name || s.id || '').trim();
-          if (sName) allKnownSiteNames.add(sName.toUpperCase());
+          const upperKey = sName.toUpperCase();
+          if (sName) allKnownSiteNames.add(upperKey);
+
+          const locsList: string[] = [];
+          const pushLoc = (val: any) => {
+            const clean = String(val || '').trim();
+            if (clean && !locsList.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+              locsList.push(clean);
+            }
+          };
+
+          if (Array.isArray(s.locations)) {
+            s.locations.forEach(pushLoc);
+          } else if (typeof s.locations === 'string' && s.locations.trim().startsWith('[')) {
+            try {
+              const parsedLocs = JSON.parse(s.locations);
+              if (Array.isArray(parsedLocs)) parsedLocs.forEach(pushLoc);
+            } catch {}
+          }
+          pushLoc(s.location);
+          if (Array.isArray(localLocReg[upperKey])) {
+            localLocReg[upperKey].forEach(pushLoc);
+          }
+
+          if (upperKey && locsList.length > 0) {
+            mergedLocReg[upperKey] = locsList;
+          }
+
           return {
             id: s.id,
             siteId: s.site_id || 'S-01',
             name: s.name,
             siteName: s.site_name || s.name,
             category: s.category || 'Building',
-            location: s.location || '',
+            location: s.location || locsList[0] || '',
+            locations: locsList,
             supervisor: s.supervisor || 'adminbilgi',
             clientName: s.client_name || s.name,
             phone: s.phone || '',
@@ -211,6 +246,9 @@ class CloudStorageService {
         // Write directly to both storage keys only when changed
         writeIfChanged('concrete360_sites', JSON.stringify(formattedSites));
         writeIfChanged('concrete360_ongoing_sites', JSON.stringify(formattedSites));
+        if (Object.keys(mergedLocReg).length > 0) {
+          writeIfChanged('concrete360_site_locations_registry', JSON.stringify(mergedLocReg));
+        }
       }
 
       // Collect all local site names from existing storage keys
@@ -983,7 +1021,29 @@ class CloudStorageService {
       if (storeData && Array.isArray(storeData)) {
         storeData.forEach((row: any) => {
           const k = row.storage_key;
-          if (k && !isDedicatedPrefixKey(k)) {
+          if (k === 'concrete360_site_locations_registry' && row.data && typeof row.data === 'object') {
+            try {
+              const curRaw = window.localStorage.getItem(k);
+              const curMap: Record<string, string[]> = curRaw ? JSON.parse(curRaw) || {} : {};
+              const remoteMap = row.data as Record<string, any>;
+              const combined: Record<string, string[]> = { ...curMap };
+              Object.entries(remoteMap).forEach(([siteK, locsVal]) => {
+                const list: string[] = Array.isArray(combined[siteK]) ? [...combined[siteK]] : [];
+                if (Array.isArray(locsVal)) {
+                  locsVal.forEach((l) => {
+                    const clean = String(l || '').trim();
+                    if (clean && !list.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                      list.push(clean);
+                    }
+                  });
+                }
+                if (list.length > 0) combined[siteK] = list;
+              });
+              writeIfChanged(k, JSON.stringify(combined));
+            } catch {
+              writeIfChanged(k, JSON.stringify(row.data));
+            }
+          } else if (k && !isDedicatedPrefixKey(k)) {
             const serialized = typeof row.data === 'string' ? row.data : JSON.stringify(row.data);
             writeIfChanged(k, serialized);
           }
@@ -1174,22 +1234,28 @@ class CloudStorageService {
       // SITES TABLE
       if (key === 'concrete360_sites' || key === 'concrete360_ongoing_sites') {
         if (Array.isArray(data)) {
-          const siteRows = data.map((s: any) => ({
-            id: s.name || s.siteName || s.id,
-            site_id: s.siteId || 'S-01',
-            name: s.name || s.siteName,
-            site_name: s.siteName || s.name,
-            category: s.category || 'Building',
-            location: s.location || '',
-            supervisor: s.supervisor || 'adminbilgi',
-            client_name: s.clientName || '',
-            phone: s.phone || s.phoneNumber || '',
-            gstin: s.gstin || '29UNREGISTERED',
-            scope: s.detail || s.structureScope || 'G + 3 Floors',
-            assigned_fleet: Number(s.assignedFleet || 4),
-            status: s.status || 'active',
-            updated_at: new Date().toISOString()
-          }));
+          const siteRows = data.map((s: any) => {
+            const locs = Array.isArray(s.locations) && s.locations.length > 0
+              ? s.locations
+              : (s.location ? [s.location] : []);
+            return {
+              id: s.name || s.siteName || s.id,
+              site_id: s.siteId || 'S-01',
+              name: s.name || s.siteName,
+              site_name: s.siteName || s.name,
+              category: s.category || 'Building',
+              location: s.location || locs[0] || '',
+              locations: locs,
+              supervisor: s.supervisor || 'adminbilgi',
+              client_name: s.clientName || '',
+              phone: s.phone || s.phoneNumber || '',
+              gstin: s.gstin || '29UNREGISTERED',
+              scope: s.detail || s.structureScope || 'G + 3 Floors',
+              assigned_fleet: Number(s.assignedFleet || 4),
+              status: s.status || 'active',
+              updated_at: new Date().toISOString()
+            };
+          });
 
           if (siteRows.length > 0) {
             await (client as any)
