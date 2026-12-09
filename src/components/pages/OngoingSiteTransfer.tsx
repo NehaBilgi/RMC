@@ -197,6 +197,7 @@ export const OngoingSiteTransfer: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingOriginalKey, setEditingOriginalKey] = useState<string | null>(null);
   const editingOriginalKeyRef = useRef<string | null>(null);
+  const hasAutoSyncedLocsRef = useRef(false);
   const [siteToDelete, setSiteToDelete] = useState<any | null>(null);
 
   // Form Fields
@@ -214,6 +215,67 @@ export const OngoingSiteTransfer: React.FC = () => {
   useEffect(() => {
     editingOriginalKeyRef.current = editingOriginalKey;
   }, [editingOriginalKey]);
+
+  useEffect(() => {
+    if (hasAutoSyncedLocsRef.current || !supabase) return;
+    hasAutoSyncedLocsRef.current = true;
+    const pushExistingMultiLocations = async () => {
+      try {
+        const localSites = getSitesFromStorage();
+        const regMap = getLocationsRegistry();
+        const combinedReg: Record<string, string[]> = { ...regMap };
+        const multiSites: any[] = [];
+
+        localSites.forEach((s: any) => {
+          const cleanKey = extractCleanSiteName(s.name || s.siteName || s.id);
+          const locs = parseLocationsList(s.location, [...(s.locations || []), ...(regMap[cleanKey] || [])]);
+          if (cleanKey && locs.length > 0) {
+            combinedReg[cleanKey] = locs;
+          }
+          if (cleanKey && locs.length > 1) {
+            multiSites.push({ ...s, id: cleanKey, name: cleanKey, locs });
+          }
+        });
+
+        if (multiSites.length === 0) return;
+
+        cloudStorage.markLocalWrite();
+        await (supabase as any).from('app_data_store').upsert({
+          storage_key: 'concrete360_site_locations_registry',
+          data: combinedReg,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'storage_key' });
+
+        for (const s of multiSites) {
+          const basePayload = {
+            id: s.id,
+            site_id: s.siteId || 'S-01',
+            name: s.name,
+            site_name: s.siteName || s.name,
+            category: s.category || 'Building',
+            location: s.locs[0] || s.location || '',
+            supervisor: s.supervisor || 'adminbilgi',
+            client_name: s.clientName || s.name,
+            phone: s.phone || s.phoneNumber || '',
+            gstin: s.gstin || '29UNREGISTERED',
+            scope: s.detail || 'G + 3 Floors',
+            assigned_fleet: s.assignedFleet || 4,
+            status: 'active',
+            updated_at: new Date().toISOString()
+          };
+          const { error } = await (supabase as any)
+            .from('sites')
+            .upsert({ ...basePayload, locations: s.locs }, { onConflict: 'id' });
+          if (error) {
+            await (supabase as any)
+              .from('sites')
+              .upsert({ ...basePayload, location: s.locs.join(' | ') }, { onConflict: 'id' });
+          }
+        }
+      } catch {}
+    };
+    void pushExistingMultiLocations();
+  }, []);
 
   useEffect(() => {
     const handleSync = () => {
@@ -491,26 +553,47 @@ export const OngoingSiteTransfer: React.FC = () => {
         : (siteObj.location ? [siteObj.location] : []);
 
       cloudStorage.markLocalWrite();
-      await (supabase as any)
+      try {
+        const latestReg = getLocationsRegistry();
+        if (Object.keys(latestReg).length > 0) {
+          await (supabase as any).from('app_data_store').upsert({
+            storage_key: 'concrete360_site_locations_registry',
+            data: latestReg,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'storage_key' });
+        }
+      } catch {}
+
+      const sitePayloadBase = {
+        id: siteObj.id,
+        site_id: siteObj.siteId,
+        name: siteObj.name,
+        site_name: siteObj.siteName,
+        category: siteObj.category,
+        location: siteObj.location || resolvedLocs[0] || '',
+        supervisor: siteObj.supervisor,
+        client_name: siteObj.clientName,
+        phone: siteObj.phone || '',
+        gstin: siteObj.gstin,
+        scope: siteObj.detail,
+        assigned_fleet: siteObj.assignedFleet || 4,
+        status: 'active',
+        updated_at: new Date().toISOString()
+      };
+
+      const { error: siteErr } = await (supabase as any)
         .from('sites')
-        .upsert({
-          id: siteObj.id,
-          site_id: siteObj.siteId,
-          name: siteObj.name,
-          site_name: siteObj.siteName,
-          category: siteObj.category,
-          location: siteObj.location || resolvedLocs[0] || '',
-          locations: resolvedLocs,
-          supervisor: siteObj.supervisor,
-          client_name: siteObj.clientName,
-          phone: siteObj.phone || '',
-          gstin: siteObj.gstin,
-          scope: siteObj.detail,
-          assigned_fleet: siteObj.assignedFleet || 4,
-          status: 'active',
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'id' });
-      await cloudStorage.pullFromCloud();
+        .upsert({ ...sitePayloadBase, locations: resolvedLocs }, { onConflict: 'id' });
+
+      if (siteErr) {
+        await (supabase as any)
+          .from('sites')
+          .upsert({
+            ...sitePayloadBase,
+            location: resolvedLocs.length > 1 ? resolvedLocs.join(' | ') : sitePayloadBase.location
+          }, { onConflict: 'id' });
+      }
+      await cloudStorage.pullFromCloud({ force: true });
     } catch (err) {
       console.warn('Supabase site upsert skipped:', err);
     }
