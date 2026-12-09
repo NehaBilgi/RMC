@@ -23,8 +23,7 @@ import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
 import {
-  computeDailyBrassTripsFromMixDesign,
-  readManualHaulageTrips,
+  computeSiteGrossHaulageSummary,
 } from './MaterialHaulageTripsModule';
 
 export type ExpenseCategoryType =
@@ -267,38 +266,23 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
   return { cementRate, ggbsRate };
 };
 
-interface HaulageMaterialRow {
-  tripDate: string;
-  materialName: string;
-  brass: number;
-  amount: number;
-}
-
-/**
- * Computes Gross Haulage Total for a site (and optional siteLocation) using the exact
- * Mix Design + Raw Materials + Manual Trips engine from MaterialHaulageTripsModule.
- */
-const readSiteMaterialHaulageRows = (
-  siteKey: string,
-  fromStr: string,
-  toStr: string,
-  locationFilter?: string
-): HaulageMaterialRow[] => {
-  const cleanSite = extractCleanSiteName(siteKey);
+const getRegisteredSiteKeys = (): Set<string> => {
+  const keys = new Set<string>();
   try {
-    const manual = readManualHaulageTrips(cleanSite);
-    const computed = computeDailyBrassTripsFromMixDesign(cleanSite, manual, locationFilter);
-    return computed
-      .filter((t) => isWithinDateFilter(t.tripDate, fromStr, toStr))
-      .map((t) => ({
-        tripDate: t.tripDate,
-        materialName: t.materialName,
-        brass: Number(Number(t.brassPerTrip || 0).toFixed(2)),
-        amount: Math.max(0, Math.round(Number(t.totalAmount) || 0)),
-      }))
-      .filter((r) => r.amount > 0 || r.brass > 0);
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') ||
+      localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        list.forEach((s: any) => {
+          const clean = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+          if (clean && clean !== 'DIRECT_PARTY') keys.add(clean);
+        });
+      }
+    }
   } catch {}
-  return [];
+  return keys;
 };
 
 const getLocationsForOwnerSite = (siteKey: string): string[] => {
@@ -500,27 +484,30 @@ export const OwnerViewPage: React.FC = () => {
       : 'ALL';
 
   const summaryData = useMemo(() => {
-    const allSiteKeys = new Set<string>([currentSiteKey]);
+    const registeredSites = getRegisteredSiteKeys();
+    const allSiteKeys = new Set<string>(registeredSites.size > 0 ? Array.from(registeredSites) : [currentSiteKey]);
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
     const haulagePrefix = 'concrete360_site_haulage_trips_';
 
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        if (key.startsWith(invoicePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-        } else if (key.startsWith(expensePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
-        } else if (key.startsWith(voucherPrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-        } else if (key.startsWith(haulagePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
+    if (registeredSites.size === 0) {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+          if (key.startsWith(invoicePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
+          } else if (key.startsWith(expensePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
+          } else if (key.startsWith(voucherPrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+          } else if (key.startsWith(haulagePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const targetSites =
       scopeMode === 'ALL_SITES'
@@ -689,16 +676,16 @@ export const OwnerViewPage: React.FC = () => {
         }
       } catch {}
 
-      // 1. Material Haulage Trips (Live Gross Haulage Total matching Material Haulage Trips module)
-      const siteMaterialRows = readSiteMaterialHaulageRows(
+      // 1. Material Haulage Trips (Exact Gross Haulage Total matching Material Haulage Trips module)
+      const siteGrossHaulage = computeSiteGrossHaulageSummary(
         cleanSite,
         fromDate,
         toDate,
         scopeMode === 'ACTIVE_SITE' ? activeLocFilter : 'ALL'
       );
-      siteMaterialRows.forEach((mRow) => {
-        materialHaulageTotal += mRow.amount;
-        materialHaulageBrass += mRow.brass;
+      materialHaulageTotal += siteGrossHaulage.amount;
+      materialHaulageBrass = Number((materialHaulageBrass + siteGrossHaulage.brass).toFixed(2));
+      siteGrossHaulage.rows.forEach((mRow) => {
         addToTimeBucket(mRow.tripDate, {
           materialAmount: mRow.amount,
           expenses: mRow.amount,
