@@ -22,6 +22,10 @@ import {
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 import { BILGI_QA_REV2_GGBS, resolveSiteMixForDate } from './MixDesignModule';
+import {
+  computeDailyBrassTripsFromMixDesign,
+  readManualHaulageTrips,
+} from './MaterialHaulageTripsModule';
 
 export type ExpenseCategoryType =
   | 'LABOUR_PAYMENT'
@@ -271,94 +275,74 @@ interface HaulageMaterialRow {
 }
 
 /**
- * Reads Material Haulage Trips for a site identically to MaterialHaulageTripsModule:
- * deduplicating by id and grouping by (date + material) so Gross Haulage Total matches
- * the Material Haulage Trips page rupee-for-rupee.
+ * Computes Gross Haulage Total for a site (and optional siteLocation) using the exact
+ * Mix Design + Raw Materials + Manual Trips engine from MaterialHaulageTripsModule.
  */
 const readSiteMaterialHaulageRows = (
   siteKey: string,
   fromStr: string,
-  toStr: string
+  toStr: string,
+  locationFilter?: string
 ): HaulageMaterialRow[] => {
   const cleanSite = extractCleanSiteName(siteKey);
   try {
-    const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-
-    const seenIds = new Set<string>();
-    const grouped = new Map<string, HaulageMaterialRow>();
-
-    parsed.forEach((t: any, idx: number) => {
-      const rowSite = extractCleanSiteName(t?.siteName || t?.site_name || cleanSite);
-      if (rowSite !== cleanSite) return;
-
-      const rawDate = t?.tripDate || t?.trip_date || t?.date || '';
-      if (!isWithinDateFilter(rawDate, fromStr, toStr)) return;
-
-      // Skip equipment/pump rental rows that don't have brass/material haulage
-      const pumpTypeStr = String(t?.pumpType || '').trim();
-      const rawMatStr = String(t?.materialName || t?.material_name || t?.rawMaterial || '').trim();
-      if (pumpTypeStr && (!rawMatStr || rawMatStr.toUpperCase() === 'PUMP RENTAL')) return;
-
-      const idStr = String(t?.id || '').trim();
-      const dateIso = normalizeIsoDate(rawDate);
-      const matName = (rawMatStr || 'M-SAND').toUpperCase();
-      const tripsCount = Math.max(0, Number(t?.dayTrips ?? t?.day_trips ?? 1) || 0);
-      const brassVal = Math.max(0, Number(t?.brassPerTrip ?? t?.brass_per_trip ?? 0) || 0);
-      const rateVal = Math.max(0, Number(t?.ratePerBrass ?? t?.rate_per_brass ?? 0) || 0);
-
-      const dedupKey = idStr || `${cleanSite}|${dateIso}|${matName}|${tripsCount}|${brassVal}|${rateVal}|${idx}`;
-      if (seenIds.has(dedupKey)) return;
-      seenIds.add(dedupKey);
-
-      const isAggregatedRow =
-        idStr.startsWith('DAY-') ||
-        String(t?.purchasedFrom || '').toUpperCase() === 'DAILY TOTAL' ||
-        String(t?.purchasedFrom || '').toUpperCase().includes('MIX DESIGN');
-
-      const rowBrass = isAggregatedRow ? brassVal : tripsCount * brassVal;
-      const explicitTotal = Number(t?.totalAmount ?? t?.total_amount);
-      const rowAmt =
-        Number.isFinite(explicitTotal) && explicitTotal > 0
-          ? Math.round(explicitTotal)
-          : Math.round(rowBrass * rateVal);
-
-      if (rowAmt <= 0 && rowBrass <= 0) return;
-
-      const groupKey = `${dateIso || 'NO-DATE'}__${matName}`;
-      const prev = grouped.get(groupKey);
-      if (!prev) {
-        grouped.set(groupKey, {
-          tripDate: dateIso,
-          materialName: matName,
-          brass: Number(rowBrass.toFixed(2)),
-          amount: rowAmt,
-        });
-      } else {
-        // If an aggregated DAY- row already exists for this date+material, avoid double counting
-        if (isAggregatedRow) {
-          grouped.set(groupKey, {
-            tripDate: dateIso,
-            materialName: matName,
-            brass: Number(rowBrass.toFixed(2)),
-            amount: rowAmt,
-          });
-        } else {
-          grouped.set(groupKey, {
-            tripDate: dateIso,
-            materialName: matName,
-            brass: Number((prev.brass + rowBrass).toFixed(2)),
-            amount: prev.amount + rowAmt,
-          });
-        }
-      }
-    });
-
-    return Array.from(grouped.values());
+    const manual = readManualHaulageTrips(cleanSite);
+    const computed = computeDailyBrassTripsFromMixDesign(cleanSite, manual, locationFilter);
+    return computed
+      .filter((t) => isWithinDateFilter(t.tripDate, fromStr, toStr))
+      .map((t) => ({
+        tripDate: t.tripDate,
+        materialName: t.materialName,
+        brass: Number(Number(t.brassPerTrip || 0).toFixed(2)),
+        amount: Math.max(0, Math.round(Number(t.totalAmount) || 0)),
+      }))
+      .filter((r) => r.amount > 0 || r.brass > 0);
   } catch {}
   return [];
+};
+
+const getLocationsForOwnerSite = (siteKey: string): string[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const collected: string[] = [];
+  const addLoc = (val: any) => {
+    const raw = String(val || '').trim();
+    if (!raw) return;
+    raw.split(/\s*(?:\||,|;)\s*/).forEach((p) => {
+      const c = p.trim();
+      if (c && !collected.some((x) => x.toLowerCase() === c.toLowerCase())) {
+        collected.push(c);
+      }
+    });
+  };
+  try {
+    const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+    if (regRaw) {
+      const regMap = JSON.parse(regRaw) || {};
+      if (Array.isArray(regMap[cleanSite])) regMap[cleanSite].forEach(addLoc);
+    }
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') || localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        list.forEach((s: any) => {
+          const sName = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+          if (sName === cleanSite) {
+            addLoc(s?.location);
+            if (Array.isArray(s?.locations)) s.locations.forEach(addLoc);
+          }
+        });
+      }
+    }
+    const invRaw = localStorage.getItem(`concrete360_site_invoices_${cleanSite}`);
+    if (invRaw) {
+      const invs = JSON.parse(invRaw);
+      if (Array.isArray(invs)) {
+        invs.forEach((inv: any) => addLoc(inv?.siteLocation || inv?.siteAddress));
+      }
+    }
+  } catch {}
+  return collected;
 };
 
 export const OwnerViewPage: React.FC = () => {
@@ -383,6 +367,7 @@ export const OwnerViewPage: React.FC = () => {
 
   const [currentSiteKey, setCurrentSiteKey] = useState<string>(getActiveSiteKey());
   const [scopeMode, setScopeMode] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
+  const [locationFilter, setLocationFilter] = useState<string>('ALL');
   const [breakdownMode, setBreakdownMode] = useState<PnlBreakdownMode>('MONTH_WISE');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
@@ -413,6 +398,8 @@ export const OwnerViewPage: React.FC = () => {
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
     window.addEventListener('concrete360_mix_updated', handleSync);
     window.addEventListener('concrete360_silo_updated', handleSync);
+    window.addEventListener('concrete360_payments_updated', handleSync);
+    window.addEventListener('concrete360_material_categories_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
@@ -425,6 +412,8 @@ export const OwnerViewPage: React.FC = () => {
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
       window.removeEventListener('concrete360_mix_updated', handleSync);
       window.removeEventListener('concrete360_silo_updated', handleSync);
+      window.removeEventListener('concrete360_payments_updated', handleSync);
+      window.removeEventListener('concrete360_material_categories_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -498,6 +487,18 @@ export const OwnerViewPage: React.FC = () => {
     setRefreshTick((t) => t + 1);
   };
 
+  const activeSiteLocations = useMemo(
+    () => getLocationsForOwnerSite(currentSiteKey),
+    [currentSiteKey, refreshTick]
+  );
+
+  const activeLocFilter =
+    scopeMode === 'ACTIVE_SITE' &&
+    locationFilter !== 'ALL' &&
+    activeSiteLocations.some((l) => l.toLowerCase() === locationFilter.toLowerCase())
+      ? locationFilter
+      : 'ALL';
+
   const summaryData = useMemo(() => {
     const allSiteKeys = new Set<string>([currentSiteKey]);
     const invoicePrefix = 'concrete360_site_invoices_';
@@ -522,7 +523,9 @@ export const OwnerViewPage: React.FC = () => {
     } catch {}
 
     const targetSites =
-      scopeMode === 'ALL_SITES' ? Array.from(allSiteKeys).filter(Boolean) : [currentSiteKey];
+      scopeMode === 'ALL_SITES'
+        ? Array.from(allSiteKeys).filter((k) => Boolean(k) && k !== 'DIRECT_PARTY')
+        : [currentSiteKey];
 
     let totalSaleAmount = 0;
     let totalClearedAmount = 0;
@@ -601,6 +604,10 @@ export const OwnerViewPage: React.FC = () => {
         if (Array.isArray(invList)) {
           invList.forEach((inv: any, idx: number) => {
             if (!isWithinDateFilter(inv.date, fromDate, toDate)) return;
+            if (activeLocFilter !== 'ALL') {
+              const invLoc = String(inv.siteLocation || inv.siteAddress || '').trim().toLowerCase();
+              if (invLoc !== activeLocFilter.trim().toLowerCase()) return;
+            }
 
             const total = Number(inv.grandTotalINR || inv.grandTotal) || 0;
             const rawId = String(inv.id || '').trim();
@@ -651,8 +658,44 @@ export const OwnerViewPage: React.FC = () => {
         }
       } catch {}
 
-      // 1. Material Haulage Trips (from Material Haulage Trips module)
-      const siteMaterialRows = readSiteMaterialHaulageRows(cleanSite, fromDate, toDate);
+      // Count RECEIVED client vouchers toward Cleared Amount for this site (and location if filtered)
+      try {
+        const vRaw = localStorage.getItem(`${voucherPrefix}${cleanSite}`);
+        const vList = vRaw ? JSON.parse(vRaw) : [];
+        if (Array.isArray(vList)) {
+          let voucherCredit = 0;
+          vList.forEach((v: any) => {
+            if (v?.direction !== 'RECEIVED' || v?.category === 'RENTED_VEHICLE') return;
+            if (!isWithinDateFilter(v?.date, fromDate, toDate)) return;
+            const lines =
+              Array.isArray(v.allocations) && v.allocations.length > 0
+                ? v.allocations
+                : [{ partyName: v.partyName || cleanSite, siteLocation: v.siteLocation, amount: Number(v.amount) || 0 }];
+            lines.forEach((ln: any) => {
+              const amt = Math.max(0, Number(ln.amount) || 0);
+              if (amt <= 0) return;
+              if (activeLocFilter !== 'ALL') {
+                const lnLoc = String(ln.siteLocation || v.siteLocation || '').trim().toLowerCase();
+                if (lnLoc && lnLoc !== activeLocFilter.trim().toLowerCase()) return;
+              }
+              voucherCredit += amt;
+            });
+          });
+          if (voucherCredit > 0) {
+            const extraCleared = Math.min(sPending, voucherCredit);
+            sCleared += extraCleared;
+            sPending = Math.max(0, sPending - extraCleared);
+          }
+        }
+      } catch {}
+
+      // 1. Material Haulage Trips (Live Gross Haulage Total matching Material Haulage Trips module)
+      const siteMaterialRows = readSiteMaterialHaulageRows(
+        cleanSite,
+        fromDate,
+        toDate,
+        scopeMode === 'ACTIVE_SITE' ? activeLocFilter : 'ALL'
+      );
       siteMaterialRows.forEach((mRow) => {
         materialHaulageTotal += mRow.amount;
         materialHaulageBrass += mRow.brass;
@@ -754,7 +797,7 @@ export const OwnerViewPage: React.FC = () => {
       visibleRows,
       visibleExpenses,
     };
-  }, [currentSiteKey, scopeMode, breakdownMode, fromDate, toDate, refreshTick]);
+  }, [currentSiteKey, scopeMode, activeLocFilter, breakdownMode, fromDate, toDate, refreshTick]);
 
   const openEditModal = (item: OwnerExpenseItem) => {
     setEditingExpenseId(item.id);
@@ -1134,7 +1177,10 @@ export const OwnerViewPage: React.FC = () => {
             <div className="flex items-center gap-1 bg-[#070d1a] border border-[#1b273d] p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => setScopeMode('ALL_SITES')}
+                onClick={() => {
+                  setScopeMode('ALL_SITES');
+                  setLocationFilter('ALL');
+                }}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
                   scopeMode === 'ALL_SITES'
                     ? 'bg-blue-600 text-white'
@@ -1145,7 +1191,10 @@ export const OwnerViewPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setScopeMode('ACTIVE_SITE')}
+                onClick={() => {
+                  setScopeMode('ACTIVE_SITE');
+                  setLocationFilter('ALL');
+                }}
                 className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
                   scopeMode === 'ACTIVE_SITE'
                     ? 'bg-blue-600 text-white'
@@ -1155,6 +1204,22 @@ export const OwnerViewPage: React.FC = () => {
                 {currentSiteKey}
               </button>
             </div>
+
+            {scopeMode === 'ACTIVE_SITE' && activeSiteLocations.length > 0 && (
+              <select
+                value={activeLocFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                aria-label="Filter owner view by site location"
+                className="bg-[#070d1a] border border-cyan-500/40 text-cyan-200 font-bold text-xs px-3 py-1.5 rounded-xl outline-none cursor-pointer"
+              >
+                <option value="ALL">All Locations ({currentSiteKey})</option>
+                {activeSiteLocations.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            )}
 
             {(fromDate || toDate) && (
               <button
