@@ -206,6 +206,7 @@ export const SiteSelectionPage: React.FC<Props> = ({
         name: cleanKey,
         siteName: cleanKey,
         location: loc,
+        locations: [loc],
         supervisor: supervisor || currentUser.username || 'adminbilgi',
         phone: phone.trim(),
         clientName: clientName.trim() || cleanKey,
@@ -217,8 +218,15 @@ export const SiteSelectionPage: React.FC<Props> = ({
       const finalOngoing = [newOngoingEntry, ...ongoingArr.filter((s: any) => extractCleanSiteName(s.name || s.siteName) !== cleanKey)];
       localStorage.setItem('concrete360_ongoing_sites', JSON.stringify(finalOngoing));
       localStorage.setItem('concrete360_sites', JSON.stringify(finalOngoing));
+      try {
+        const regRaw = localStorage.getItem('concrete360_site_locations_registry');
+        const regMap = regRaw ? JSON.parse(regRaw) || {} : {};
+        regMap[cleanKey] = [loc];
+        localStorage.setItem('concrete360_site_locations_registry', JSON.stringify(regMap));
+      } catch {}
 
       if (supabase) {
+        cloudStorage.markLocalWrite();
         void (supabase as any)
           .from('sites')
           .upsert({
@@ -228,6 +236,7 @@ export const SiteSelectionPage: React.FC<Props> = ({
             site_name: cleanKey,
             category: category,
             location: loc,
+            locations: [loc],
             supervisor: supervisor || currentUser.username,
             phone: newOngoingEntry.phone,
             client_name: clientName.trim() || cleanKey,
