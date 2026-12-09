@@ -241,7 +241,9 @@ export const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => 
           !idStr.startsWith('AUTO-REPORT-') &&
           !idStr.startsWith('DAY-') &&
           fromStr !== 'DAILY TOTAL' &&
-          fromStr !== 'MIX DESIGN (BRASS)'
+          !fromStr.includes('MIX DESIGN') &&
+          fromStr !== 'AUTO SITE REPORT' &&
+          !fromStr.startsWith('BILL ')
         );
       })
       .map((t: any, idx: number) => ({
@@ -443,6 +445,44 @@ export const computeDailyBrassTripsFromMixDesign = (
       };
     })
     .sort((a, b) => b.tripDate.localeCompare(a.tripDate));
+};
+
+export const computeSiteGrossHaulageSummary = (
+  siteKey: string,
+  fromDate = '',
+  toDate = '',
+  locationFilter?: string
+): { amount: number; brass: number; rows: Array<{ tripDate: string; materialName: string; brass: number; amount: number }> } => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const manual = readManualHaulageTrips(cleanSite);
+  const allRows = computeDailyBrassTripsFromMixDesign(cleanSite, manual, locationFilter);
+  const matching = allRows.filter((t) => {
+    const iso = normalizeIsoDate(t.tripDate);
+    if (fromDate && iso && iso < fromDate) return false;
+    if (toDate && iso && iso > toDate) return false;
+    return true;
+  });
+
+  let totalAmountFloat = 0;
+  let totalBrass = 0;
+  const rows = matching.map((t) => {
+    const b = Number((Number(t.brassPerTrip) || 0).toFixed(2));
+    const amtFloat = (Number(t.brassPerTrip) || 0) * (Number(t.ratePerBrass) || 0);
+    totalBrass = Number((totalBrass + b).toFixed(2));
+    totalAmountFloat += amtFloat;
+    return {
+      tripDate: t.tripDate,
+      materialName: t.materialName,
+      brass: b,
+      amount: Math.round(amtFloat),
+    };
+  });
+
+  return {
+    amount: Math.round(totalAmountFloat),
+    brass: totalBrass,
+    rows,
+  };
 };
 
 export const syncHaulageTripsFromBill = async (
