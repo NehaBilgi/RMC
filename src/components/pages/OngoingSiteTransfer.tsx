@@ -486,6 +486,11 @@ export const OngoingSiteTransfer: React.FC = () => {
         await (supabase as any).from('sites').delete().eq('name', previousKey);
       }
 
+      const resolvedLocs = Array.isArray(siteObj.locations) && siteObj.locations.length > 0
+        ? siteObj.locations
+        : (siteObj.location ? [siteObj.location] : []);
+
+      cloudStorage.markLocalWrite();
       await (supabase as any)
         .from('sites')
         .upsert({
@@ -494,7 +499,8 @@ export const OngoingSiteTransfer: React.FC = () => {
           name: siteObj.name,
           site_name: siteObj.siteName,
           category: siteObj.category,
-          location: siteObj.location,
+          location: siteObj.location || resolvedLocs[0] || '',
+          locations: resolvedLocs,
           supervisor: siteObj.supervisor,
           client_name: siteObj.clientName,
           phone: siteObj.phone || '',
