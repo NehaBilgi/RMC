@@ -76,10 +76,14 @@ export const SiteSelectionPage: React.FC<Props> = ({
         combined = sourceList.map((s: any, idx: number) => {
           const rawCat = s.category ? String(s.category).toUpperCase() : (s.projectType ? String(s.projectType).toUpperCase() : 'BUILDING');
           const isRoad = rawCat.includes('ROAD');
+          const locsArr: string[] = Array.isArray(s.locations) && s.locations.length > 0
+            ? s.locations
+            : String(s.location || '').split(/\s*(?:\||,|;)\s*/).map((x: string) => x.trim()).filter(Boolean);
           return {
             siteId: s.siteId || s.id || `S-0${idx + 1}`,
             siteName: s.name || s.siteName,
-            location: s.location || s.address || (isRoad ? 'Highway Corridor' : 'Sector 4 Commercial Zone'),
+            location: locsArr[0] || s.location || s.address || (isRoad ? 'Highway Corridor' : 'Sector 4 Commercial Zone'),
+            locations: locsArr.length > 0 ? locsArr : [s.location || s.address || (isRoad ? 'Highway Corridor' : 'Sector 4 Commercial Zone')],
             vehicles: s.vehicles || s.assignedFleet || [1, 2, 3, 4],
             projectType: isRoad ? 'ROAD' : 'BUILDING',
             buildingFloors: s.detail || s.structureScope || s.scope || s.buildingFloors || (isRoad ? 'Km 0 to 12.5' : 'G + 3 Floors'),
@@ -150,6 +154,7 @@ export const SiteSelectionPage: React.FC<Props> = ({
           displayName: rawName,
           scope: siteScope,
           location: location,
+          locations: Array.isArray(site.locations) && site.locations.length > 0 ? site.locations : [location],
           phone: site.phone || '',
           clientName: site.clientName || cleanKey,
           gstin: site.gstin || ''
