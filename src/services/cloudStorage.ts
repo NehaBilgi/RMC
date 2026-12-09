@@ -200,10 +200,14 @@ class CloudStorageService {
 
           const locsList: string[] = [];
           const pushLoc = (val: any) => {
-            const clean = String(val || '').trim();
-            if (clean && !locsList.some((x) => x.toLowerCase() === clean.toLowerCase())) {
-              locsList.push(clean);
-            }
+            const rawStr = String(val || '').trim();
+            if (!rawStr) return;
+            rawStr.split(/\s*(?:\||,|;)\s*/).forEach((part) => {
+              const clean = part.trim();
+              if (clean && !locsList.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                locsList.push(clean);
+              }
+            });
           };
 
           if (Array.isArray(s.locations)) {
@@ -229,7 +233,7 @@ class CloudStorageService {
             name: s.name,
             siteName: s.site_name || s.name,
             category: s.category || 'Building',
-            location: s.location || locsList[0] || '',
+            location: locsList[0] || '',
             locations: locsList,
             supervisor: s.supervisor || 'adminbilgi',
             clientName: s.client_name || s.name,
@@ -1258,9 +1262,18 @@ class CloudStorageService {
           });
 
           if (siteRows.length > 0) {
-            await (client as any)
+            const { error: siteUpsertErr } = await (client as any)
               .from('sites')
               .upsert(siteRows, { onConflict: 'id' });
+            if (siteUpsertErr) {
+              const fallbackSiteRows = siteRows.map(({ locations, ...rest }: any) => ({
+                ...rest,
+                location: Array.isArray(locations) && locations.length > 0 ? locations.join(' | ') : rest.location
+              }));
+              await (client as any)
+                .from('sites')
+                .upsert(fallbackSiteRows, { onConflict: 'id' });
+            }
           }
         }
       }
