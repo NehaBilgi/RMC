@@ -18,6 +18,7 @@ export interface HaulageTripRecord {
   id: string;
   tripDate: string;
   siteName: string; // Strictly scoped to active site
+  siteLocation?: string;
   vehicleNumber: string;
   materialName: string;
   purchasedFrom: string;
@@ -220,7 +221,7 @@ const resolveMixDesignMassPerM3 = (
   return { sandRateKg, a20RateKg, a10RateKg };
 };
 
-const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
+export const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
   const cleanSite = extractCleanSiteName(siteKey);
   try {
     const raw = localStorage.getItem(`concrete360_site_haulage_trips_${cleanSite}`);
@@ -232,6 +233,9 @@ const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
       .filter((t) => {
         const idStr = String(t?.id || '');
         const fromStr = String(t?.purchasedFrom || '').toUpperCase();
+        const pumpStr = String(t?.pumpType || '').trim();
+        const matStr = String(t?.materialName || t?.material_name || t?.rawMaterial || '').trim().toUpperCase();
+        if (pumpStr && (!matStr || matStr === 'PUMP RENTAL')) return false;
         return (
           !idStr.startsWith('BILL-') &&
           !idStr.startsWith('AUTO-REPORT-') &&
@@ -244,6 +248,7 @@ const readManualHaulageTrips = (siteKey: string): HaulageTripRecord[] => {
         id: String(t.id || `MANUAL-${cleanSite}-${idx}`),
         tripDate: normalizeIsoDate(t.tripDate || t.trip_date || t.date || ''),
         siteName: cleanSite,
+        siteLocation: t.siteLocation ? String(t.siteLocation).trim() : undefined,
         vehicleNumber: String(t.vehicleNumber || t.vehicle_number || 'BRASS-HAULAGE'),
         materialName: String(t.materialName || t.material_name || 'M-SAND'),
         purchasedFrom: String(t.purchasedFrom || t.purchased_from || 'MANUAL ENTRY'),
@@ -296,9 +301,11 @@ const loadSiteInvoices = (siteKey: string): any[] => {
 // Computes one combined row per (tripDate, materialName) directly from Mix Design kg/m³ -> Brass for that site & date
 export const computeDailyBrassTripsFromMixDesign = (
   siteKey: string,
-  manualRecords: HaulageTripRecord[] = []
+  manualRecords: HaulageTripRecord[] = [],
+  locationFilter?: string
 ): HaulageTripRecord[] => {
   const cleanSite = extractCleanSiteName(siteKey);
+  const locTarget = locationFilter && locationFilter !== 'ALL' ? locationFilter.trim().toLowerCase() : '';
   const catalog = loadRawMaterialsCatalog(cleanSite);
 
   const sandCatalogItem = catalog.find(
@@ -375,6 +382,10 @@ export const computeDailyBrassTripsFromMixDesign = (
 
   const invoices = loadSiteInvoices(cleanSite);
   for (const inv of invoices) {
+    if (locTarget) {
+      const invLoc = String(inv?.siteLocation || inv?.siteAddress || '').trim().toLowerCase();
+      if (invLoc !== locTarget) continue;
+    }
     const vol = Number(inv?.volumeM3 ?? inv?.volume ?? 0) || 0;
     if (vol <= 0) continue;
 
@@ -395,6 +406,10 @@ export const computeDailyBrassTripsFromMixDesign = (
   }
 
   for (const m of manualRecords) {
+    if (locTarget) {
+      const mLoc = String(m.siteLocation || '').trim().toLowerCase();
+      if (mLoc !== locTarget) continue;
+    }
     const tr = Math.max(0, Number(m.dayTrips) || 0);
     const bpt = Math.max(0, Number(m.brassPerTrip) || 0);
     const rate =
@@ -545,6 +560,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
     reloadFromStorage();
 
     window.addEventListener('concrete360_site_switched', reloadFromStorage);
+    window.addEventListener('concrete360_cloud_synced', reloadFromStorage);
     window.addEventListener('concrete360_trips_updated', reloadFromStorage);
     window.addEventListener('concrete360_invoices_updated', reloadFromStorage);
     window.addEventListener('concrete360_measurement_updated', reloadFromStorage);
@@ -557,6 +573,7 @@ export const MaterialHaulageTripsModule: React.FC = () => {
 
     return () => {
       window.removeEventListener('concrete360_site_switched', reloadFromStorage);
+      window.removeEventListener('concrete360_cloud_synced', reloadFromStorage);
       window.removeEventListener('concrete360_trips_updated', reloadFromStorage);
       window.removeEventListener('concrete360_invoices_updated', reloadFromStorage);
       window.removeEventListener('concrete360_measurement_updated', reloadFromStorage);
