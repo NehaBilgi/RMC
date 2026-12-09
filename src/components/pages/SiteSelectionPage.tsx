@@ -227,26 +227,31 @@ export const SiteSelectionPage: React.FC<Props> = ({
 
       if (supabase) {
         cloudStorage.markLocalWrite();
+        const baseSiteRow = {
+          id: cleanKey,
+          site_id: newOngoingEntry.siteId,
+          name: cleanKey,
+          site_name: cleanKey,
+          category: category,
+          location: loc,
+          supervisor: supervisor || currentUser.username,
+          phone: newOngoingEntry.phone,
+          client_name: clientName.trim() || cleanKey,
+          gstin: gstin.trim().toUpperCase(),
+          scope: detail,
+          assigned_fleet: 4,
+          status: 'active',
+          updated_at: new Date().toISOString()
+        };
         void (supabase as any)
           .from('sites')
-          .upsert({
-            id: cleanKey,
-            site_id: newOngoingEntry.siteId,
-            name: cleanKey,
-            site_name: cleanKey,
-            category: category,
-            location: loc,
-            locations: [loc],
-            supervisor: supervisor || currentUser.username,
-            phone: newOngoingEntry.phone,
-            client_name: clientName.trim() || cleanKey,
-            gstin: gstin.trim().toUpperCase(),
-            scope: detail,
-            assigned_fleet: 4,
-            status: 'active',
-            updated_at: new Date().toISOString()
-          }, { onConflict: 'id' })
-          .then(() => void cloudStorage.pullFromCloud());
+          .upsert({ ...baseSiteRow, locations: [loc] }, { onConflict: 'id' })
+          .then(async ({ error }: any) => {
+            if (error) {
+              await (supabase as any).from('sites').upsert(baseSiteRow, { onConflict: 'id' });
+            }
+            void cloudStorage.pullFromCloud({ force: true });
+          });
       }
     } catch {}
 
