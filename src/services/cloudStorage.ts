@@ -192,39 +192,110 @@ class CloudStorageService {
           if (regRaw) localLocReg = JSON.parse(regRaw) || {};
         } catch {}
 
-        const mergedLocReg: Record<string, string[]> = { ...localLocReg };
+        // Also read any locations already stored in local ongoing_sites/sites so they are never lost
+        const localSiteLocsByKey: Record<string, string[]> = {};
+        const addToLocalKey = (rawKey: any, val: any) => {
+          const upper = String(rawKey || '').trim().toUpperCase();
+          if (!upper) return;
+          if (!localSiteLocsByKey[upper]) localSiteLocsByKey[upper] = [];
+          const pushVal = (v: any) => {
+            const rawStr = String(v || '').trim();
+            if (!rawStr) return;
+            rawStr.split(/\s*(?:\||,|;)\s*/).forEach((p) => {
+              const c = p.trim();
+              if (c && !localSiteLocsByKey[upper].some((x) => x.toLowerCase() === c.toLowerCase())) {
+                localSiteLocsByKey[upper].push(c);
+              }
+            });
+          };
+          if (Array.isArray(val)) val.forEach(pushVal);
+          else pushVal(val);
+        };
+
+        Object.entries(localLocReg).forEach(([k, v]) => addToLocalKey(k, v));
+        try {
+          const existingSitesRaw =
+            window.localStorage.getItem('concrete360_ongoing_sites') ||
+            window.localStorage.getItem('concrete360_sites');
+          if (existingSitesRaw) {
+            const parsedExisting = JSON.parse(existingSitesRaw);
+            if (Array.isArray(parsedExisting)) {
+              parsedExisting.forEach((es: any) => {
+                const k = es?.name || es?.siteName || es?.id;
+                addToLocalKey(k, es?.locations);
+                addToLocalKey(k, es?.location);
+              });
+            }
+          }
+        } catch {}
+
+        const mergedLocReg: Record<string, string[]> = {};
+        const sitesNeedingRemoteLocSync: any[] = [];
+
         const formattedSites = sitesData.map((s: any) => {
           const sName = (s.name || s.site_name || s.id || '').trim();
           const upperKey = sName.toUpperCase();
           if (sName) allKnownSiteNames.add(upperKey);
 
+          const remoteLocs: string[] = [];
           const locsList: string[] = [];
-          const pushLoc = (val: any) => {
+          const pushInto = (arr: string[], val: any) => {
             const rawStr = String(val || '').trim();
             if (!rawStr) return;
             rawStr.split(/\s*(?:\||,|;)\s*/).forEach((part) => {
               const clean = part.trim();
-              if (clean && !locsList.some((x) => x.toLowerCase() === clean.toLowerCase())) {
-                locsList.push(clean);
+              if (clean && !arr.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                arr.push(clean);
               }
             });
           };
 
           if (Array.isArray(s.locations)) {
-            s.locations.forEach(pushLoc);
+            s.locations.forEach((l: any) => {
+              pushInto(remoteLocs, l);
+              pushInto(locsList, l);
+            });
           } else if (typeof s.locations === 'string' && s.locations.trim().startsWith('[')) {
             try {
               const parsedLocs = JSON.parse(s.locations);
-              if (Array.isArray(parsedLocs)) parsedLocs.forEach(pushLoc);
+              if (Array.isArray(parsedLocs)) {
+                parsedLocs.forEach((l: any) => {
+                  pushInto(remoteLocs, l);
+                  pushInto(locsList, l);
+                });
+              }
             } catch {}
           }
-          pushLoc(s.location);
-          if (Array.isArray(localLocReg[upperKey])) {
-            localLocReg[upperKey].forEach(pushLoc);
+          pushInto(remoteLocs, s.location);
+          pushInto(locsList, s.location);
+
+          if (Array.isArray(localSiteLocsByKey[upperKey])) {
+            localSiteLocsByKey[upperKey].forEach((l) => pushInto(locsList, l));
           }
 
           if (upperKey && locsList.length > 0) {
             mergedLocReg[upperKey] = locsList;
+          }
+
+          // If this device knows extra locations that Supabase doesn't have yet, queue an upload
+          if (locsList.length > remoteLocs.length) {
+            sitesNeedingRemoteLocSync.push({
+              id: s.id,
+              site_id: s.site_id || 'S-01',
+              name: s.name,
+              site_name: s.site_name || s.name,
+              category: s.category || 'Building',
+              location: locsList[0] || '',
+              locations: locsList,
+              supervisor: s.supervisor || 'adminbilgi',
+              client_name: s.client_name || s.name,
+              phone: s.phone || '',
+              gstin: s.gstin || '29UNREGISTERED',
+              scope: s.scope || 'G + 3 Floors',
+              assigned_fleet: Number(s.assigned_fleet || 4),
+              status: s.status || 'active',
+              updated_at: new Date().toISOString()
+            });
           }
 
           return {
@@ -252,6 +323,32 @@ class CloudStorageService {
         writeIfChanged('concrete360_ongoing_sites', JSON.stringify(formattedSites));
         if (Object.keys(mergedLocReg).length > 0) {
           writeIfChanged('concrete360_site_locations_registry', JSON.stringify(mergedLocReg));
+        }
+
+        // Automatically promote any locally-added multi-locations up to Supabase
+        if (sitesNeedingRemoteLocSync.length > 0) {
+          this.lastLocalWriteAt = Date.now();
+          void (async () => {
+            try {
+              if (Object.keys(mergedLocReg).length > 0) {
+                await (client as any).from('app_data_store').upsert({
+                  storage_key: 'concrete360_site_locations_registry',
+                  data: mergedLocReg,
+                  updated_at: new Date().toISOString()
+                }, { onConflict: 'storage_key' });
+              }
+              const { error: promoteErr } = await (client as any)
+                .from('sites')
+                .upsert(sitesNeedingRemoteLocSync, { onConflict: 'id' });
+              if (promoteErr) {
+                const fallbackPromote = sitesNeedingRemoteLocSync.map(({ locations, ...rest }: any) => ({
+                  ...rest,
+                  location: Array.isArray(locations) && locations.length > 0 ? locations.join(' | ') : rest.location
+                }));
+                await (client as any).from('sites').upsert(fallbackPromote, { onConflict: 'id' });
+              }
+            } catch {}
+          })();
         }
       }
 
