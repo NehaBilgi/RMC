@@ -7,12 +7,55 @@ import {
   FlaskConical, 
   FileSpreadsheet, 
   ArrowUpRight,
-  Database
+  Database,
+  Calendar,
+  X,
+  MapPin
 } from 'lucide-react';
 import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
 
 interface Props {
   onNavigate: (tabId: string) => void;
+}
+
+const getTodayLocalIso = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const normalizeDateIso = (raw?: string): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return '';
+};
+
+const formatDateDMY = (isoStr: string): string => {
+  const norm = normalizeDateIso(isoStr);
+  if (!norm) return isoStr;
+  const [y, m, d] = norm.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+interface DailyTripRow {
+  id: string;
+  siteName: string;
+  siteLocation: string;
+  date: string;
+  invoiceNo: string;
+  vehicleNo: string;
+  mixGrade: string;
+  volumeM3: number;
 }
 
 const extractCleanSiteName = (name: string): string => {
@@ -81,6 +124,10 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const [totalBilledRevenue, setTotalBilledRevenue] = useState<number>(0);
   const [totalTripsCount, setTotalTripsCount] = useState<number>(0);
   const [tmTripsCount, setTmTripsCount] = useState<number>(0);
+  const [allInvoiceTrips, setAllInvoiceTrips] = useState<DailyTripRow[]>([]);
+  const [isTripsModalOpen, setIsTripsModalOpen] = useState<boolean>(false);
+  const [tripModalDate, setTripModalDate] = useState<string>(() => getTodayLocalIso());
+  const [tripModalScope, setTripModalScope] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
   const [totalVolumeM3, setTotalVolumeM3] = useState<number>(0);
   const [activeMixersCount, setActiveMixersCount] = useState<number>(0);
 
@@ -168,16 +215,36 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
 
       let totalUsedS1 = 0;
       let totalUsedS2 = 0;
+      const collectedAllTrips: DailyTripRow[] = [];
+      const seenTripKeys = new Set<string>();
+
+      // Build registered site whitelist when available so deleted/orphan keys aren't double-counted
+      const registeredSites = new Set<string>();
+      try {
+        const regRaw =
+          localStorage.getItem('concrete360_ongoing_sites') ||
+          localStorage.getItem('concrete360_sites');
+        if (regRaw) {
+          const regArr = JSON.parse(regRaw);
+          if (Array.isArray(regArr)) {
+            regArr.forEach((rs: any) => {
+              const cleanRs = extractCleanSiteName(rs?.name || rs?.siteName || rs?.id);
+              if (cleanRs && cleanRs !== 'DIRECT_PARTY') registeredSites.add(cleanRs);
+            });
+          }
+        }
+      } catch {}
 
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (key && key.startsWith('concrete360_site_invoices_')) {
-          const sKey = key.replace('concrete360_site_invoices_', '');
+          const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
+          if (registeredSites.size > 0 && !registeredSites.has(sKey)) continue;
           const invList = JSON.parse(localStorage.getItem(key) || '[]');
           const customMixes = JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}');
 
           if (Array.isArray(invList)) {
-            invList.forEach((inv: any) => {
+            invList.forEach((inv: any, idx: number) => {
               const vol = Number(inv.volumeM3) || 0;
               const gradeKey = String(inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
               const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
@@ -188,10 +255,29 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
 
               totalUsedS1 += vol * cementPerM3;
               totalUsedS2 += vol * ggbsPerM3;
+
+              const dedupTripKey =
+                String(inv.id || '').trim() ||
+                `${sKey}|${String(inv.invoiceNo || idx)}|${normalizeDateIso(inv.date)}|${vol}`;
+              if (!seenTripKeys.has(dedupTripKey)) {
+                seenTripKeys.add(dedupTripKey);
+                collectedAllTrips.push({
+                  id: String(inv.id || dedupTripKey),
+                  siteName: sKey,
+                  siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
+                  date: normalizeDateIso(inv.date || inv.tripDate),
+                  invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
+                  vehicleNo: String(inv.vehicleNo || 'N/A'),
+                  mixGrade: String(inv.mixGrade || 'M25'),
+                  volumeM3: vol,
+                });
+              }
             });
           }
         }
       }
+
+      setAllInvoiceTrips(collectedAllTrips);
 
       setSilo1InwardKg(Math.round(totalInwardS1));
       setSilo2InwardKg(Math.round(totalInwardS2));
@@ -242,6 +328,55 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     () => (isEmployee ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'),
     [isEmployee]
   );
+
+  const todayIso = getTodayLocalIso();
+  const todayStats = useMemo(() => {
+    const todayRows = allInvoiceTrips.filter((t) => t.date === todayIso);
+    const todaySiteRows = todayRows.filter((t) => t.siteName === activeSiteTitle);
+    const allVol = todayRows.reduce((s, t) => s + t.volumeM3, 0);
+    const siteVol = todaySiteRows.reduce((s, t) => s + t.volumeM3, 0);
+    return {
+      allCount: todayRows.length,
+      allVolumeM3: allVol,
+      siteCount: todaySiteRows.length,
+      siteVolumeM3: siteVol,
+    };
+  }, [allInvoiceTrips, todayIso, activeSiteTitle]);
+
+  const modalDayBreakdown = useMemo(() => {
+    const targetIso = normalizeDateIso(tripModalDate) || todayIso;
+    const rowsForDay = allInvoiceTrips.filter((t) => {
+      if (t.date !== targetIso) return false;
+      if (tripModalScope === 'ACTIVE_SITE' && t.siteName !== activeSiteTitle) return false;
+      return true;
+    });
+
+    const siteGroupMap = new Map<
+      string,
+      { siteName: string; siteLocation: string; trips: number; volumeM3: number }
+    >();
+
+    rowsForDay.forEach((r) => {
+      const grpKey = r.siteLocation ? `${r.siteName}__${r.siteLocation.toLowerCase()}` : r.siteName;
+      const prev = siteGroupMap.get(grpKey) || {
+        siteName: r.siteName,
+        siteLocation: r.siteLocation,
+        trips: 0,
+        volumeM3: 0,
+      };
+      prev.trips += 1;
+      prev.volumeM3 += r.volumeM3;
+      siteGroupMap.set(grpKey, prev);
+    });
+
+    return {
+      targetIso,
+      rows: rowsForDay,
+      totalTrips: rowsForDay.length,
+      totalVolumeM3: rowsForDay.reduce((s, r) => s + r.volumeM3, 0),
+      bySite: Array.from(siteGroupMap.values()).sort((a, b) => b.trips - a.trips),
+    };
+  }, [allInvoiceTrips, tripModalDate, tripModalScope, todayIso, activeSiteTitle]);
 
   return (
     <div className="dashboard-page space-y-6 font-sans text-slate-100 w-full max-w-full">
@@ -308,8 +443,12 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
 
         {/* Total TM Trips */}
         <div 
-          onClick={() => onNavigate('trips')}
+          onClick={() => {
+            setTripModalDate(getTodayLocalIso());
+            setIsTripsModalOpen(true);
+          }}
           className="bg-[#0b1322] border border-[#1b273d] hover:border-emerald-500/50 p-5 rounded-2xl shadow-xl cursor-pointer transition group"
+          title="Click to view today's and date-wise TM trips across all sites"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400 font-mono uppercase font-bold tracking-wider">
@@ -321,7 +460,10 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
             {totalTripsCount} Trips
           </div>
           <span className="text-[10px] text-slate-500 font-mono mt-1 block">
-            {tmTripsCount} TM Loads
+            {tmTripsCount} TM Loads • Active Site
+          </span>
+          <span className="text-[10px] text-cyan-400 font-mono font-bold mt-1 block">
+            Today ({formatDateDMY(todayIso)}): {todayStats.allCount} Trips All Sites ({todayStats.siteCount} This Site)
           </span>
         </div>
 
@@ -413,8 +555,19 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
             </div>
           </div>
 
-          <div className="flex items-center justify-between bg-[#070d1a] border border-[#1b273d] px-4 py-3 rounded-2xl text-xs font-mono">
-            <span className="text-slate-400">Billed Delivery Trips:</span>
+          <div
+            onClick={() => {
+              setTripModalDate(getTodayLocalIso());
+              setIsTripsModalOpen(true);
+            }}
+            className="flex items-center justify-between bg-[#070d1a] hover:bg-[#0e1728] border border-[#1b273d] px-4 py-3 rounded-2xl text-xs font-mono cursor-pointer transition"
+          >
+            <div>
+              <span className="text-slate-400 block">Billed Delivery Trips (Click for Today):</span>
+              <span className="text-[10px] text-cyan-400 font-bold">
+                Today All Sites: {todayStats.allCount} Trips ({todayStats.allVolumeM3.toFixed(2)} m³)
+              </span>
+            </div>
             <strong className="text-amber-400">{tmTripsCount} Loads Logged</strong>
           </div>
         </div>
@@ -482,6 +635,175 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           )}
         </div>
       </div>
+
+      {/* Daily TM Trips Modal (Triggered when clicking Total TM Trips card) */}
+      {isTripsModalOpen && (
+        <div
+          onClick={() => setIsTripsModalOpen(false)}
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 sm:p-6 font-sans"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl max-h-[90vh] flex flex-col"
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e293b]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <Truck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-white font-bold text-base">
+                    Daily TM Trips Done ({formatDateDMY(modalDayBreakdown.targetIso)})
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-mono">
+                    {modalDayBreakdown.totalTrips} Trip(s) • {modalDayBreakdown.totalVolumeM3.toFixed(2)} m³ Dispatched
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTripsModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1.5 rounded-xl bg-[#0b0f17] cursor-pointer transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto text-xs font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b0f17] border border-[#1e293b] p-3.5 rounded-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Calendar className="w-4 h-4 text-cyan-400" />
+                  <span className="text-slate-300 font-bold">Date:</span>
+                  <input
+                    type="date"
+                    value={modalDayBreakdown.targetIso}
+                    onChange={(e) => setTripModalDate(e.target.value)}
+                    className="bg-[#121824] border border-[#2a374a] rounded-xl px-3 py-1.5 text-white outline-none focus:border-cyan-500"
+                  />
+                  {modalDayBreakdown.targetIso !== todayIso && (
+                    <button
+                      type="button"
+                      onClick={() => setTripModalDate(todayIso)}
+                      className="px-2.5 py-1.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold cursor-pointer"
+                    >
+                      Today
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 bg-[#121824] border border-[#2a374a] p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setTripModalScope('ALL_SITES')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer transition ${
+                      tripModalScope === 'ALL_SITES'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    All Sites
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTripModalScope('ACTIVE_SITE')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer transition ${
+                      tripModalScope === 'ACTIVE_SITE'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {activeSiteTitle}
+                  </button>
+                </div>
+              </div>
+
+              {modalDayBreakdown.bySite.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {modalDayBreakdown.bySite.map((grp, idx) => (
+                    <div
+                      key={`${grp.siteName}-${grp.siteLocation}-${idx}`}
+                      className="px-3 py-2 rounded-xl bg-[#0b0f17] border border-emerald-500/30 flex items-center gap-2"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span className="text-white font-bold">
+                        {grp.siteName}
+                        {grp.siteLocation ? ` (${grp.siteLocation})` : ''}:
+                      </span>
+                      <span className="text-emerald-400 font-black">
+                        {grp.trips} Trip{grp.trips === 1 ? '' : 's'}
+                      </span>
+                      <span className="text-slate-400">({grp.volumeM3.toFixed(2)} m³)</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="border border-[#1e293b] rounded-2xl overflow-hidden bg-[#0b0f17]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#1e293b] text-[10px] uppercase text-slate-400 bg-[#070d1a]">
+                      <th className="py-2.5 px-4">#</th>
+                      <th className="py-2.5 px-4">Site / Location</th>
+                      <th className="py-2.5 px-4">Invoice #</th>
+                      <th className="py-2.5 px-4">Vehicle (TM)</th>
+                      <th className="py-2.5 px-4">Grade</th>
+                      <th className="py-2.5 px-4 text-right">Volume</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                    {modalDayBreakdown.rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500 font-sans">
+                          No TM trips logged on {formatDateDMY(modalDayBreakdown.targetIso)}.
+                        </td>
+                      </tr>
+                    ) : (
+                      modalDayBreakdown.rows.map((r, idx) => (
+                        <tr key={`${r.id}-${idx}`} className="hover:bg-[#121824]">
+                          <td className="py-2.5 px-4 text-slate-400">{idx + 1}</td>
+                          <td className="py-2.5 px-4">
+                            <span className="font-bold text-white">{r.siteName}</span>
+                            {r.siteLocation && (
+                              <span className="block text-[10px] text-cyan-300">{r.siteLocation}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-cyan-300 font-bold">{r.invoiceNo}</td>
+                          <td className="py-2.5 px-4 text-amber-300 font-bold">{r.vehicleNo}</td>
+                          <td className="py-2.5 px-4">{r.mixGrade}</td>
+                          <td className="py-2.5 px-4 text-right font-bold text-emerald-400">
+                            {r.volumeM3.toFixed(2)} m³
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#1e293b] bg-[#0b0f17] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTripsModalOpen(false);
+                  onNavigate('trips');
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-xs font-bold cursor-pointer transition flex items-center gap-1.5"
+              >
+                <span>Open Material Haulage Trips</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsTripsModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-[#121824] hover:bg-[#1a2232] border border-[#2a374a] text-slate-200 text-xs font-bold cursor-pointer transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
