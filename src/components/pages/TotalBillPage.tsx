@@ -33,6 +33,7 @@ interface LedgerItem {
   date: string;
   clientName: string;
   siteLocation?: string;
+  remark?: string;
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
@@ -390,9 +391,11 @@ export const TotalBillPage: React.FC = () => {
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
   const [tripData, setTripData] = useState({
     trip_date: new Date().toISOString().split('T')[0],
+    site_location: '',
     vehicle_number: '',
     pump_type: 'Boom Pump',
-    rent: 5000
+    rent: 5000,
+    remark: ''
   });
 
   // Payment Status Modal State
@@ -463,6 +466,7 @@ export const TotalBillPage: React.FC = () => {
               date: inv.date,
               clientName: inv.clientName || siteKey,
               siteLocation: invLoc,
+              remark: String(inv.remark || inv.remarks || '').trim(),
               mixGrade: inv.mixGrade || 'M25',
               volumeM3: Number(inv.volumeM3) || 0,
               grandTotal: total,
@@ -474,8 +478,6 @@ export const TotalBillPage: React.FC = () => {
           })
         : [];
 
-      setSiteLocationOptions(Array.from(locsSet).filter(Boolean));
-
       // 2. Haulage / Rental Trips (exclude owner-only brass haulage entries)
       const savedTrips = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
       const parsedTrips = savedTrips ? JSON.parse(savedTrips) : [];
@@ -485,6 +487,10 @@ export const TotalBillPage: React.FC = () => {
             .map((trip: any) => {
               const total = Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0;
               const pay = resolvePaymentState(total, paymentMap[trip.id]);
+              const tripLoc = String(
+                trip.siteLocation || trip.site_location || defaultSiteLoc || ''
+              ).trim();
+              if (tripLoc) locsSet.add(tripLoc);
               return {
                 id: trip.id,
                 type: 'HAULAGE',
@@ -492,7 +498,8 @@ export const TotalBillPage: React.FC = () => {
                 invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
                 date: trip.date || trip.tripDate,
                 clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
-                siteLocation: defaultSiteLoc,
+                siteLocation: tripLoc,
+                remark: String(trip.remark || trip.remarks || '').trim(),
                 mixGrade: 'Vehicle Rental & Haulage',
                 volumeM3: 0,
                 grandTotal: total,
@@ -503,6 +510,8 @@ export const TotalBillPage: React.FC = () => {
               };
             })
         : [];
+
+      setSiteLocationOptions(Array.from(locsSet).filter(Boolean));
 
       const mergedWithVoucher = applyVoucherPaymentsToLedger(
         sortByDateField([...invoiceLedger, ...haulageLedger], 'asc'),
@@ -680,11 +689,17 @@ export const TotalBillPage: React.FC = () => {
       return;
     }
     setEditingTripId(null);
+    const defaultLoc =
+      selectedLocationFilter !== 'ALL'
+        ? selectedLocationFilter
+        : siteLocationOptions[0] || '';
     setTripData({
       trip_date: new Date().toISOString().split('T')[0],
+      site_location: defaultLoc,
       vehicle_number: '',
       pump_type: 'Boom Pump',
-      rent: 5000
+      rent: 5000,
+      remark: ''
     });
     setIsModalOpen(true);
   };
@@ -699,9 +714,11 @@ export const TotalBillPage: React.FC = () => {
     setEditingTripId(trip.id);
     setTripData({
       trip_date: trip.date || trip.tripDate || new Date().toISOString().split('T')[0],
+      site_location: trip.siteLocation || trip.site_location || item.siteLocation || '',
       vehicle_number: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || '',
       pump_type: trip.pumpType || 'Boom Pump',
-      rent: Number(trip.totalAmount || trip.rentAmount || trip.rent || 5000)
+      rent: Number(trip.totalAmount || trip.rentAmount || trip.rent || 5000),
+      remark: trip.remark || trip.remarks || ''
     });
     setIsModalOpen(true);
   };
@@ -740,6 +757,8 @@ export const TotalBillPage: React.FC = () => {
 
     const totalAmount = tripData.rent;
     const selectedVehicleNo = tripData.vehicle_number || 'KA-28-EX-0000';
+    const cleanSiteLocation = String(tripData.site_location || '').trim();
+    const cleanRemark = String(tripData.remark || '').trim();
     const savedTrips = JSON.parse(localStorage.getItem(`concrete360_site_haulage_trips_${currentSiteKey}`) || '[]');
 
     let updatedTrips;
@@ -751,12 +770,15 @@ export const TotalBillPage: React.FC = () => {
             ...t,
             date: tripData.trip_date,
             tripDate: tripData.trip_date,
+            siteLocation: cleanSiteLocation,
+            site_location: cleanSiteLocation,
             vehicle: selectedVehicleNo,
             vehicleNumber: selectedVehicleNo,
             pumpType: tripData.pump_type,
             materialName: tripData.pump_type || 'Pump Rental',
             rentAmount: tripData.rent,
-            totalAmount: totalAmount
+            totalAmount: totalAmount,
+            remark: cleanRemark
           };
           return targetTrip;
         }
@@ -767,13 +789,16 @@ export const TotalBillPage: React.FC = () => {
         id: 'TRIP-' + Date.now(),
         date: tripData.trip_date,
         tripDate: tripData.trip_date,
+        siteLocation: cleanSiteLocation,
+        site_location: cleanSiteLocation,
         vehicle: selectedVehicleNo,
         vehicleNumber: selectedVehicleNo,
         rawMaterial: 'Pump Rental',
         materialName: tripData.pump_type || 'Pump Rental',
         pumpType: tripData.pump_type,
         rentAmount: tripData.rent,
-        totalAmount: totalAmount
+        totalAmount: totalAmount,
+        remark: cleanRemark
       };
       updatedTrips = [targetTrip, ...savedTrips];
     }
@@ -1057,10 +1082,10 @@ export const TotalBillPage: React.FC = () => {
             <thead>
               <tr>
                 <th style="width: 5%;">#</th>
-                <th style="width: 15%;">Date</th>
-                <th style="width: 20%;">Vehicle No</th>
-                <th style="width: 30%;">Client / Equipment</th>
-                <th style="width: 15%;">Volume</th>
+                <th style="width: 14%;">Date</th>
+                <th style="width: 18%;">Vehicle No</th>
+                <th style="width: 35%;">Client / Equipment & Remark</th>
+                <th style="width: 13%;">Volume</th>
                 <th style="width: 15%;" class="text-right">Amount (₹)</th>
               </tr>
             </thead>
@@ -1072,7 +1097,10 @@ export const TotalBillPage: React.FC = () => {
                   <td>${idx + 1}</td>
                   <td>${formatDateDDMMYYYY(item.date)}</td>
                   <td><strong>${item.vehicleNo}</strong></td>
-                  <td>${item.clientName}${item.siteLocation ? ` (${item.siteLocation})` : ''}</td>
+                  <td>
+                    ${item.clientName}${item.siteLocation ? ` (${item.siteLocation})` : ''}
+                    ${item.remark ? `<div style="font-size: 9px; color: #475569;">Remark: ${item.remark}</div>` : ''}
+                  </td>
                   <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
                   <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
                 </tr>
@@ -1320,6 +1348,11 @@ export const TotalBillPage: React.FC = () => {
                       {item.siteLocation && (
                         <div className="text-[11px] font-mono text-slate-400">
                           {item.siteLocation}
+                        </div>
+                      )}
+                      {item.remark && (
+                        <div className="text-[11px] text-amber-300/90 mt-0.5 italic">
+                          Remark: {item.remark}
                         </div>
                       )}
                     </td>
@@ -1653,6 +1686,40 @@ export const TotalBillPage: React.FC = () => {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Site / Location *</label>
+                  {siteLocationOptions.length > 0 ? (
+                    <select
+                      value={tripData.site_location}
+                      onChange={(e) => setTripData({ ...tripData, site_location: e.target.value })}
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-300 font-medium text-sm outline-none focus:border-cyan-500"
+                    >
+                      <option value="">Select Site / Location ({currentSiteKey})</option>
+                      {siteLocationOptions.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {loc}
+                        </option>
+                      ))}
+                      {tripData.site_location &&
+                        !siteLocationOptions.includes(tripData.site_location) && (
+                          <option value={tripData.site_location}>
+                            {tripData.site_location}
+                          </option>
+                        )}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder={`Enter Site / Location (${currentSiteKey})`}
+                      value={tripData.site_location}
+                      onChange={(e) => setTripData({ ...tripData, site_location: e.target.value })}
+                      className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-300 font-medium text-sm outline-none focus:border-cyan-500"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div>
                   <label className="block text-xs font-medium text-slate-400 mb-1.5">Pump Type *</label>
                   <select 
                     value={tripData.pump_type}
@@ -1664,9 +1731,7 @@ export const TotalBillPage: React.FC = () => {
                     <option value="Transit Mixer">Transit Mixer</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
                   <label className="block text-xs font-medium text-slate-400 mb-1.5">Vehicle Details *</label>
                   <select 
@@ -1692,6 +1757,17 @@ export const TotalBillPage: React.FC = () => {
                     className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1.5">Remark</label>
+                <textarea
+                  rows={2}
+                  placeholder="Write remark (e.g., slab pour bay, operator note, extra hours)..."
+                  value={tripData.remark}
+                  onChange={(e) => setTripData({ ...tripData, remark: e.target.value })}
+                  className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-slate-200 text-sm outline-none focus:border-cyan-500 resize-none"
+                />
               </div>
 
               <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-5 flex items-center justify-between font-mono">
