@@ -300,6 +300,10 @@ const buildRealisticDropRows = (
   const sand2Bias = randInt(-2, 2);
   const agg10Bias = randInt(-2, 2);
 
+  // Positive screw-conveyor pulse pool for Cement-1 & GGBS (0 to +3 kg)
+  const cementPulsePool = [0, 0, 1, 1, 2, 2, 3];
+  const ggbsPulsePool = [0, 0, 1, 1, 2];
+
   return drops.map((d, i) => {
     const scale = Math.max(0.25, d.batchQtyM3 / 0.75);
 
@@ -319,14 +323,14 @@ const buildRealisticDropRows = (
     const a10Delta = Math.round((randInt(-8, 9) + agg10Bias) * scale);
     const a10Act = a10Set > 0 ? Math.max(0, a10Set + a10Delta) : 0;
 
-    // Cement & GGBS batching cells are high-precision (±1 to ±3 kg)
+    // Cement & GGBS always pulse in + (0 to +3 kg per drop)
     const c1Set = Math.round(unitRecipe.silo1Kg * d.batchQtyM3);
-    const c1Delta = c1Set > 0 ? randInt(-2, 3) : 0;
-    const c1Act = c1Set > 0 ? Math.max(0, c1Set + c1Delta) : 0;
+    const c1Pulse = c1Set > 0 ? cementPulsePool[randInt(0, cementPulsePool.length - 1)] : 0;
+    const c1Act = c1Set > 0 ? c1Set + c1Pulse : 0;
 
     const c2Set = Math.round(unitRecipe.silo2Kg * d.batchQtyM3);
-    const c2Delta = c2Set > 0 ? randInt(-2, 2) : 0;
-    const c2Act = c2Set > 0 ? Math.max(0, c2Set + c2Delta) : 0;
+    const c2Pulse = c2Set > 0 ? ggbsPulsePool[randInt(0, ggbsPulsePool.length - 1)] : 0;
+    const c2Act = c2Set > 0 ? c2Set + c2Pulse : 0;
 
     // Water flow-meter variation (±3 L) & operator water trim (ADJ.)
     const wSet = Math.round(unitRecipe.waterLtr * d.batchQtyM3);
@@ -1094,7 +1098,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         const vehicleNo = inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087';
         const batchDate = inv.date || new Date().toISOString().split('T')[0];
 
-        // Generate per-report realistic load-cell values so every report has authentic plant variations
+        // Generate per-report realistic load-cell values with positive cement pulse variations
         const reportSeed = `${siteKey}|${sourceId}|${invoiceNo}|${indentNo}|${batchDate}|${vehicleNo}|${totalLoadVol}|${gradeKey}`;
         const realisticRows = buildRealisticDropRows(reportSeed, drops, unitRecipe);
 
