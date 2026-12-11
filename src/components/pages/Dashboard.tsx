@@ -98,6 +98,66 @@ const checkIsEmployeeRole = (): boolean => {
   return false;
 };
 
+const resolveInvoiceBinderKg = (
+  inv: any,
+  customMixesGgbs: Record<string, any>,
+  customMixesOpc: Record<string, any>
+): { cementKg: number; ggbsKg: number } => {
+  const vol = Number(inv?.volumeM3) || 0;
+  if (vol <= 0) return { cementKg: 0, ggbsKg: 0 };
+
+  // 1. If the invoice explicitly saved total or per-m3 cement / GGBS weights, use them directly
+  if (inv?.cementTotalKg !== undefined || inv?.ggbsTotalKg !== undefined) {
+    return {
+      cementKg: Number(inv.cementTotalKg) || 0,
+      ggbsKg: Number(inv.ggbsTotalKg) || 0
+    };
+  }
+  if (inv?.cementKg !== undefined && inv?.ggbsKg !== undefined) {
+    const c = Number(inv.cementKg) || 0;
+    const g = Number(inv.ggbsKg) || 0;
+    // Detect whether stored values are per-m3 (< 700 kg) or already multiplied by volume
+    if (vol > 1.5 && c > 700) {
+      return { cementKg: c, ggbsKg: g };
+    }
+    return { cementKg: vol * c, ggbsKg: vol * g };
+  }
+
+  // 2. Resolve from mix grade & site mix designs (supporting both GGBS blend and pure OPC mixes)
+  const rawGrade = String(inv?.mixGrade || 'M25').toUpperCase();
+  const gradeMatch = rawGrade.match(/M\d{2}/);
+  const gradeKey = gradeMatch ? gradeMatch[0] : rawGrade.substring(0, 3);
+  const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
+
+  const isPureOpc =
+    rawGrade.includes('OPC') && !rawGrade.includes('GGBS') ||
+    inv?.useGgbs === false ||
+    inv?.ggbsEnabled === false ||
+    String(inv?.blendType || '').toUpperCase() === 'OPC';
+
+  if (isPureOpc) {
+    const opcMix = customMixesOpc[gradeKey];
+    const opcPerM3 = opcMix
+      ? Number(opcMix.cementKg)
+      : Number(qaFallback.cementKg) + Number(qaFallback.mineralAdmixtureKg || 0);
+    return {
+      cementKg: vol * opcPerM3,
+      ggbsKg: 0
+    };
+  }
+
+  const customMix = customMixesGgbs[gradeKey];
+  const cementPerM3 = customMix ? Number(customMix.cementKg) : Number(qaFallback.cementKg);
+  const ggbsPerM3 = customMix
+    ? Number(customMix.mineralAdmixtureKg ?? customMix.ggbsKg ?? 0)
+    : Number(qaFallback.mineralAdmixtureKg || 0);
+
+  return {
+    cementKg: vol * cementPerM3,
+    ggbsKg: vol * ggbsPerM3
+  };
+};
+
 export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const getActiveSiteKey = () => {
     try {
@@ -199,15 +259,17 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       }
 
       // 4. Calculate Plant-Wide Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Remaining Stock
+      // Match SiloStockPage logic across ALL site invoice ledgers with deduplication
       const inwardEntries = JSON.parse(localStorage.getItem('concrete360_silo_inward_entries') || '[]');
       let totalInwardS1 = 0;
       let totalInwardS2 = 0;
 
       if (Array.isArray(inwardEntries)) {
         inwardEntries.forEach((entry: any) => {
-          if (entry.silo === 'SILO_1_CEMENT') {
+          const siloType = String(entry.silo || '').toUpperCase();
+          if (siloType === 'SILO_1_CEMENT' || siloType.includes('SILO_1') || siloType.includes('OPC')) {
             totalInwardS1 += Number(entry.quantityKg) || 0;
-          } else if (entry.silo === 'SILO_2_GGBS') {
+          } else if (siloType === 'SILO_2_GGBS' || siloType.includes('SILO_2') || siloType.includes('GGBS')) {
             totalInwardS2 += Number(entry.quantityKg) || 0;
           }
         });
@@ -216,64 +278,73 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       let totalUsedS1 = 0;
       let totalUsedS2 = 0;
       const collectedAllTrips: DailyTripRow[] = [];
-      const seenTripKeys = new Set<string>();
+      const seenInvoiceKeys = new Set<string>();
 
-      // Build registered site whitelist when available so deleted/orphan keys aren't double-counted
-      const registeredSites = new Set<string>();
-      try {
-        const regRaw =
-          localStorage.getItem('concrete360_ongoing_sites') ||
-          localStorage.getItem('concrete360_sites');
-        if (regRaw) {
-          const regArr = JSON.parse(regRaw);
-          if (Array.isArray(regArr)) {
-            regArr.forEach((rs: any) => {
-              const cleanRs = extractCleanSiteName(rs?.name || rs?.siteName || rs?.id);
-              if (cleanRs && cleanRs !== 'DIRECT_PARTY') registeredSites.add(cleanRs);
-            });
-          }
-        }
-      } catch {}
-
+      // Collect and sort invoice storage keys so canonical keys are processed consistently
+      const invoiceStorageKeys: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (key && key.startsWith('concrete360_site_invoices_')) {
-          const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
-          if (registeredSites.size > 0 && !registeredSites.has(sKey)) continue;
-          const invList = JSON.parse(localStorage.getItem(key) || '[]');
-          const customMixes = JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}');
+          invoiceStorageKeys.push(key);
+        }
+      }
+      invoiceStorageKeys.sort();
 
-          if (Array.isArray(invList)) {
-            invList.forEach((inv: any, idx: number) => {
-              const vol = Number(inv.volumeM3) || 0;
-              const gradeKey = String(inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
-              const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
-              const customMix = customMixes[gradeKey];
+      for (const key of invoiceStorageKeys) {
+        const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
+        if (!sKey || sKey === 'DIRECT_PARTY') continue;
 
-              const cementPerM3 = customMix ? Number(customMix.cementKg) : qaFallback.cementKg;
-              const ggbsPerM3 = customMix ? Number(customMix.mineralAdmixtureKg) : qaFallback.mineralAdmixtureKg;
+        let invList: any[] = [];
+        let customMixesGgbs: Record<string, any> = {};
+        let customMixesOpc: Record<string, any> = {};
+        try {
+          invList = JSON.parse(localStorage.getItem(key) || '[]');
+        } catch {}
+        try {
+          customMixesGgbs = JSON.parse(
+            localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) ||
+            localStorage.getItem('concrete360_mixes_GGBS') ||
+            '{}'
+          );
+        } catch {}
+        try {
+          customMixesOpc = JSON.parse(
+            localStorage.getItem(`concrete360_mixes_${sKey}_OPC`) ||
+            localStorage.getItem('concrete360_mixes_OPC') ||
+            '{}'
+          );
+        } catch {}
 
-              totalUsedS1 += vol * cementPerM3;
-              totalUsedS2 += vol * ggbsPerM3;
+        if (Array.isArray(invList)) {
+          invList.forEach((inv: any, idx: number) => {
+            const vol = Number(inv.volumeM3) || 0;
+            const normDate = normalizeDateIso(inv.date || inv.tripDate);
+            const dedupKey =
+              String(inv.id || '').trim() ||
+              `${sKey}|${String(inv.invoiceNo || idx).trim()}|${normDate}|${vol}`;
 
-              const dedupTripKey =
-                String(inv.id || '').trim() ||
-                `${sKey}|${String(inv.invoiceNo || idx)}|${normalizeDateIso(inv.date)}|${vol}`;
-              if (!seenTripKeys.has(dedupTripKey)) {
-                seenTripKeys.add(dedupTripKey);
-                collectedAllTrips.push({
-                  id: String(inv.id || dedupTripKey),
-                  siteName: sKey,
-                  siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
-                  date: normalizeDateIso(inv.date || inv.tripDate),
-                  invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
-                  vehicleNo: String(inv.vehicleNo || 'N/A'),
-                  mixGrade: String(inv.mixGrade || 'M25'),
-                  volumeM3: vol,
-                });
-              }
+            if (seenInvoiceKeys.has(dedupKey)) return;
+            seenInvoiceKeys.add(dedupKey);
+
+            const { cementKg, ggbsKg } = resolveInvoiceBinderKg(
+              inv,
+              customMixesGgbs,
+              customMixesOpc
+            );
+            totalUsedS1 += cementKg;
+            totalUsedS2 += ggbsKg;
+
+            collectedAllTrips.push({
+              id: String(inv.id || dedupKey),
+              siteName: sKey,
+              siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
+              date: normDate,
+              invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
+              vehicleNo: String(inv.vehicleNo || 'N/A'),
+              mixGrade: String(inv.mixGrade || 'M25'),
+              volumeM3: vol,
             });
-          }
+          });
         }
       }
 
