@@ -555,7 +555,7 @@ const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr
   const startDate = parseTime12HrToDate(startStr, baseDateStr);
   if (!startDate) return '';
   const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
-  const durationMs = safeVol * 3.5 * 60 * 1000;
+  const durationMs = safeVol * 2.5 * 60 * 1000;
   return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
 };
 
@@ -2424,7 +2424,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                               className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
                             />
                             <div
-                              title="Auto-calculated (+3.5 min per m³)"
+                              title="Auto-calculated (+2.5 min per m³)"
                               className="w-full px-2 py-1 bg-[#0b1322] border border-[#1b273d] rounded-lg text-[10px] text-emerald-300 font-bold"
                             >
                               {b.endTime}
@@ -2559,16 +2559,16 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
       {/* MODAL: CREATE OR EDIT BATCH REPORT */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-2xl p-6 sm:p-7 shadow-2xl relative font-mono space-y-4 max-h-[94vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-[#1b273d]">
-              <div className="flex items-center gap-2.5">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-7 sm:p-9 shadow-2xl relative font-mono space-y-6 max-h-[95vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-[#1b273d]">
+              <div className="flex items-center gap-3">
                 {editingBatch ? (
-                  <Pencil className="w-5 h-5 text-cyan-400" />
+                  <Pencil className="w-6 h-6 text-cyan-400" />
                 ) : (
-                  <Plus className="w-5 h-5 text-emerald-400" />
+                  <Plus className="w-6 h-6 text-emerald-400" />
                 )}
-                <h4 className="text-base font-bold text-white uppercase font-sans">
+                <h4 className="text-lg sm:text-xl font-bold text-white uppercase font-sans">
                   {editingBatch ? 'Edit Batch Report' : 'Create Batch Report'} ({newSiteName || currentSite})
                 </h4>
               </div>
@@ -2578,20 +2578,20 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   setEditingBatch(null);
                   setIsCreateModalOpen(false);
                 }}
-                className="text-slate-400 hover:text-white p-1.5 rounded-lg bg-[#121c2d] cursor-pointer"
+                className="text-slate-400 hover:text-white p-2 rounded-xl bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateBatchReport} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <form onSubmit={handleCreateBatchReport} className="space-y-5 text-sm">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Site Name (Ongoing Site)</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Site Name (Ongoing Site)</label>
                   <select
                     value={newSiteName}
                     onChange={(e) => handleSelectOngoingSite(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-emerald-300 font-bold text-sm outline-none focus:border-emerald-500"
                   >
                     {ongoingSites.map(s => (
                       <option key={s.name} value={s.name}>{s.name}</option>
@@ -2599,25 +2599,25 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Client Name</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Client Name</label>
                   <input
                     type="text"
                     required
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="text-cyan-300 flex items-center gap-1.5 mb-1 font-bold uppercase text-[10px]">
-                    <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                <div className="md:col-span-2">
+                  <label className="text-cyan-300 flex items-center gap-1.5 mb-1.5 font-bold uppercase text-xs">
+                    <MapPin className="w-4 h-4 text-cyan-400" />
                     <span>Site Location / Campus</span>
                   </label>
                   <select
                     value={newSiteLocation}
                     onChange={(e) => setNewSiteLocation(e.target.value)}
                     aria-label="Select site location"
-                    className="w-full bg-[#070d1a] border border-cyan-500/40 rounded-xl px-3.5 py-2.5 text-cyan-200 font-bold outline-none focus:border-emerald-500 cursor-pointer"
+                    className="w-full bg-[#070d1a] border border-cyan-500/40 rounded-2xl px-4 py-3 text-cyan-200 font-bold text-sm outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     {modalLocationOptions.length === 0 ? (
                       <option value="">Default Site Location</option>
@@ -2631,11 +2631,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No. (TM)</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Transit Mixer No. (TM)</label>
                   <select
                     value={newVehicleNo}
                     onChange={(e) => handleSelectTmVehicle(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-amber-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-amber-300 font-bold text-sm outline-none focus:border-emerald-500"
                   >
                     {tmFleet.length === 0 ? (
                       <option value="">No TM found in Transit Mixer</option>
@@ -2649,7 +2649,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">TM Load Qty (m³)</label>
                   <input
                     type="number"
                     step="0.25"
@@ -2657,11 +2657,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newVolumeM3}
                     onChange={(e) => handleVolumeModalChange(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white font-bold text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Order Quantity (m³)</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Total Order Quantity (m³)</label>
                   <input
                     type="number"
                     step="any"
@@ -2670,22 +2670,22 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     value={newTotalOrderQtyM3}
                     onChange={(e) => setNewTotalOrderQtyM3(e.target.value)}
                     placeholder="e.g. 50"
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-cyan-300 font-bold text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Created (m³)</label>
-                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Total Created (m³)</label>
+                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 flex items-center justify-between text-sm">
                     <span className="text-emerald-300 font-bold">{modalCumulativeAfterLoadM3} m³</span>
-                    <span className="text-[10px] text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
+                    <span className="text-xs text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
                   </div>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Recipe / Grade</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Recipe / Grade</label>
                   <select
                     value={newMixGrade}
                     onChange={(e) => setNewMixGrade(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-cyan-300 font-bold text-sm outline-none focus:border-emerald-500"
                   >
                     {Object.keys(ownMixDesigns).map(g => (
                       <option key={g} value={g}>{g}</option>
@@ -2693,80 +2693,80 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Slump (mm)</label>
                   <input
                     type="number"
                     value={newSlumpMm}
                     onChange={(e) => setNewSlumpMm(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Order / Invoice No.</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Order / Invoice No.</label>
                   <input
                     type="text"
                     required
                     value={newInvoiceNo}
                     onChange={(e) => setNewInvoiceNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Indent No.</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Indent No.</label>
                   <input
                     type="text"
                     value={newIndentNo}
                     onChange={(e) => setNewIndentNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-emerald-300 text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Date</label>
+                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Date</label>
                   <input
                     type="date"
                     required
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
+                    <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Start Time</label>
                     <input
                       type="text"
                       value={newStartTime}
                       onChange={(e) => handleStartTimeModalChange(e.target.value)}
                       placeholder="e.g. 11:40:49 AM"
-                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-cyan-200 outline-none focus:border-emerald-500"
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-3.5 py-3 text-cyan-200 text-sm outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+3.5m/m³)</label>
+                    <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">End Time (+2.5m/m³)</label>
                     <input
                       type="text"
                       readOnly
                       value={newEndTime}
-                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-emerald-300 font-bold outline-none cursor-not-allowed"
+                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-2xl px-3.5 py-3 text-emerald-300 font-bold text-sm outline-none cursor-not-allowed"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
+              <div className="flex justify-end gap-3 pt-4 border-t border-[#1b273d]">
                 <button
                   type="button"
                   onClick={() => {
                     setEditingBatch(null);
                     setIsCreateModalOpen(false);
                   }}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
+                  className="px-5 py-3 rounded-2xl text-sm font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-1.5"
+                  className="px-6 py-3 rounded-2xl text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2"
                 >
                   <Check className="w-4 h-4" />
                   <span>{editingBatch ? 'Update Batch Report' : 'Save Batch Report'}</span>
