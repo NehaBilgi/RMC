@@ -904,6 +904,7 @@ export const TotalBillPage: React.FC = () => {
 
     let compProfile: Record<string, any> = {
       name: 'BILGI BUILDCON RMC',
+      unitName: 'Unit of M/S MOHAMMED JAFAR BASHEER AHMED BILGI',
       gstin: '29ABWFM2721J1ZA',
       address: 'SY NO 118/13 AINAPUR GRAM BURNAPUR ROAD, VIJAYAPURA-586104',
       division: 'Commercial Ready-Mix Concrete Batching & Supply Division',
@@ -934,6 +935,10 @@ export const TotalBillPage: React.FC = () => {
       compProfile = {
         ...compProfile,
         ...parsedP,
+        unitName:
+          parsedP.unitName ||
+          parsedP.unit_name ||
+          compProfile.unitName,
         phonePrimary:
           parsedP.phonePrimary ||
           parsedP.phone_primary ||
@@ -1021,6 +1026,7 @@ export const TotalBillPage: React.FC = () => {
             body { font-family: Helvetica, Arial, sans-serif; padding: 15px; color: #111; font-size: 11px; line-height: 1.4; margin: 0; }
             .top-header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 8px; }
             .brand h1 { font-size: 20px; font-weight: 900; color: #0f172a; margin: 0; }
+            .unit-subtitle { font-size: 11px; font-weight: 600; color: #334155; margin: 2px 0 3px 0; }
             .brand p { font-size: 9px; color: #475569; margin: 3px 0 0 0; }
             .doc-badge {
               display: inline-block;
@@ -1055,7 +1061,9 @@ export const TotalBillPage: React.FC = () => {
           <div class="top-header">
             <div class="brand">
               <h1>${compProfile.name}</h1>
-              ${isNonGstReport ? `<div class="doc-badge">ESTIMATED</div>` : ''}
+              ${isGstBill
+                ? `<div class="unit-subtitle">${compProfile.unitName}</div>`
+                : `<div class="doc-badge">ESTIMATED</div>`}
               <p>${compProfile.division}<br/>
               Corporate Office: ${compProfile.address}${headerGstinAndContact ? `<br/>${headerGstinAndContact}` : ''}</p>
             </div>
