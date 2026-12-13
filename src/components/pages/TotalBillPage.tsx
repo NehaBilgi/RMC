@@ -34,6 +34,7 @@ interface LedgerItem {
   clientName: string;
   siteLocation?: string;
   remark?: string;
+  extraCementAmount?: number;
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
@@ -395,6 +396,7 @@ export const TotalBillPage: React.FC = () => {
     vehicle_number: '',
     pump_type: 'Boom Pump',
     rent: 5000,
+    extra_cement_amount: 0,
     remark: ''
   });
 
@@ -485,7 +487,9 @@ export const TotalBillPage: React.FC = () => {
         ? parsedTrips
             .filter((trip: any) => !isOwnerBrassOnlyTrip(trip))
             .map((trip: any) => {
-              const total = Number(trip.totalAmount || trip.rentAmount || trip.rent) || 0;
+              const rentVal = Number(trip.rentAmount ?? trip.rent) || 0;
+              const extraCementVal = Number(trip.extraCementAmount ?? trip.extra_cement_amount) || 0;
+              const total = Number(trip.totalAmount) || (rentVal + extraCementVal);
               const pay = resolvePaymentState(total, paymentMap[trip.id]);
               const tripLoc = String(
                 trip.siteLocation || trip.site_location || defaultSiteLoc || ''
@@ -500,7 +504,8 @@ export const TotalBillPage: React.FC = () => {
                 clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
                 siteLocation: tripLoc,
                 remark: String(trip.remark || trip.remarks || '').trim(),
-                mixGrade: 'Vehicle Rental & Haulage',
+                extraCementAmount: extraCementVal,
+                mixGrade: extraCementVal > 0 ? 'Rental & Extra Cement' : 'Vehicle Rental & Haulage',
                 volumeM3: 0,
                 grandTotal: total,
                 paidAmount: pay.paidAmount,
@@ -699,6 +704,7 @@ export const TotalBillPage: React.FC = () => {
       vehicle_number: '',
       pump_type: 'Boom Pump',
       rent: 5000,
+      extra_cement_amount: 0,
       remark: ''
     });
     setIsModalOpen(true);
@@ -711,13 +717,16 @@ export const TotalBillPage: React.FC = () => {
     }
     if (item.type !== 'HAULAGE' || !item.originalData) return;
     const trip = item.originalData;
+    const extraCementVal = Number(trip.extraCementAmount ?? trip.extra_cement_amount ?? item.extraCementAmount) || 0;
+    const rentVal = Number(trip.rentAmount ?? trip.rent) || Math.max(0, (Number(trip.totalAmount) || 5000) - extraCementVal);
     setEditingTripId(trip.id);
     setTripData({
       trip_date: trip.date || trip.tripDate || new Date().toISOString().split('T')[0],
       site_location: trip.siteLocation || trip.site_location || item.siteLocation || '',
       vehicle_number: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || '',
       pump_type: trip.pumpType || 'Boom Pump',
-      rent: Number(trip.totalAmount || trip.rentAmount || trip.rent || 5000),
+      rent: rentVal,
+      extra_cement_amount: extraCementVal,
       remark: trip.remark || trip.remarks || ''
     });
     setIsModalOpen(true);
@@ -748,6 +757,9 @@ export const TotalBillPage: React.FC = () => {
     } catch {}
   };
 
+  const modalTotalDayAmount =
+    (Number(tripData.rent) || 0) + (Number(tripData.extra_cement_amount) || 0);
+
   const handleSaveTripRecord = async () => {
     if (!canCreate) return;
     if (editingTripId && !canEditOrDelete) {
@@ -755,7 +767,9 @@ export const TotalBillPage: React.FC = () => {
       return;
     }
 
-    const totalAmount = tripData.rent;
+    const rentAmt = Math.max(0, Number(tripData.rent) || 0);
+    const extraCementAmt = Math.max(0, Number(tripData.extra_cement_amount) || 0);
+    const totalAmount = rentAmt + extraCementAmt;
     const selectedVehicleNo = tripData.vehicle_number || 'KA-28-EX-0000';
     const cleanSiteLocation = String(tripData.site_location || '').trim();
     const cleanRemark = String(tripData.remark || '').trim();
@@ -776,7 +790,9 @@ export const TotalBillPage: React.FC = () => {
             vehicleNumber: selectedVehicleNo,
             pumpType: tripData.pump_type,
             materialName: tripData.pump_type || 'Pump Rental',
-            rentAmount: tripData.rent,
+            rentAmount: rentAmt,
+            extraCementAmount: extraCementAmt,
+            extra_cement_amount: extraCementAmt,
             totalAmount: totalAmount,
             remark: cleanRemark
           };
@@ -796,7 +812,9 @@ export const TotalBillPage: React.FC = () => {
         rawMaterial: 'Pump Rental',
         materialName: tripData.pump_type || 'Pump Rental',
         pumpType: tripData.pump_type,
-        rentAmount: tripData.rent,
+        rentAmount: rentAmt,
+        extraCementAmount: extraCementAmt,
+        extra_cement_amount: extraCementAmt,
         totalAmount: totalAmount,
         remark: cleanRemark
       };
@@ -817,7 +835,7 @@ export const TotalBillPage: React.FC = () => {
         purchased_from: 'RENTAL FLEET',
         day_trips: 1,
         brass_per_trip: 0,
-        rate_per_brass: targetTrip.rentAmount,
+        rate_per_brass: targetTrip.totalAmount,
         total_amount: targetTrip.totalAmount,
         raw_data: targetTrip,
         updated_at: new Date().toISOString()
@@ -1107,6 +1125,7 @@ export const TotalBillPage: React.FC = () => {
                   <td><strong>${item.vehicleNo}</strong></td>
                   <td>
                     ${item.clientName}${item.siteLocation ? ` (${item.siteLocation})` : ''}
+                    ${item.extraCementAmount ? `<div style="font-size: 9px; color: #0f172a;">Extra Cement Amount: <strong>₹${item.extraCementAmount.toLocaleString('en-IN')}</strong></div>` : ''}
                     ${item.remark ? `<div style="font-size: 9px; color: #475569;">Remark: ${item.remark}</div>` : ''}
                   </td>
                   <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
@@ -1356,6 +1375,11 @@ export const TotalBillPage: React.FC = () => {
                       {item.siteLocation && (
                         <div className="text-[11px] font-mono text-slate-400">
                           {item.siteLocation}
+                        </div>
+                      )}
+                      {Boolean(item.extraCementAmount && item.extraCementAmount > 0) && (
+                        <div className="text-[11px] font-mono text-emerald-300 mt-0.5">
+                          Extra Cement: ₹{item.extraCementAmount?.toLocaleString('en-IN')}
                         </div>
                       )}
                       {item.remark && (
@@ -1726,7 +1750,7 @@ export const TotalBillPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
                   <label className="block text-xs font-medium text-slate-400 mb-1.5">Pump Type *</label>
                   <select 
@@ -1755,14 +1779,29 @@ export const TotalBillPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
                   <label className="block text-xs font-medium text-slate-400 mb-1.5">Rent (₹) *</label>
                   <input 
                     type="number"
+                    min={0}
                     value={tripData.rent}
                     onChange={(e) => setTripData({...tripData, rent: Number(e.target.value)})}
                     className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Extra Cement Amount (₹)</label>
+                  <input 
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={tripData.extra_cement_amount}
+                    onChange={(e) => setTripData({...tripData, extra_cement_amount: Number(e.target.value)})}
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-emerald-400 font-medium text-sm outline-none focus:border-cyan-500"
                   />
                 </div>
               </div>
@@ -1771,7 +1810,7 @@ export const TotalBillPage: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-400 mb-1.5">Remark</label>
                 <textarea
                   rows={2}
-                  placeholder="Write remark (e.g., slab pour bay, operator note, extra hours)..."
+                  placeholder="Write remark (e.g., slab pour bay, extra cement bags, operator note)..."
                   value={tripData.remark}
                   onChange={(e) => setTripData({ ...tripData, remark: e.target.value })}
                   className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-slate-200 text-sm outline-none focus:border-cyan-500 resize-none"
@@ -1781,10 +1820,12 @@ export const TotalBillPage: React.FC = () => {
               <div className="bg-[#0b1322] border border-[#1e293b] rounded-xl p-5 flex items-center justify-between font-mono">
                 <div>
                   <span className="text-xs sm:text-sm text-slate-400 block font-medium">Total Day Amount:</span>
-                  <span className="text-xs text-slate-500">(Auto-linked from selected vehicle record)</span>
+                  <span className="text-xs text-slate-500">
+                    Rent ₹{(Number(tripData.rent) || 0).toLocaleString('en-IN')} + Extra Cement ₹{(Number(tripData.extra_cement_amount) || 0).toLocaleString('en-IN')}
+                  </span>
                 </div>
                 <div className="text-amber-400 font-bold text-xl">
-                  ₹{tripData.rent.toLocaleString('en-IN')}
+                  ₹{modalTotalDayAmount.toLocaleString('en-IN')}
                 </div>
               </div>
             </div>
