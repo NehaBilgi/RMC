@@ -35,6 +35,7 @@ interface LedgerItem {
   siteLocation?: string;
   remark?: string;
   extraCementAmount?: number;
+  isExtraCementOnly?: boolean;
   mixGrade: string;
   volumeM3: number;
   grandTotal: number;
@@ -395,7 +396,7 @@ export const TotalBillPage: React.FC = () => {
     site_location: '',
     vehicle_number: '',
     pump_type: 'Boom Pump',
-    rent: 5000,
+    rent: 0,
     extra_cement_amount: 0,
     remark: ''
   });
@@ -480,7 +481,7 @@ export const TotalBillPage: React.FC = () => {
           })
         : [];
 
-      // 2. Haulage / Rental Trips (exclude owner-only brass haulage entries)
+      // 2. Haulage / Rental / Extra Cement Entries (exclude owner-only brass haulage entries)
       const savedTrips = localStorage.getItem(`concrete360_site_haulage_trips_${siteKey}`);
       const parsedTrips = savedTrips ? JSON.parse(savedTrips) : [];
       const haulageLedger: LedgerItem[] = Array.isArray(parsedTrips)
@@ -495,17 +496,44 @@ export const TotalBillPage: React.FC = () => {
                 trip.siteLocation || trip.site_location || defaultSiteLoc || ''
               ).trim();
               if (tripLoc) locsSet.add(tripLoc);
+
+              const rawVeh = String(
+                trip.vehicle || trip.vehicle_number || trip.vehicleNumber || ''
+              ).trim();
+              const isPlaceholderVeh =
+                !rawVeh ||
+                rawVeh === 'KA-28-EX-0000' ||
+                rawVeh === 'EXTRA-CEMENT' ||
+                rawVeh === '—';
+              const isExtraCementOnly =
+                Boolean(trip.isExtraCementOnly) ||
+                trip.pumpType === 'Extra Cement' ||
+                (extraCementVal > 0 && rentVal === 0 && isPlaceholderVeh);
+
+              const displayVehicle = isExtraCementOnly
+                ? '—'
+                : isPlaceholderVeh
+                  ? 'PUMP'
+                  : rawVeh;
+
               return {
                 id: trip.id,
                 type: 'HAULAGE',
-                vehicleNo: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP',
-                invoiceNo: `RENT-${trip.vehicle || trip.vehicle_number || trip.vehicleNumber || 'PUMP'}`,
+                vehicleNo: displayVehicle,
+                invoiceNo: isExtraCementOnly ? 'EXTRA-CEMENT' : `RENT-${displayVehicle}`,
                 date: trip.date || trip.tripDate,
-                clientName: `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
+                clientName: isExtraCementOnly
+                  ? 'Extra Cement'
+                  : `${trip.pumpType || trip.rawMaterial || 'Pump'}`,
                 siteLocation: tripLoc,
                 remark: String(trip.remark || trip.remarks || '').trim(),
                 extraCementAmount: extraCementVal,
-                mixGrade: extraCementVal > 0 ? 'Rental & Extra Cement' : 'Vehicle Rental & Haulage',
+                isExtraCementOnly,
+                mixGrade: isExtraCementOnly
+                  ? 'Extra Cement'
+                  : extraCementVal > 0
+                    ? 'Rental & Extra Cement'
+                    : 'Vehicle Rental & Haulage',
                 volumeM3: 0,
                 grandTotal: total,
                 paidAmount: pay.paidAmount,
@@ -703,7 +731,7 @@ export const TotalBillPage: React.FC = () => {
       site_location: defaultLoc,
       vehicle_number: '',
       pump_type: 'Boom Pump',
-      rent: 5000,
+      rent: 0,
       extra_cement_amount: 0,
       remark: ''
     });
@@ -718,13 +746,15 @@ export const TotalBillPage: React.FC = () => {
     if (item.type !== 'HAULAGE' || !item.originalData) return;
     const trip = item.originalData;
     const extraCementVal = Number(trip.extraCementAmount ?? trip.extra_cement_amount ?? item.extraCementAmount) || 0;
-    const rentVal = Number(trip.rentAmount ?? trip.rent) || Math.max(0, (Number(trip.totalAmount) || 5000) - extraCementVal);
+    const rentVal = Number(trip.rentAmount ?? trip.rent) || 0;
+    const rawVeh = String(trip.vehicle || trip.vehicle_number || trip.vehicleNumber || '').trim();
+    const cleanVeh = rawVeh === 'KA-28-EX-0000' || rawVeh === 'EXTRA-CEMENT' || rawVeh === '—' ? '' : rawVeh;
     setEditingTripId(trip.id);
     setTripData({
       trip_date: trip.date || trip.tripDate || new Date().toISOString().split('T')[0],
       site_location: trip.siteLocation || trip.site_location || item.siteLocation || '',
-      vehicle_number: trip.vehicle || trip.vehicle_number || trip.vehicleNumber || '',
-      pump_type: trip.pumpType || 'Boom Pump',
+      vehicle_number: cleanVeh,
+      pump_type: item.isExtraCementOnly ? 'Extra Cement' : (trip.pumpType || 'Boom Pump'),
       rent: rentVal,
       extra_cement_amount: extraCementVal,
       remark: trip.remark || trip.remarks || ''
@@ -738,7 +768,10 @@ export const TotalBillPage: React.FC = () => {
       return;
     }
     if (item.type !== 'HAULAGE') return;
-    if (!window.confirm(`Are you sure you want to delete rental record for vehicle ${item.vehicleNo}?`)) return;
+    const confirmLabel = item.isExtraCementOnly
+      ? 'Extra Cement entry'
+      : `rental record for vehicle ${item.vehicleNo}`;
+    if (!window.confirm(`Are you sure you want to delete ${confirmLabel}?`)) return;
 
     try {
       const targetId = item.id || item.originalData?.id;
@@ -767,10 +800,19 @@ export const TotalBillPage: React.FC = () => {
       return;
     }
 
-    const rentAmt = Math.max(0, Number(tripData.rent) || 0);
     const extraCementAmt = Math.max(0, Number(tripData.extra_cement_amount) || 0);
+    const enteredVeh = String(tripData.vehicle_number || '').trim();
+    const isExtraCementOnly =
+      tripData.pump_type === 'Extra Cement' || (!enteredVeh && extraCementAmt > 0);
+    const rentAmt = isExtraCementOnly ? 0 : Math.max(0, Number(tripData.rent) || 0);
     const totalAmount = rentAmt + extraCementAmt;
-    const selectedVehicleNo = tripData.vehicle_number || 'KA-28-EX-0000';
+
+    if (totalAmount <= 0) {
+      alert('Please enter Extra Cement Amount or Rent amount.');
+      return;
+    }
+
+    const selectedVehicleNo = isExtraCementOnly ? '' : enteredVeh;
     const cleanSiteLocation = String(tripData.site_location || '').trim();
     const cleanRemark = String(tripData.remark || '').trim();
     const savedTrips = JSON.parse(localStorage.getItem(`concrete360_site_haulage_trips_${currentSiteKey}`) || '[]');
@@ -788,8 +830,9 @@ export const TotalBillPage: React.FC = () => {
             site_location: cleanSiteLocation,
             vehicle: selectedVehicleNo,
             vehicleNumber: selectedVehicleNo,
-            pumpType: tripData.pump_type,
-            materialName: tripData.pump_type || 'Pump Rental',
+            pumpType: isExtraCementOnly ? 'Extra Cement' : tripData.pump_type,
+            materialName: isExtraCementOnly ? 'Extra Cement' : (tripData.pump_type || 'Pump Rental'),
+            isExtraCementOnly,
             rentAmount: rentAmt,
             extraCementAmount: extraCementAmt,
             extra_cement_amount: extraCementAmt,
@@ -809,9 +852,10 @@ export const TotalBillPage: React.FC = () => {
         site_location: cleanSiteLocation,
         vehicle: selectedVehicleNo,
         vehicleNumber: selectedVehicleNo,
-        rawMaterial: 'Pump Rental',
-        materialName: tripData.pump_type || 'Pump Rental',
-        pumpType: tripData.pump_type,
+        rawMaterial: isExtraCementOnly ? 'Extra Cement' : 'Pump Rental',
+        materialName: isExtraCementOnly ? 'Extra Cement' : (tripData.pump_type || 'Pump Rental'),
+        pumpType: isExtraCementOnly ? 'Extra Cement' : tripData.pump_type,
+        isExtraCementOnly,
         rentAmount: rentAmt,
         extraCementAmount: extraCementAmt,
         extra_cement_amount: extraCementAmt,
@@ -830,9 +874,9 @@ export const TotalBillPage: React.FC = () => {
         id: targetTrip.id,
         site_name: currentSiteKey,
         trip_date: targetTrip.date,
-        vehicle_number: targetTrip.vehicle,
-        material_name: targetTrip.pumpType || 'Pump Rental',
-        purchased_from: 'RENTAL FLEET',
+        vehicle_number: targetTrip.vehicle || 'EXTRA-CEMENT',
+        material_name: targetTrip.materialName,
+        purchased_from: isExtraCementOnly ? 'EXTRA CEMENT' : 'RENTAL FLEET',
         day_trips: 1,
         brass_per_trip: 0,
         rate_per_brass: targetTrip.totalAmount,
@@ -1125,10 +1169,10 @@ export const TotalBillPage: React.FC = () => {
                   <td><strong>${item.vehicleNo}</strong></td>
                   <td>
                     ${item.clientName}${item.siteLocation ? ` (${item.siteLocation})` : ''}
-                    ${item.extraCementAmount ? `<div style="font-size: 9px; color: #0f172a;">Extra Cement Amount: <strong>₹${item.extraCementAmount.toLocaleString('en-IN')}</strong></div>` : ''}
+                    ${!item.isExtraCementOnly && item.extraCementAmount ? `<div style="font-size: 9px; color: #0f172a;">Extra Cement Amount: <strong>₹${item.extraCementAmount.toLocaleString('en-IN')}</strong></div>` : ''}
                     ${item.remark ? `<div style="font-size: 9px; color: #475569;">Remark: ${item.remark}</div>` : ''}
                   </td>
-                  <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : 'Rental'}</td>
+                  <td>${item.type === 'INVOICE' ? `${item.volumeM3} m³` : item.isExtraCementOnly ? 'Extra Cement' : 'Rental'}</td>
                   <td class="text-right">₹${item.grandTotal.toLocaleString('en-IN')}</td>
                 </tr>
               `).join('')}
@@ -1214,7 +1258,7 @@ export const TotalBillPage: React.FC = () => {
               className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer rounded-xl shadow-lg shadow-blue-600/25 transition active:scale-95"
             >
               <Plus className="w-4 h-4" />
-              <span>Log Haulage Trips</span>
+              <span>Log Haulage / Extra Cement</span>
             </button>
           )}
 
@@ -1377,7 +1421,7 @@ export const TotalBillPage: React.FC = () => {
                           {item.siteLocation}
                         </div>
                       )}
-                      {Boolean(item.extraCementAmount && item.extraCementAmount > 0) && (
+                      {!item.isExtraCementOnly && Boolean(item.extraCementAmount && item.extraCementAmount > 0) && (
                         <div className="text-[11px] font-mono text-emerald-300 mt-0.5">
                           Extra Cement: ₹{item.extraCementAmount?.toLocaleString('en-IN')}
                         </div>
@@ -1432,14 +1476,14 @@ export const TotalBillPage: React.FC = () => {
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => handleOpenEditModal(item)}
-                              title="Edit Rental Record"
+                              title="Edit Record"
                               className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               onClick={() => handleDeleteHaulageTrip(item)}
-                              title="Delete Rental Record"
+                              title="Delete Record"
                               className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1687,7 +1731,7 @@ export const TotalBillPage: React.FC = () => {
         </div>
       )}
 
-      {/* Log / Edit Haulage Trips Modal */}
+      {/* Log / Edit Haulage & Extra Cement Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 sm:p-6 font-sans animate-in fade-in">
           <div className="bg-[#121824] border border-[#1e293b] rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl relative">
@@ -1697,7 +1741,7 @@ export const TotalBillPage: React.FC = () => {
                   <Plus className="w-6 h-6" />
                 </div>
                 <h3 className="text-white font-semibold text-xl">
-                  {editingTripId ? 'Edit Boom Pump / Rental Record' : 'Log Total Day Haulage Trips'}
+                  {editingTripId ? 'Edit Rental / Extra Cement Record' : 'Log Haulage / Extra Cement'}
                 </h3>
               </div>
               <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-white transition cursor-pointer p-1">
@@ -1708,7 +1752,7 @@ export const TotalBillPage: React.FC = () => {
             <div className="p-7 space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Trip Date *</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Date *</label>
                   <input 
                     type="date"
                     value={tripData.trip_date}
@@ -1752,12 +1796,21 @@ export const TotalBillPage: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Pump Type *</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Entry Type / Pump *</label>
                   <select 
                     value={tripData.pump_type}
-                    onChange={(e) => setTripData({...tripData, pump_type: e.target.value})}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTripData(prev => ({
+                        ...prev,
+                        pump_type: val,
+                        vehicle_number: val === 'Extra Cement' ? '' : prev.vehicle_number,
+                        rent: val === 'Extra Cement' ? 0 : prev.rent
+                      }));
+                    }}
                     className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-amber-400 font-medium text-sm outline-none focus:border-cyan-500"
                   >
+                    <option value="Extra Cement">Extra Cement Only</option>
                     <option value="Boom Pump">Boom Pump</option>
                     <option value="Stationary Pump">Stationary Pump</option>
                     <option value="Transit Mixer">Transit Mixer</option>
@@ -1765,13 +1818,16 @@ export const TotalBillPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Vehicle Details *</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                    Vehicle Details {tripData.pump_type === 'Extra Cement' ? '(Optional)' : ''}
+                  </label>
                   <select 
                     value={tripData.vehicle_number}
+                    disabled={tripData.pump_type === 'Extra Cement'}
                     onChange={(e) => handleVehicleChange(e.target.value)}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-cyan-500"
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-white text-sm outline-none focus:border-cyan-500 disabled:opacity-50"
                   >
-                    <option value="">Select Concrete Pump / Vehicle No</option>
+                    <option value="">No Vehicle (Extra Cement Only)</option>
                     {vehicleOptions.map((v, idx) => (
                       <option key={idx} value={v.vehicleNo}>
                         {v.vehicleNo} ({v.equipmentType || 'Pump/Mixer'} {v.rent !== undefined ? `- ₹${v.rent}` : ''})
@@ -1783,13 +1839,14 @@ export const TotalBillPage: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Rent (₹) *</label>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Rent (₹)</label>
                   <input 
                     type="number"
                     min={0}
-                    value={tripData.rent}
+                    disabled={tripData.pump_type === 'Extra Cement'}
+                    value={tripData.pump_type === 'Extra Cement' ? 0 : tripData.rent}
                     onChange={(e) => setTripData({...tripData, rent: Number(e.target.value)})}
-                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500"
+                    className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-cyan-400 font-medium text-sm outline-none focus:border-cyan-500 disabled:opacity-50"
                   />
                 </div>
 
@@ -1810,7 +1867,7 @@ export const TotalBillPage: React.FC = () => {
                 <label className="block text-xs font-medium text-slate-400 mb-1.5">Remark</label>
                 <textarea
                   rows={2}
-                  placeholder="Write remark (e.g., slab pour bay, extra cement bags, operator note)..."
+                  placeholder="Write remark (e.g., extra cement bags, slab pour bay)..."
                   value={tripData.remark}
                   onChange={(e) => setTripData({ ...tripData, remark: e.target.value })}
                   className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-2.5 text-slate-200 text-sm outline-none focus:border-cyan-500 resize-none"
@@ -1821,7 +1878,9 @@ export const TotalBillPage: React.FC = () => {
                 <div>
                   <span className="text-xs sm:text-sm text-slate-400 block font-medium">Total Day Amount:</span>
                   <span className="text-xs text-slate-500">
-                    Rent ₹{(Number(tripData.rent) || 0).toLocaleString('en-IN')} + Extra Cement ₹{(Number(tripData.extra_cement_amount) || 0).toLocaleString('en-IN')}
+                    {tripData.pump_type === 'Extra Cement' || (!tripData.vehicle_number && Number(tripData.extra_cement_amount) > 0)
+                      ? `Extra Cement ₹${(Number(tripData.extra_cement_amount) || 0).toLocaleString('en-IN')}`
+                      : `Rent ₹${(Number(tripData.rent) || 0).toLocaleString('en-IN')} + Extra Cement ₹${(Number(tripData.extra_cement_amount) || 0).toLocaleString('en-IN')}`}
                   </span>
                 </div>
                 <div className="text-amber-400 font-bold text-xl">
