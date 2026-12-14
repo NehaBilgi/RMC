@@ -211,11 +211,11 @@ export const MaterialCategory: React.FC = () => {
   const [type, setType] = useState('High-Strength Infrastructure');
   const [targetStrength, setTargetStrength] = useState('50 N/mm²');
   const [slump, setSlump] = useState('175 ± 25 mm');
-  const [ratePerM3, setRatePerM3] = useState<number>(6100);
+  const [ratePerM3, setRatePerM3] = useState<string>('6100');
 
   // Form Fields for Raw Material (Only Name and Rate per Brass)
   const [rawName, setRawName] = useState('');
-  const [ratePerBrass, setRatePerBrass] = useState<number>(1200);
+  const [ratePerBrass, setRatePerBrass] = useState<string>('1200');
 
   const handleOpenAddConcrete = () => {
     if (!canCreate) {
@@ -227,7 +227,7 @@ export const MaterialCategory: React.FC = () => {
     setType('Special High-Performance RMC');
     setTargetStrength('80 N/mm²');
     setSlump('200 ± 25 mm');
-    setRatePerM3(9500);
+    setRatePerM3('9500');
     setIsConcreteModalOpen(true);
   };
 
@@ -248,7 +248,7 @@ export const MaterialCategory: React.FC = () => {
     setType(latestFromList.type);
     setTargetStrength(latestFromList.targetStrength);
     setSlump(latestFromList.slump);
-    setRatePerM3(Number(latestFromList.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500));
+    setRatePerM3(String(Number(latestFromList.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500)));
     setIsConcreteModalOpen(true);
   };
 
@@ -259,9 +259,10 @@ export const MaterialCategory: React.FC = () => {
 
     const cleanCode = code.trim().toUpperCase();
     const defaultMatch = DEFAULT_CONCRETE_GRADES.find(d => d.code.toUpperCase() === cleanCode);
+    const parsedRate = parseFloat(ratePerM3);
     const resolvedRate =
-      Number.isFinite(Number(ratePerM3)) && Number(ratePerM3) > 0
-        ? Number(ratePerM3)
+      Number.isFinite(parsedRate) && parsedRate > 0
+        ? parsedRate
         : (editingConcrete?.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500);
 
     let targetItem: any;
@@ -347,7 +348,7 @@ export const MaterialCategory: React.FC = () => {
       return;
     }
     setRawName('');
-    setRatePerBrass(1200);
+    setRatePerBrass('1200');
     setIsRawModalOpen(true);
   };
 
@@ -356,10 +357,11 @@ export const MaterialCategory: React.FC = () => {
     if (!canCreate) return;
     if (!rawName.trim()) return;
 
+    const parsedBrassRate = parseFloat(ratePerBrass);
     const newItem = {
       id: `RM-${rawName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '_')}-${currentSiteKey}`,
       name: rawName.trim(),
-      ratePerBrass: Number(ratePerBrass)
+      ratePerBrass: Number.isFinite(parsedBrassRate) && parsedBrassRate >= 0 ? parsedBrassRate : 0
     };
 
     const updated = [newItem, ...rawMaterials.filter(r => r.id !== newItem.id)];
@@ -367,7 +369,7 @@ export const MaterialCategory: React.FC = () => {
     persistSiteRawMaterials(currentSiteKey, updated);
     setIsRawModalOpen(false);
     setRawName('');
-    setRatePerBrass(1200);
+    setRatePerBrass('1200');
 
     if (supabase) {
       try {
@@ -521,7 +523,9 @@ export const MaterialCategory: React.FC = () => {
                   </div>
                   <div className="flex justify-between text-slate-300 pt-1 border-t border-[#17253e]">
                     <span className="text-slate-400">Rate per m³:</span>
-                    <strong className="text-blue-400 font-extrabold">₹{Number(grade.ratePerM3 || 0).toLocaleString('en-IN')}</strong>
+                    <strong className="text-blue-400 font-extrabold">
+                      ₹{Number(grade.ratePerM3 || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -558,7 +562,7 @@ export const MaterialCategory: React.FC = () => {
                     <td className="py-3.5 px-6 font-bold text-blue-400">{mat.id}</td>
                     <td className="py-3.5 px-6 font-bold text-white">{mat.name}</td>
                     <td className="py-3.5 px-6 font-extrabold text-emerald-400">
-                      ₹{Number(mat.ratePerBrass || 0).toLocaleString('en-IN')} <span className="text-[10px] text-slate-400 font-normal">/ Brass</span>
+                      ₹{Number(mat.ratePerBrass || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} <span className="text-[10px] text-slate-400 font-normal">/ Brass</span>
                     </td>
                     <td className="py-3.5 px-6 text-right">
                       {canEditOrDelete ? (
@@ -622,11 +626,13 @@ export const MaterialCategory: React.FC = () => {
                   <label className="text-slate-300 block mb-1 font-bold">RATE PER m³ (₹) *</label>
                   <input
                     type="number"
+                    step="any"
+                    inputMode="decimal"
                     min="0"
                     required
-                    placeholder="e.g. 5200"
+                    placeholder="e.g. 4500.15"
                     value={ratePerM3}
-                    onChange={(e) => setRatePerM3(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => setRatePerM3(e.target.value)}
                     className="w-full bg-[#121d2f] border border-[#22334f] rounded-2xl px-4 py-3 text-blue-400 font-extrabold focus:outline-none focus:border-blue-500"
                   />
                 </div>
@@ -724,10 +730,12 @@ export const MaterialCategory: React.FC = () => {
                 <label className="text-slate-300 block mb-1 font-bold">RATE PER BRASS (₹) *</label>
                 <input
                   type="number"
+                  step="any"
+                  inputMode="decimal"
                   min="0"
                   required
                   value={ratePerBrass}
-                  onChange={(e) => setRatePerBrass(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => setRatePerBrass(e.target.value)}
                   className="w-full bg-[#121d2f] border border-[#22334f] rounded-2xl px-4 py-3 text-emerald-400 font-extrabold focus:outline-none focus:border-blue-500 text-sm"
                 />
               </div>
