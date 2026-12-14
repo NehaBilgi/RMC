@@ -1039,6 +1039,58 @@ export const TotalBillPage: React.FC = () => {
       };
     } catch {}
 
+    // Resolve Buyer GSTIN from Ongoing Sites (with invoice fallback)
+    let buyerGstin = '';
+    try {
+      const ongoingRaw =
+        localStorage.getItem('concrete360_ongoing_sites') ||
+        localStorage.getItem('concrete360_sites');
+      if (ongoingRaw) {
+        const ongoingList = JSON.parse(ongoingRaw);
+        if (Array.isArray(ongoingList)) {
+          const matchedSite = ongoingList.find(
+            (s: any) =>
+              extractCleanSiteName(s?.name || s?.siteName || s?.id) === currentSiteKey ||
+              normalizeEntityKey(s?.clientName || '') === normalizeEntityKey(currentSiteKey)
+          );
+          if (matchedSite) {
+            buyerGstin = String(
+              matchedSite.gstin ||
+              matchedSite.gstNo ||
+              matchedSite.gst_no ||
+              matchedSite.clientGstin ||
+              matchedSite.taxId ||
+              ''
+            ).trim().toUpperCase();
+          }
+        }
+      }
+
+      if (!buyerGstin) {
+        const activeRaw = localStorage.getItem('concrete360_active_site');
+        if (activeRaw) {
+          const parsedActive = JSON.parse(activeRaw);
+          buyerGstin = String(
+            parsedActive?.gstin ||
+            parsedActive?.gstNo ||
+            parsedActive?.gst_no ||
+            parsedActive?.clientGstin ||
+            ''
+          ).trim().toUpperCase();
+        }
+      }
+    } catch {}
+
+    if (!buyerGstin) {
+      const parsedInvs = readInvoicesForSite(currentSiteKey);
+      const invWithGst = parsedInvs.find((inv: any) =>
+        String(inv?.clientGstin || inv?.customer_gst || '').trim()
+      );
+      if (invWithGst) {
+        buyerGstin = String(invWithGst.clientGstin || invWithGst.customer_gst || '').trim().toUpperCase();
+      }
+    }
+
     const companyContactNumbers = [compProfile.phonePrimary, compProfile.phoneSecondary]
       .map(n => String(n || '').trim())
       .filter(Boolean)
@@ -1140,6 +1192,7 @@ export const TotalBillPage: React.FC = () => {
               <div class="party-title">BILLED TO (BUYER DETAILS):</div>
               <div><strong>${currentSiteKey}</strong></div>
               <div>Site Location: ${resolvedLocLabel}</div>
+              ${isGstBill && buyerGstin ? `<div>GSTIN / Tax ID: <strong>${buyerGstin}</strong></div>` : ''}
             </div>
             <div class="party-box">
               <div class="party-title">DISPATCH DESTINATION:</div>
