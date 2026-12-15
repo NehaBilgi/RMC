@@ -288,10 +288,14 @@ const resolvePaymentState = (
 const applyVoucherPaymentsToLedger = (
   items: LedgerItem[],
   voucherEntries: VoucherPaymentEntry[]
-): LedgerItem[] => {
-  if (!Array.isArray(voucherEntries) || voucherEntries.length === 0) return items;
-
+): { items: LedgerItem[]; unallocatedCreditByLoc: Record<string, number>; generalUnallocatedCredit: number } => {
   const working = items.map((row) => ({ ...row }));
+  const unallocatedCreditByLoc: Record<string, number> = {};
+  let generalUnallocatedCredit = 0;
+
+  if (!Array.isArray(voucherEntries) || voucherEntries.length === 0) {
+    return { items: working, unallocatedCreditByLoc, generalUnallocatedCredit };
+  }
 
   // 1. Apply location-targeted vouchers strictly to matching location rows first
   voucherEntries.forEach((entry) => {
@@ -312,6 +316,9 @@ const applyVoucherPaymentsToLedger = (
       row.paidAmount = paid;
       row.pendingAmount = pending;
       row.paymentStatus = paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
+    }
+    if (remaining > 0) {
+      unallocatedCreditByLoc[locTarget] = (unallocatedCreditByLoc[locTarget] || 0) + remaining;
     }
   });
 
@@ -335,9 +342,12 @@ const applyVoucherPaymentsToLedger = (
       row.pendingAmount = pending;
       row.paymentStatus = paid >= total && total > 0 ? 'CLEARED' : paid > 0 ? 'HALF_PAID' : 'PENDING';
     }
+    if (generalRemaining > 0) {
+      generalUnallocatedCredit += generalRemaining;
+    }
   }
 
-  return working;
+  return { items: working, unallocatedCreditByLoc, generalUnallocatedCredit };
 };
 
 export const TotalBillPage: React.FC = () => {
@@ -382,6 +392,9 @@ export const TotalBillPage: React.FC = () => {
   const [siteTests, setSiteTests] = useState<ConcreteSiteTest[]>([]);
   const [vehicleOptions, setVehicleOptions] = useState<VehicleItem[]>([]);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  const [unallocatedCreditByLoc, setUnallocatedCreditByLoc] = useState<Record<string, number>>({});
+  const [generalUnallocatedCredit, setGeneralUnallocatedCredit] = useState<number>(0);
 
   const [siteLocationOptions, setSiteLocationOptions] = useState<string[]>([]);
   const [selectedLocationFilter, setSelectedLocationFilter] = useState<string>('ALL');
@@ -546,11 +559,13 @@ export const TotalBillPage: React.FC = () => {
 
       setSiteLocationOptions(Array.from(locsSet).filter(Boolean));
 
-      const mergedWithVoucher = applyVoucherPaymentsToLedger(
+      const appliedVoucherResult = applyVoucherPaymentsToLedger(
         sortByDateField([...invoiceLedger, ...haulageLedger], 'asc'),
         voucherEntries
       );
-      setLedgerItems(sortByDateField(mergedWithVoucher, sortDirection));
+      setUnallocatedCreditByLoc(appliedVoucherResult.unallocatedCreditByLoc);
+      setGeneralUnallocatedCredit(appliedVoucherResult.generalUnallocatedCredit);
+      setLedgerItems(sortByDateField(appliedVoucherResult.items, sortDirection));
 
       // 3. QA / QC Concrete Tests
       const savedTests = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
@@ -929,6 +944,19 @@ export const TotalBillPage: React.FC = () => {
   const totalPaidSum = filteredItems.reduce((sum, item) => sum + (Number(item.paidAmount) || 0), 0);
   const totalPendingSum = filteredItems.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
   const totalVolDelivered = filteredItems.reduce((sum, item) => sum + (Number(item.volumeM3) || 0), 0);
+
+  // Extra paid / advance credit beyond total billed amount
+  const extraPaidCredit = useMemo(() => {
+    if (fromDate || toDate) return 0;
+    if (selectedLocationFilter !== 'ALL') {
+      const locKey = selectedLocationFilter.trim().toLowerCase();
+      return Math.max(0, Math.round(unallocatedCreditByLoc[locKey] || 0));
+    }
+    const allLocCredit = Object.values(unallocatedCreditByLoc).reduce((s, v) => s + (Number(v) || 0), 0);
+    return Math.max(0, Math.round(allLocCredit + generalUnallocatedCredit));
+  }, [fromDate, toDate, selectedLocationFilter, unallocatedCreditByLoc, generalUnallocatedCredit]);
+
+  const totalReceivedGross = totalPaidSum + extraPaidCredit;
   const hasAnyNonGstInvoice = filteredItems.some(
     item => item.type === 'INVOICE' && item.applyGst === false
   );
@@ -1251,8 +1279,12 @@ export const TotalBillPage: React.FC = () => {
                 <div class="totals-row"><span>SGST (9%):</span><span>₹${Math.round(totalSgstAmount).toLocaleString('en-IN')}</span></div>
               ` : ''}
               <div class="totals-row"><span>Total Site Financial Ledger:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
-              <div class="totals-row"><span>Cleared Amount:</span><span>₹${totalPaidSum.toLocaleString('en-IN')}</span></div>
-              <div class="totals-row"><span>Pending Amount:</span><span>₹${totalPendingSum.toLocaleString('en-IN')}</span></div>
+              <div class="totals-row"><span>Total Paid / Received:</span><span>₹${totalReceivedGross.toLocaleString('en-IN')}</span></div>
+              ${extraPaidCredit > 0 ? `
+                <div class="totals-row" style="color: #047857; font-weight: bold;"><span>Extra Paid (Advance Credit):</span><span>+₹${extraPaidCredit.toLocaleString('en-IN')}</span></div>
+              ` : `
+                <div class="totals-row"><span>Pending Amount:</span><span>₹${totalPendingSum.toLocaleString('en-IN')}</span></div>
+              `}
             </div>
           </div>
 
@@ -1346,20 +1378,41 @@ export const TotalBillPage: React.FC = () => {
 
           <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6">
             <span className="text-[10px] text-emerald-400 uppercase tracking-wider block font-bold">
-              Cleared Amount
+              {extraPaidCredit > 0 ? 'Total Paid / Received' : 'Cleared Amount'}
             </span>
             <div className="text-2xl font-black text-emerald-400 mt-0.5">
-              ₹{totalPaidSum.toLocaleString('en-IN')}
+              ₹{totalReceivedGross.toLocaleString('en-IN')}
             </div>
+            {extraPaidCredit > 0 && (
+              <span className="text-[10px] text-cyan-300 font-bold block mt-0.5">
+                Bill Cleared: ₹{totalPaidSum.toLocaleString('en-IN')}
+              </span>
+            )}
           </div>
 
           <div className="border-t lg:border-t-0 lg:border-l border-[#17253d] pt-4 lg:pt-0 lg:pl-6">
-            <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
-              Pending / Balance Amount
-            </span>
-            <div className="text-2xl font-black text-amber-400 mt-0.5">
-              ₹{totalPendingSum.toLocaleString('en-IN')}
-            </div>
+            {extraPaidCredit > 0 ? (
+              <>
+                <span className="text-[10px] text-cyan-400 uppercase tracking-wider block font-bold">
+                  Extra Paid (Advance Credit)
+                </span>
+                <div className="text-2xl font-black text-cyan-300 mt-0.5">
+                  +₹{extraPaidCredit.toLocaleString('en-IN')}
+                </div>
+                <span className="text-[10px] text-emerald-400/90 font-bold block mt-0.5">
+                  Overpaid Balance
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[10px] text-amber-400 uppercase tracking-wider block font-bold">
+                  Pending / Balance Amount
+                </span>
+                <div className="text-2xl font-black text-amber-400 mt-0.5">
+                  ₹{totalPendingSum.toLocaleString('en-IN')}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="border-t sm:border-t-0 sm:border-l border-[#17253d] pt-4 sm:pt-0 sm:pl-6 text-left sm:text-right">
