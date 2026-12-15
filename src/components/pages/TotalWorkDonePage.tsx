@@ -61,6 +61,7 @@ interface ClientLedgerAccount {
   totalBilledAmount: number;
   totalPaidAmount: number;
   totalBalanceAmount: number;
+  extraPaidAmount: number;
   gradesUsed: string[];
   lastDispatchDate: string;
   bills: BillDispatchItem[];
@@ -339,6 +340,7 @@ export const TotalWorkDonePage: React.FC = () => {
                   totalBilledAmount: 0,
                   totalPaidAmount: 0,
                   totalBalanceAmount: 0,
+                  extraPaidAmount: 0,
                   gradesUsed: [],
                   lastDispatchDate: billItem.date,
                   bills: [],
@@ -419,13 +421,15 @@ export const TotalWorkDonePage: React.FC = () => {
 
     const allAccounts = Object.values(accountMap).map((acc) => {
       const voucherPaid = receivedVoucherByKey[acc.ledgerKey] || 0;
-      const combinedPaid = Math.min(acc.totalBilledAmount, acc.totalPaidAmount + voucherPaid);
-      const balanceDue = Math.max(0, acc.totalBilledAmount - combinedPaid);
+      const grossPaid = acc.totalPaidAmount + voucherPaid;
+      const balanceDue = Math.max(0, acc.totalBilledAmount - grossPaid);
+      const extraPaid = Math.max(0, grossPaid - acc.totalBilledAmount);
 
       return {
         ...acc,
-        totalPaidAmount: combinedPaid,
+        totalPaidAmount: grossPaid,
         totalBalanceAmount: balanceDue,
+        extraPaidAmount: extraPaid,
         bills: [...acc.bills].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
       };
     });
@@ -477,6 +481,9 @@ export const TotalWorkDonePage: React.FC = () => {
     const grandTotalBalance = Math.round(
       filteredAccounts.reduce((sum, a) => sum + a.totalBalanceAmount, 0)
     );
+    const grandTotalExtraPaid = Math.round(
+      filteredAccounts.reduce((sum, a) => sum + a.extraPaidAmount, 0)
+    );
 
     return {
       allAccounts,
@@ -488,6 +495,7 @@ export const TotalWorkDonePage: React.FC = () => {
       grandTotalAmount,
       grandTotalPaid,
       grandTotalBalance,
+      grandTotalExtraPaid,
       totalAllBillsCount: allBills.length,
     };
   }, [fromDate, toDate, searchQuery, selectedLedgerKey, selectedLocationFilter, refreshTick]);
@@ -590,6 +598,11 @@ export const TotalWorkDonePage: React.FC = () => {
           })
           .join('');
 
+        const footerBalanceCell =
+          acc.extraPaidAmount > 0
+            ? `<strong class="extra-val">Extra Paid: +₹${Math.round(acc.extraPaidAmount).toLocaleString('en-IN')} Cr</strong>`
+            : `<strong class="bal-val">Balance: ₹${Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong>`;
+
         return `
           <div class="ledger-block">
             <div class="ledger-title">
@@ -624,7 +637,7 @@ export const TotalWorkDonePage: React.FC = () => {
                   <td class="right"><strong>${acc.totalVolumeM3.toFixed(2)} m³</strong></td>
                   <td class="right"><strong>Billed: ₹${Math.round(acc.totalBilledAmount).toLocaleString('en-IN')}</strong></td>
                   <td class="right"><strong class="paid-val">Paid: ₹${Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}</strong></td>
-                  <td class="right"><strong class="bal-val">Balance: ₹${Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}</strong></td>
+                  <td class="right">${footerBalanceCell}</td>
                 </tr>
               </tfoot>
             </table>
@@ -656,9 +669,10 @@ export const TotalWorkDonePage: React.FC = () => {
               color: #0f172a;
             }
             .paid-val { color: #047857; }
+            .extra-val { color: #0369a1; }
             .bal-val { color: #b45309; }
             .right { text-align: right; }
-            .grand-box { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 18px; font-weight: 800; font-size: 10.5px; }
+            .grand-box { margin-top: 12px; border-top: 2px solid #0f172a; padding-top: 8px; display: flex; justify-content: flex-end; gap: 18px; font-weight: 800; font-size: 10.5px; flex-wrap: wrap; }
           </style>
         </head>
         <body>
@@ -682,6 +696,7 @@ export const TotalWorkDonePage: React.FC = () => {
             <span>Total Billed: ₹${ledgerData.grandTotalAmount.toLocaleString('en-IN')}</span>
             <span>Total Paid: ₹${ledgerData.grandTotalPaid.toLocaleString('en-IN')}</span>
             <span>Balance Due: ₹${ledgerData.grandTotalBalance.toLocaleString('en-IN')}</span>
+            ${ledgerData.grandTotalExtraPaid > 0 ? `<span class="extra-val">Extra Paid (Credit): +₹${ledgerData.grandTotalExtraPaid.toLocaleString('en-IN')}</span>` : ''}
           </div>
           <script>window.print();</script>
         </body>
@@ -845,7 +860,13 @@ export const TotalWorkDonePage: React.FC = () => {
           <div className="text-2xl font-black text-emerald-400 mt-2">
             ₹{ledgerData.grandTotalPaid.toLocaleString('en-IN')}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Cleared, voucher & advance received</p>
+          {ledgerData.grandTotalExtraPaid > 0 ? (
+            <p className="text-[11px] text-cyan-300 font-bold mt-1">
+              Includes +₹{ledgerData.grandTotalExtraPaid.toLocaleString('en-IN')} extra paid credit
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-400 mt-1">Cleared, voucher & advance received</p>
+          )}
         </div>
 
         <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl p-5 shadow-xl">
@@ -856,7 +877,13 @@ export const TotalWorkDonePage: React.FC = () => {
           <div className="text-2xl font-black text-amber-400 mt-2">
             ₹{ledgerData.grandTotalBalance.toLocaleString('en-IN')}
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Pending ledger balance</p>
+          {ledgerData.grandTotalExtraPaid > 0 ? (
+            <p className="text-[11px] text-cyan-300 font-bold mt-1">
+              Extra Paid (Advance): +₹{ledgerData.grandTotalExtraPaid.toLocaleString('en-IN')}
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-400 mt-1">Pending ledger balance</p>
+          )}
         </div>
       </div>
 
@@ -880,7 +907,7 @@ export const TotalWorkDonePage: React.FC = () => {
                 <th className="py-4 px-5">Volume</th>
                 <th className="py-4 px-5 text-right">Total Billed</th>
                 <th className="py-4 px-5 text-right">Amount Paid</th>
-                <th className="py-4 px-5 text-right">Balance Due</th>
+                <th className="py-4 px-5 text-right">Balance Due / Extra Paid</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
@@ -940,8 +967,18 @@ export const TotalWorkDonePage: React.FC = () => {
                         <td className="py-4 px-5 text-right font-extrabold text-emerald-400">
                           ₹{Math.round(acc.totalPaidAmount).toLocaleString('en-IN')}
                         </td>
-                        <td className="py-4 px-5 text-right font-extrabold text-amber-400">
-                          ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
+                        <td className="py-4 px-5 text-right font-extrabold">
+                          {acc.extraPaidAmount > 0 ? (
+                            <div className="inline-flex flex-col items-end">
+                              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black">
+                                Extra: +₹{Math.round(acc.extraPaidAmount).toLocaleString('en-IN')} Cr
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-amber-400">
+                              ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
+                            </span>
+                          )}
                         </td>
                       </tr>
 
@@ -1080,18 +1117,27 @@ export const TotalWorkDonePage: React.FC = () => {
                                     </strong>
                                   </div>
 
-                                  <div
-                                    className={`px-3 py-1.5 rounded-xl border ${
-                                      Math.round(acc.totalBalanceAmount) > 0
-                                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                                        : 'bg-slate-800/80 border-slate-600/50 text-slate-200'
-                                    }`}
-                                  >
-                                    <span className="text-[10px] uppercase text-amber-300 mr-1.5">Balance:</span>
-                                    <strong className="text-sm font-black text-amber-300">
-                                      ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
-                                    </strong>
-                                  </div>
+                                  {acc.extraPaidAmount > 0 ? (
+                                    <div className="px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-cyan-200">
+                                      <span className="text-[10px] uppercase text-cyan-300 mr-1.5">Extra Paid (Credit):</span>
+                                      <strong className="text-sm font-black text-cyan-300">
+                                        +₹{Math.round(acc.extraPaidAmount).toLocaleString('en-IN')}
+                                      </strong>
+                                    </div>
+                                  ) : (
+                                    <div
+                                      className={`px-3 py-1.5 rounded-xl border ${
+                                        Math.round(acc.totalBalanceAmount) > 0
+                                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                          : 'bg-slate-800/80 border-slate-600/50 text-slate-200'
+                                      }`}
+                                    >
+                                      <span className="text-[10px] uppercase text-amber-300 mr-1.5">Balance:</span>
+                                      <strong className="text-sm font-black text-amber-300">
+                                        ₹{Math.round(acc.totalBalanceAmount).toLocaleString('en-IN')}
+                                      </strong>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </div>
