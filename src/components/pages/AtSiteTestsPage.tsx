@@ -11,7 +11,8 @@ import {
   Printer, 
   RotateCcw,
   ShieldCheck,
-  Building2
+  Building2,
+  Check
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -31,6 +32,64 @@ export interface ConcreteSiteTest {
   testedBy: string;
   remarks?: string;
 }
+
+const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
+
+interface CubeTestAlertItem {
+  alertKey: string;
+  siteName: string;
+  siteLocation: string;
+  billDate: string;
+  mixGrade: string;
+  ageDays: 7 | 14 | 28;
+  daysSinceBill: number;
+  cubesCount: number;
+  loadsCount: number;
+}
+
+const getTodayLocalIso = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const normalizeDateIso = (raw?: string): string => {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return '';
+};
+
+const getDiffDaysFromIso = (fromIso: string, toIso: string): number => {
+  const a = normalizeDateIso(fromIso);
+  const b = normalizeDateIso(toIso);
+  if (!a || !b) return -1;
+  const [ay, am, ad] = a.split('-').map(Number);
+  const [by, bm, bd] = b.split('-').map(Number);
+  const msA = new Date(ay, am - 1, ad).getTime();
+  const msB = new Date(by, bm - 1, bd).getTime();
+  return Math.round((msB - msA) / (1000 * 60 * 60 * 24));
+};
+
+const readCheckedCubeAlerts = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(CUBE_ALERTS_CHECKED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+};
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'MBBILGI';
@@ -95,6 +154,85 @@ const getOngoingSiteDetails = () => {
   return { siteName: 'MBBILGI', mixGrade: 'M25' };
 };
 
+const computeAllSitesCubeAlerts = (checkedSet: Set<string>): CubeTestAlertItem[] => {
+  const todayIso = getTodayLocalIso();
+  const grouped = new Map<
+    string,
+    { siteName: string; siteLocation: string; billDate: string; mixGrade: string; loadsCount: number }
+  >();
+  const seenInvoiceKeys = new Set<string>();
+
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('concrete360_site_invoices_')) continue;
+      const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
+      if (!sKey || sKey === 'DIRECT_PARTY') continue;
+
+      const invList = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!Array.isArray(invList)) continue;
+
+      invList.forEach((inv: any, idx: number) => {
+        const normDate = normalizeDateIso(inv?.date || inv?.tripDate);
+        if (!normDate) return;
+
+        const vol = Number(inv?.volumeM3) || 0;
+        const dedupKey =
+          String(inv?.id || '').trim() ||
+          `${sKey}|${String(inv?.invoiceNo || idx).trim()}|${normDate}|${vol}`;
+        if (seenInvoiceKeys.has(dedupKey)) return;
+        seenInvoiceKeys.add(dedupKey);
+
+        const siteLocation = String(inv?.siteLocation || inv?.siteAddress || '').trim();
+        const mixGrade = String(inv?.mixGrade || 'M25').toUpperCase();
+        const grpKey = `${sKey}|${siteLocation.toLowerCase()}|${normDate}|${mixGrade}`;
+        const existing = grouped.get(grpKey);
+        if (existing) {
+          existing.loadsCount += 1;
+        } else {
+          grouped.set(grpKey, {
+            siteName: sKey,
+            siteLocation,
+            billDate: normDate,
+            mixGrade,
+            loadsCount: 1
+          });
+        }
+      });
+    }
+  } catch {}
+
+  const milestones: Array<7 | 14 | 28> = [7, 14, 28];
+  const alerts: CubeTestAlertItem[] = [];
+
+  grouped.forEach((grp) => {
+    const daysSince = getDiffDaysFromIso(grp.billDate, todayIso);
+    if (daysSince < 7) return;
+
+    milestones.forEach((age) => {
+      // Show alert for 2 days: exact due day (age) and next day (age + 1)
+      if (daysSince === age || daysSince === age + 1) {
+        const alertKey = `${grp.siteName}|${grp.siteLocation.toLowerCase()}|${grp.billDate}|${grp.mixGrade}|${age}D`;
+        if (!checkedSet.has(alertKey)) {
+          alerts.push({
+            alertKey,
+            siteName: grp.siteName,
+            siteLocation: grp.siteLocation,
+            billDate: grp.billDate,
+            mixGrade: grp.mixGrade,
+            ageDays: age,
+            daysSinceBill: daysSince,
+            cubesCount: 3,
+            loadsCount: grp.loadsCount
+          });
+        }
+      }
+    });
+  });
+
+  return alerts.sort((a, b) => a.ageDays - b.ageDays || a.siteName.localeCompare(b.siteName));
+};
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -116,6 +254,14 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const [tests, setTests] = useState<ConcreteSiteTest[]>(() => loadSiteTests(activeSiteInfo.siteName));
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [checkedCubeAlerts, setCheckedCubeAlerts] = useState<Set<string>>(() => readCheckedCubeAlerts());
+  const [cubeAlerts, setCubeAlerts] = useState<CubeTestAlertItem[]>(() =>
+    computeAllSitesCubeAlerts(readCheckedCubeAlerts())
+  );
+  const [isAlertPopupOpen, setIsAlertPopupOpen] = useState<boolean>(() =>
+    computeAllSitesCubeAlerts(readCheckedCubeAlerts()).length > 0
+  );
 
   const monthBounds = getCurrentMonthBounds();
   const [fromDate, setFromDate] = useState<string>(monthBounds.start);
@@ -157,19 +303,38 @@ export const AtSiteTestsPage: React.FC = () => {
       const details = getOngoingSiteDetails();
       setActiveSiteInfo(details);
       setTests(loadSiteTests(details.siteName));
+      const latestChecked = readCheckedCubeAlerts();
+      setCheckedCubeAlerts(latestChecked);
+      setCubeAlerts(computeAllSitesCubeAlerts(latestChecked));
     };
 
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
   }, []);
+
+  const handleMarkCubeAlertChecked = (alertKey: string) => {
+    const nextChecked = new Set(checkedCubeAlerts);
+    nextChecked.add(alertKey);
+    setCheckedCubeAlerts(nextChecked);
+    try {
+      localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(nextChecked)));
+    } catch {}
+    const remaining = computeAllSitesCubeAlerts(nextChecked);
+    setCubeAlerts(remaining);
+    if (remaining.length === 0) {
+      setIsAlertPopupOpen(false);
+    }
+  };
 
   const saveToStorage = async (updatedList: ConcreteSiteTest[]) => {
     setTests(updatedList);
@@ -338,7 +503,18 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {cubeAlerts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsAlertPopupOpen(true)}
+              className="px-4 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-400" />
+              <span>Cube Alerts ({cubeAlerts.length})</span>
+            </button>
+          )}
+
           <button
             onClick={handlePrintReport}
             className="px-4 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
@@ -559,6 +735,90 @@ export const AtSiteTestsPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Pop-Up Modal: All Sites Cube Testing Alerts (7, 14, 28 Days • 3 Cubes • 2-Day Window) */}
+      {isAlertPopupOpen && cubeAlerts.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+          <div className="bg-[#0b1322] border border-amber-500/40 rounded-3xl w-full max-w-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col font-mono">
+            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-amber-300 uppercase tracking-wider font-sans">
+                    Cube Testing Alert ({cubeAlerts.length} Due)
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-sans">
+                    All sites 7 / 14 / 28-day billing schedule • 3 cubes per set (2-day alert window)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAlertPopupOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-xl bg-[#121c2d] cursor-pointer"
+                title="Close popup"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 py-4 overflow-y-auto">
+              {cubeAlerts.map((alert) => (
+                <div
+                  key={alert.alertKey}
+                  className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                        {alert.ageDays}-DAY TEST
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                        3 Cubes
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        Day {alert.daysSinceBill - alert.ageDays + 1} of 2
+                      </span>
+                    </div>
+                    <div className="text-sm font-black text-white mt-1.5 truncate">
+                      {alert.siteName}
+                      {alert.siteLocation ? (
+                        <span className="text-xs font-semibold text-cyan-300"> ({alert.siteLocation})</span>
+                      ) : null}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Billed: <strong className="text-slate-200">{formatDateDDMMYYYY(alert.billDate)}</strong> • Grade:{' '}
+                      <strong className="text-emerald-300">{alert.mixGrade}</strong>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
+                    title="Mark cube test as checked and dismiss alert"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Checked</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-[#1e2d46] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsAlertPopupOpen(false)}
+                className="px-5 py-2 bg-[#121c2d] hover:bg-[#1a2842] text-slate-200 text-xs font-bold rounded-xl cursor-pointer transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Log / Edit Concrete Test */}
       {isModalOpen && (
