@@ -1135,7 +1135,12 @@ export const TotalBillPage: React.FC = () => {
     const isNonGstReport = invoiceRows.some(inv => inv.applyGst === false);
     const isGstBill = !isNonGstReport;
 
+    const totalTransportationAmount = filteredItems
+      .filter((item) => item.isTransportationOnly)
+      .reduce((sum, item) => sum + (Number(item.grandTotal) || 0), 0);
+
     const totalTaxableAmount = filteredItems.reduce((sum, item) => {
+      if (item.isTransportationOnly) return sum;
       const amt = Number(item.grandTotal) || 0;
       const itemHasGst = item.type === 'INVOICE' ? item.applyGst !== false : false;
       return sum + (itemHasGst ? amt / 1.18 : amt);
@@ -1439,6 +1444,9 @@ export const TotalBillPage: React.FC = () => {
                 <div class="totals-row"><span>Taxable Amount:</span><span>₹${Math.round(totalTaxableAmount).toLocaleString('en-IN')}</span></div>
                 <div class="totals-row"><span>CGST (9%):</span><span>₹${Math.round(totalCgstAmount).toLocaleString('en-IN')}</span></div>
                 <div class="totals-row"><span>SGST (9%):</span><span>₹${Math.round(totalSgstAmount).toLocaleString('en-IN')}</span></div>
+              ` : ''}
+              ${totalTransportationAmount > 0 ? `
+                <div class="totals-row"><span>Total Transportation Charges (No GST):</span><span>₹${Math.round(totalTransportationAmount).toLocaleString('en-IN')}</span></div>
               ` : ''}
               <div class="totals-row"><span>Total Site Financial Ledger:</span><span>₹${totalBillSum.toLocaleString('en-IN')}</span></div>
               <div class="totals-row"><span>Total Paid / Received:</span><span>₹${totalReceivedGross.toLocaleString('en-IN')}</span></div>
