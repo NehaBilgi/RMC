@@ -54,6 +54,10 @@ interface VehicleItem {
   id?: string;
   vehicleNo: string;
   equipmentType: string;
+  capacityM3?: number;
+  capacity?: number;
+  volumeM3?: number;
+  volM3?: number;
   rent?: number;
   tariff?: number;
 }
@@ -762,12 +766,26 @@ export const TotalBillPage: React.FC = () => {
     }
   };
 
-  const getBilledVolumeForDate = (dateStr: string, locationStr?: string): number => {
+  const getVehicleCapacity = (vehicleNo: string): number => {
+    const target = String(vehicleNo || '').trim().toUpperCase();
+    if (!target) return 0;
+    const found = vehicleOptions.find(
+      (v) => String(v.vehicleNo || '').trim().toUpperCase() === target
+    );
+    if (!found) return 0;
+    return Number(found.capacityM3 ?? found.capacity ?? found.volumeM3 ?? found.volM3) || 0;
+  };
+
+  // ONLY used for Transportation Charges: caps any 10 m³ vehicle/trip to 9 m³
+  const getVehicleTripsVolumeForDate = (
+    dateStr: string,
+    locationStr?: string
+  ): { totalVolume: number; tripCount: number } => {
     const targetMs = parseComparableDate(dateStr);
-    if (!targetMs) return 0;
+    if (!targetMs) return { totalVolume: 0, tripCount: 0 };
     const locTarget = String(locationStr || '').trim().toLowerCase();
 
-    const matchedInvoices = ledgerItems.filter((item) => {
+    const matchedTrips = ledgerItems.filter((item) => {
       if (item.type !== 'INVOICE') return false;
       if (parseComparableDate(item.date) !== targetMs) return false;
       if (locTarget && String(item.siteLocation || '').trim().toLowerCase() !== locTarget) {
@@ -776,8 +794,17 @@ export const TotalBillPage: React.FC = () => {
       return true;
     });
 
-    const sum = matchedInvoices.reduce((acc, item) => acc + (Number(item.volumeM3) || 0), 0);
-    return Number(sum.toFixed(2));
+    const totalVolume = matchedTrips.reduce((acc, item) => {
+      const vehCap = getVehicleCapacity(item.vehicleNo);
+      const rawVol = vehCap > 0 ? vehCap : Number(item.volumeM3) || 0;
+      const cappedVol = rawVol >= 10 ? 9 : rawVol;
+      return acc + cappedVol;
+    }, 0);
+
+    return {
+      totalVolume: Number(totalVolume.toFixed(2)),
+      tripCount: matchedTrips.length
+    };
   };
 
   const handleOpenAddModal = () => {
@@ -791,7 +818,7 @@ export const TotalBillPage: React.FC = () => {
       selectedLocationFilter !== 'ALL'
         ? selectedLocationFilter
         : siteLocationOptions[0] || '';
-    const billedVol = getBilledVolumeForDate(todayStr, defaultLoc);
+    const { totalVolume } = getVehicleTripsVolumeForDate(todayStr, defaultLoc);
 
     setTripData({
       trip_date: todayStr,
@@ -801,7 +828,7 @@ export const TotalBillPage: React.FC = () => {
       rent: 0,
       extra_cement_amount: 0,
       transport_rate: '',
-      transport_volume_m3: billedVol > 0 ? String(billedVol) : '',
+      transport_volume_m3: totalVolume > 0 ? String(totalVolume) : '',
       transport_km: '',
       remark: ''
     });
@@ -2012,13 +2039,13 @@ export const TotalBillPage: React.FC = () => {
                     value={tripData.trip_date}
                     onChange={(e) => {
                       const nextDate = e.target.value;
-                      const billedVol = getBilledVolumeForDate(nextDate, tripData.site_location);
+                      const { totalVolume } = getVehicleTripsVolumeForDate(nextDate, tripData.site_location);
                       setTripData((prev) => ({
                         ...prev,
                         trip_date: nextDate,
                         transport_volume_m3:
                           prev.pump_type === 'Transportation Charges'
-                            ? billedVol > 0 ? String(billedVol) : ''
+                            ? totalVolume > 0 ? String(totalVolume) : ''
                             : prev.transport_volume_m3
                       }));
                     }}
@@ -2033,13 +2060,13 @@ export const TotalBillPage: React.FC = () => {
                       value={tripData.site_location}
                       onChange={(e) => {
                         const nextLoc = e.target.value;
-                        const billedVol = getBilledVolumeForDate(tripData.trip_date, nextLoc);
+                        const { totalVolume } = getVehicleTripsVolumeForDate(tripData.trip_date, nextLoc);
                         setTripData((prev) => ({
                           ...prev,
                           site_location: nextLoc,
                           transport_volume_m3:
                             prev.pump_type === 'Transportation Charges'
-                              ? billedVol > 0 ? String(billedVol) : ''
+                              ? totalVolume > 0 ? String(totalVolume) : ''
                               : prev.transport_volume_m3
                         }));
                       }}
@@ -2065,13 +2092,13 @@ export const TotalBillPage: React.FC = () => {
                       value={tripData.site_location}
                       onChange={(e) => {
                         const nextLoc = e.target.value;
-                        const billedVol = getBilledVolumeForDate(tripData.trip_date, nextLoc);
+                        const { totalVolume } = getVehicleTripsVolumeForDate(tripData.trip_date, nextLoc);
                         setTripData((prev) => ({
                           ...prev,
                           site_location: nextLoc,
                           transport_volume_m3:
                             prev.pump_type === 'Transportation Charges'
-                              ? billedVol > 0 ? String(billedVol) : ''
+                              ? totalVolume > 0 ? String(totalVolume) : ''
                               : prev.transport_volume_m3
                         }));
                       }}
@@ -2088,7 +2115,7 @@ export const TotalBillPage: React.FC = () => {
                     value={tripData.pump_type}
                     onChange={(e) => {
                       const val = e.target.value;
-                      const billedVol = getBilledVolumeForDate(
+                      const { totalVolume } = getVehicleTripsVolumeForDate(
                         tripData.trip_date,
                         tripData.site_location
                       );
@@ -2107,7 +2134,7 @@ export const TotalBillPage: React.FC = () => {
                           val === 'Transportation Charges' ? 0 : prev.extra_cement_amount,
                         transport_volume_m3:
                           val === 'Transportation Charges'
-                            ? billedVol > 0 ? String(billedVol) : ''
+                            ? totalVolume > 0 ? String(totalVolume) : ''
                             : prev.transport_volume_m3
                       }));
                     }}
@@ -2163,21 +2190,26 @@ export const TotalBillPage: React.FC = () => {
 
                   <div>
                     <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                      Total Billed Volume (m³) *
+                      Total Vehicle Volume (m³) *
                     </label>
                     <input 
                       type="number"
                       step="any"
                       inputMode="decimal"
                       min={0}
-                      placeholder="Auto-filled from date"
+                      placeholder="Auto-filled from trips"
                       value={tripData.transport_volume_m3}
                       onChange={(e) => setTripData({...tripData, transport_volume_m3: e.target.value})}
                       className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-xl px-4 py-3 text-emerald-400 font-medium text-sm outline-none focus:border-cyan-500"
                     />
-                    <span className="text-[10px] text-slate-500 mt-1 block">
-                      Auto-summed from {formatDateDDMMYYYY(tripData.trip_date)} invoices: {getBilledVolumeForDate(tripData.trip_date, tripData.site_location)} m³
-                    </span>
+                    {(() => {
+                      const info = getVehicleTripsVolumeForDate(tripData.trip_date, tripData.site_location);
+                      return (
+                        <span className="text-[10px] text-slate-500 mt-1 block">
+                          {info.tripCount} trip(s) on {formatDateDDMMYYYY(tripData.trip_date)} • Total Vehicle Capacity: {info.totalVolume} m³ (10 m³ capped to 9 m³)
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <div>
