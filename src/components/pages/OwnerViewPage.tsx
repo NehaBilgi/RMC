@@ -485,29 +485,29 @@ export const OwnerViewPage: React.FC = () => {
 
   const summaryData = useMemo(() => {
     const registeredSites = getRegisteredSiteKeys();
-    const allSiteKeys = new Set<string>(registeredSites.size > 0 ? Array.from(registeredSites) : [currentSiteKey]);
+    const allSiteKeys = new Set<string>(Array.from(registeredSites));
+    allSiteKeys.add(currentSiteKey);
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
     const haulagePrefix = 'concrete360_site_haulage_trips_';
 
-    if (registeredSites.size === 0) {
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (!key) continue;
-          if (key.startsWith(invoicePrefix)) {
-            allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-          } else if (key.startsWith(expensePrefix)) {
-            allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
-          } else if (key.startsWith(voucherPrefix)) {
-            allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-          } else if (key.startsWith(haulagePrefix)) {
-            allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
-          }
+    // Always scan localStorage so completed/unregistered sites with invoices, vouchers, or expenses are included
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (key.startsWith(invoicePrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
+        } else if (key.startsWith(expensePrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
+        } else if (key.startsWith(voucherPrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+        } else if (key.startsWith(haulagePrefix)) {
+          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
     const targetSites =
       scopeMode === 'ALL_SITES'
@@ -666,6 +666,10 @@ export const OwnerViewPage: React.FC = () => {
                 if (lnLoc && lnLoc !== activeLocFilter.trim().toLowerCase()) return;
               }
               voucherCredit += amt;
+              addToTimeBucket(v?.date, {
+                cleared: amt,
+                pending: -amt,
+              });
             });
           });
           if (voucherCredit > 0) {
@@ -759,7 +763,10 @@ export const OwnerViewPage: React.FC = () => {
 
     const visibleRows: PnlBreakdownRow[] = Array.from(timeBuckets.values())
       .sort((a, b) => b.sortKey - a.sortKey)
-      .map(({ sortKey: _sk, ...rest }) => rest);
+      .map(({ sortKey: _sk, ...rest }) => ({
+        ...rest,
+        pending: Math.max(0, rest.pending),
+      }));
 
     const visibleExpenses = [...allManualExpenses].sort(
       (a, b) => parseComparableDate(b.date) - parseComparableDate(a.date)
