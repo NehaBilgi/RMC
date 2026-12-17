@@ -10,7 +10,8 @@ import {
   Database,
   Calendar,
   X,
-  MapPin
+  MapPin,
+  Check
 } from 'lucide-react';
 import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
 
@@ -46,6 +47,42 @@ const formatDateDMY = (isoStr: string): string => {
   const [y, m, d] = norm.split('-');
   return `${d}-${m}-${y}`;
 };
+
+const getDiffDaysFromIso = (fromIso: string, toIso: string): number => {
+  const a = normalizeDateIso(fromIso);
+  const b = normalizeDateIso(toIso);
+  if (!a || !b) return -1;
+  const [ay, am, ad] = a.split('-').map(Number);
+  const [by, bm, bd] = b.split('-').map(Number);
+  const msA = new Date(ay, am - 1, ad).getTime();
+  const msB = new Date(by, bm - 1, bd).getTime();
+  return Math.round((msB - msA) / (1000 * 60 * 60 * 24));
+};
+
+const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
+
+const readCheckedCubeAlerts = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(CUBE_ALERTS_CHECKED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+interface CubeTestAlertItem {
+  alertKey: string;
+  siteName: string;
+  siteLocation: string;
+  billDate: string;
+  mixGrade: string;
+  ageDays: 7 | 14 | 28;
+  daysSinceBill: number;
+  cubesCount: number;
+  loadsCount: number;
+}
 
 interface DailyTripRow {
   id: string;
@@ -106,7 +143,6 @@ const resolveInvoiceBinderKg = (
   const vol = Number(inv?.volumeM3) || 0;
   if (vol <= 0) return { cementKg: 0, ggbsKg: 0 };
 
-  // 1. If the invoice explicitly saved total or per-m3 cement / GGBS weights, use them directly
   if (inv?.cementTotalKg !== undefined || inv?.ggbsTotalKg !== undefined) {
     return {
       cementKg: Number(inv.cementTotalKg) || 0,
@@ -116,21 +152,19 @@ const resolveInvoiceBinderKg = (
   if (inv?.cementKg !== undefined && inv?.ggbsKg !== undefined) {
     const c = Number(inv.cementKg) || 0;
     const g = Number(inv.ggbsKg) || 0;
-    // Detect whether stored values are per-m3 (< 700 kg) or already multiplied by volume
     if (vol > 1.5 && c > 700) {
       return { cementKg: c, ggbsKg: g };
     }
     return { cementKg: vol * c, ggbsKg: vol * g };
   }
 
-  // 2. Resolve from mix grade & site mix designs (supporting both GGBS blend and pure OPC mixes)
   const rawGrade = String(inv?.mixGrade || 'M25').toUpperCase();
   const gradeMatch = rawGrade.match(/M\d{2}/);
   const gradeKey = gradeMatch ? gradeMatch[0] : rawGrade.substring(0, 3);
   const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
 
   const isPureOpc =
-    rawGrade.includes('OPC') && !rawGrade.includes('GGBS') ||
+    (rawGrade.includes('OPC') && !rawGrade.includes('GGBS')) ||
     inv?.useGgbs === false ||
     inv?.ggbsEnabled === false ||
     String(inv?.blendType || '').toUpperCase() === 'OPC';
@@ -185,6 +219,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const [totalTripsCount, setTotalTripsCount] = useState<number>(0);
   const [tmTripsCount, setTmTripsCount] = useState<number>(0);
   const [allInvoiceTrips, setAllInvoiceTrips] = useState<DailyTripRow[]>([]);
+  const [checkedCubeAlerts, setCheckedCubeAlerts] = useState<Set<string>>(() => readCheckedCubeAlerts());
   const [isTripsModalOpen, setIsTripsModalOpen] = useState<boolean>(false);
   const [tripModalDate, setTripModalDate] = useState<string>(() => getTodayLocalIso());
   const [tripModalScope, setTripModalScope] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
@@ -202,6 +237,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     setIsEmployee(checkIsEmployeeRole());
     const siteKey = getActiveSiteKey();
     setActiveSiteTitle(siteKey);
+    setCheckedCubeAlerts(readCheckedCubeAlerts());
 
     try {
       // 1. Fetch Active Site Info & Scope
@@ -259,7 +295,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       }
 
       // 4. Calculate Plant-Wide Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Remaining Stock
-      // Match SiloStockPage logic across ALL site invoice ledgers with deduplication
       const inwardEntries = JSON.parse(localStorage.getItem('concrete360_silo_inward_entries') || '[]');
       let totalInwardS1 = 0;
       let totalInwardS2 = 0;
@@ -280,7 +315,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       const collectedAllTrips: DailyTripRow[] = [];
       const seenInvoiceKeys = new Set<string>();
 
-      // Collect and sort invoice storage keys so canonical keys are processed consistently
       const invoiceStorageKeys: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -401,6 +435,73 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   );
 
   const todayIso = getTodayLocalIso();
+
+  // Cube Testing Alerts across ALL sites for 7, 14, and 28 days (3 cubes per set, shown for 2 days)
+  const pendingCubeAlerts = useMemo<CubeTestAlertItem[]>(() => {
+    const grouped = new Map<
+      string,
+      { siteName: string; siteLocation: string; billDate: string; mixGrade: string; loadsCount: number }
+    >();
+
+    allInvoiceTrips.forEach((t) => {
+      if (!t.date) return;
+      const key = `${t.siteName}|${t.siteLocation.toLowerCase()}|${t.date}|${t.mixGrade.toUpperCase()}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.loadsCount += 1;
+      } else {
+        grouped.set(key, {
+          siteName: t.siteName,
+          siteLocation: t.siteLocation,
+          billDate: t.date,
+          mixGrade: t.mixGrade.toUpperCase(),
+          loadsCount: 1,
+        });
+      }
+    });
+
+    const milestones: Array<7 | 14 | 28> = [7, 14, 28];
+    const alerts: CubeTestAlertItem[] = [];
+
+    grouped.forEach((grp) => {
+      const daysSince = getDiffDaysFromIso(grp.billDate, todayIso);
+      if (daysSince < 7) return;
+
+      milestones.forEach((age) => {
+        // Show alert for 2 days: exact due day (age) and next day (age + 1)
+        if (daysSince === age || daysSince === age + 1) {
+          const alertKey = `${grp.siteName}|${grp.siteLocation.toLowerCase()}|${grp.billDate}|${grp.mixGrade}|${age}D`;
+          if (!checkedCubeAlerts.has(alertKey)) {
+            alerts.push({
+              alertKey,
+              siteName: grp.siteName,
+              siteLocation: grp.siteLocation,
+              billDate: grp.billDate,
+              mixGrade: grp.mixGrade,
+              ageDays: age,
+              daysSinceBill: daysSince,
+              cubesCount: 3,
+              loadsCount: grp.loadsCount,
+            });
+          }
+        }
+      });
+    });
+
+    return alerts.sort((a, b) => a.ageDays - b.ageDays || a.siteName.localeCompare(b.siteName));
+  }, [allInvoiceTrips, todayIso, checkedCubeAlerts]);
+
+  const handleMarkCubeAlertChecked = (alertKey: string) => {
+    setCheckedCubeAlerts((prev) => {
+      const next = new Set(prev);
+      next.add(alertKey);
+      try {
+        localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+  };
+
   const todayStats = useMemo(() => {
     const todayRows = allInvoiceTrips.filter((t) => t.date === todayIso);
     const todaySiteRows = todayRows.filter((t) => t.siteName === activeSiteTitle);
@@ -488,6 +589,78 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </button>
         </div>
       </div>
+
+      {/* Cube Testing Alerts Banner (All Sites — 7, 14, 28 Days • 3 Cubes • 2-Day Window) */}
+      {pendingCubeAlerts.length > 0 && (
+        <div className="bg-[#0b1322] border border-amber-500/40 p-5 rounded-3xl shadow-xl space-y-3 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                <FlaskConical className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-amber-300">
+                  Cube Testing Alerts ({pendingCubeAlerts.length} Due)
+                </h3>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  All sites 7 / 14 / 28-day billing schedule • 3 cubes per set (2-day alert window)
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('at-site-tests')}
+              className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+            >
+              <span>Open At-Site Tests</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {pendingCubeAlerts.map((alert) => (
+              <div
+                key={alert.alertKey}
+                className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                      {alert.ageDays}-DAY TEST
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                      3 Cubes
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      Day {alert.daysSinceBill - alert.ageDays + 1} of 2
+                    </span>
+                  </div>
+                  <div className="text-sm font-black text-white mt-1.5 truncate">
+                    {alert.siteName}
+                    {alert.siteLocation ? (
+                      <span className="text-xs font-semibold text-cyan-300"> ({alert.siteLocation})</span>
+                    ) : null}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Billed: <strong className="text-slate-200">{formatDateDMY(alert.billDate)}</strong> • Grade:{' '}
+                    <strong className="text-emerald-300">{alert.mixGrade}</strong>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
+                  title="Mark cube test as checked and dismiss alert"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Checked</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Main KPI Stats Cards */}
       <div className={`grid ${kpiGridCols} gap-4`}>
@@ -707,7 +880,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Daily TM Trips Modal (Triggered when clicking Total TM Trips card) */}
+      {/* Daily TM Trips Modal */}
       {isTripsModalOpen && (
         <div
           onClick={() => setIsTripsModalOpen(false)}
