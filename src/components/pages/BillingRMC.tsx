@@ -518,6 +518,95 @@ export const BillingRMC: React.FC = () => {
     return resolvedRate;
   };
 
+  const handleSyncAllBatchRates = async () => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update invoice rates.');
+      return;
+    }
+
+    const activeSite = getActiveSiteKey() || currentSiteKey;
+    const latestCatalog = loadMaterialCategories(activeSite);
+    let changedCount = 0;
+
+    const updatedInvoices = sortInvoicesByDate(
+      invoices.map(inv => {
+        if (!inv.sourceBatchId && !String(inv.id || '').startsWith('INV-BATCH-')) {
+          return inv;
+        }
+        const latestRate = fetchRateForGrade(inv.mixGrade, latestCatalog);
+        if (latestRate > 0 && latestRate !== Number(inv.unitRate)) {
+          changedCount += 1;
+          const nextInv: RMCInvoice = {
+            ...inv,
+            unitRate: latestRate
+          };
+          nextInv.grandTotal = computeInvoiceTotalWithGst(nextInv, nextInv.applyGst !== false);
+          return nextInv;
+        }
+        return inv;
+      }),
+      sortDirection
+    );
+
+    if (changedCount === 0) {
+      alert('All batch-transferred invoices already use the latest catalog rates.');
+      return;
+    }
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
+      } catch {}
+    });
+    setInvoices(updatedInvoices);
+
+    if (supabase) {
+      try {
+        const rows = updatedInvoices
+          .filter(inv => inv.sourceBatchId || String(inv.id || '').startsWith('INV-BATCH-'))
+          .map(inv => {
+            const vol = Number(inv.volumeM3) || 0;
+            const rate = Number(inv.unitRate) || 0;
+            const concreteSub = vol * rate;
+            const discVal = Number(inv.discountValue) || 0;
+            const discAmt = inv.discountType === 'percentage'
+              ? (concreteSub * Math.min(Math.max(discVal, 0), 100)) / 100
+              : Math.min(Math.max(discVal, 0), concreteSub);
+            const pumpCharge = inv.pumpType !== 'none' ? (Number(inv.pumpRate) || 0) : 0;
+            const basic = Number((concreteSub - discAmt + pumpCharge).toFixed(2));
+            const cgst = inv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
+            const sgst = inv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
+            return {
+              id: inv.id,
+              site_name: currentSiteKey,
+              invoice_no: inv.invoiceNo,
+              date: inv.date,
+              customer_name: inv.clientName,
+              customer_gst: inv.applyGst ? inv.clientGstin : '',
+              mix_grade: inv.mixGrade,
+              volume_m3: inv.volumeM3,
+              rate_per_m3: inv.unitRate,
+              basic_amount: basic,
+              cgst_amount: cgst,
+              sgst_amount: sgst,
+              total_tax: Number((cgst + sgst).toFixed(2)),
+              total_amount: inv.grandTotal,
+              vehicle_no: inv.vehicleNo,
+              payment_mode: 'PENDING',
+              payment_status: 'UNPAID',
+              raw_data: inv,
+              updated_at: new Date().toISOString()
+            };
+          });
+        if (rows.length > 0) {
+          await (supabase as any).from('invoices').upsert(rows, { onConflict: 'id' });
+        }
+      } catch {}
+    }
+
+    alert(`Updated rates on ${changedCount} batch-transferred invoice(s).`);
+  };
+
   const handleMixGradeChange = (newGrade: string) => {
     const code = extractGradeCode({ grade: newGrade }) || newGrade;
     setMixGrade(code);
@@ -1662,6 +1751,18 @@ export const BillingRMC: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canEditOrDelete && invoices.some(inv => inv.sourceBatchId || String(inv.id || '').startsWith('INV-BATCH-')) && (
+            <button
+              type="button"
+              onClick={() => void handleSyncAllBatchRates()}
+              className="px-4 py-2.5 bg-[#0b1322] hover:bg-[#121c2d] text-amber-300 hover:text-white font-bold text-xs rounded-xl border border-amber-500/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
+              title="Update all batch-transferred bills to the current rate in Category of Material"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+              <span>Sync Batch Rates</span>
+            </button>
+          )}
+
           {canPrint && filteredInvoices.length > 0 && (
             <button
               type="button"
@@ -2113,6 +2214,8 @@ export const BillingRMC: React.FC = () => {
                   </div>
                   <input
                     type="number"
+                    step="any"
+                    inputMode="decimal"
                     value={unitRate}
                     onChange={(e) => {
                       const val = e.target.value;
