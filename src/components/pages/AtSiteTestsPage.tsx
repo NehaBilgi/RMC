@@ -47,6 +47,19 @@ interface CubeTestAlertItem {
   loadsCount: number;
 }
 
+interface CubeScheduleRow {
+  scheduleKey: string;
+  siteName: string;
+  siteLocation: string;
+  castDate: string;
+  mixGrade: string;
+  due7Date: string;
+  due14Date: string;
+  due28Date: string;
+  daysSinceCast: number;
+  loadsCount: number;
+}
+
 const getTodayLocalIso = (): string => {
   const now = new Date();
   const y = now.getFullYear();
@@ -67,6 +80,15 @@ const normalizeDateIso = (raw?: string): string => {
     return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
   }
   return '';
+};
+
+const addDaysIso = (isoStr: string, days: number): string => {
+  const norm = normalizeDateIso(isoStr);
+  if (!norm) return '';
+  const [y, m, d] = norm.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 };
 
 const getDiffDaysFromIso = (fromIso: string, toIso: string): number => {
@@ -233,6 +255,59 @@ const computeAllSitesCubeAlerts = (checkedSet: Set<string>): CubeTestAlertItem[]
   return alerts.sort((a, b) => a.ageDays - b.ageDays || a.siteName.localeCompare(b.siteName));
 };
 
+const computeAllSitesCubeSchedule = (): CubeScheduleRow[] => {
+  const todayIso = getTodayLocalIso();
+  const grouped = new Map<string, CubeScheduleRow>();
+  const seenInvoiceKeys = new Set<string>();
+
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('concrete360_site_invoices_')) continue;
+      const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
+      if (!sKey || sKey === 'DIRECT_PARTY') continue;
+
+      const invList = JSON.parse(localStorage.getItem(key) || '[]');
+      if (!Array.isArray(invList)) continue;
+
+      invList.forEach((inv: any, idx: number) => {
+        const normDate = normalizeDateIso(inv?.date || inv?.tripDate);
+        if (!normDate) return;
+
+        const vol = Number(inv?.volumeM3) || 0;
+        const dedupKey =
+          String(inv?.id || '').trim() ||
+          `${sKey}|${String(inv?.invoiceNo || idx).trim()}|${normDate}|${vol}`;
+        if (seenInvoiceKeys.has(dedupKey)) return;
+        seenInvoiceKeys.add(dedupKey);
+
+        const siteLocation = String(inv?.siteLocation || inv?.siteAddress || '').trim();
+        const mixGrade = String(inv?.mixGrade || 'M25').toUpperCase();
+        const grpKey = `${sKey}|${siteLocation.toLowerCase()}|${normDate}|${mixGrade}`;
+        const existing = grouped.get(grpKey);
+        if (existing) {
+          existing.loadsCount += 1;
+        } else {
+          grouped.set(grpKey, {
+            scheduleKey: grpKey,
+            siteName: sKey,
+            siteLocation,
+            castDate: normDate,
+            mixGrade,
+            due7Date: addDaysIso(normDate, 7),
+            due14Date: addDaysIso(normDate, 14),
+            due28Date: addDaysIso(normDate, 28),
+            daysSinceCast: getDiffDaysFromIso(normDate, todayIso),
+            loadsCount: 1
+          });
+        }
+      });
+    }
+  } catch {}
+
+  return Array.from(grouped.values()).sort((a, b) => b.castDate.localeCompare(a.castDate));
+};
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -359,6 +434,21 @@ export const AtSiteTestsPage: React.FC = () => {
       );
     });
   }, [tests, fromDate, toDate, searchQuery]);
+
+  const cubeScheduleRows = useMemo(() => {
+    const allRows = computeAllSitesCubeSchedule();
+    return allRows.filter((row) => {
+      if (fromDate && row.castDate < fromDate) return false;
+      if (toDate && row.castDate > toDate) return false;
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.toLowerCase().trim();
+      return (
+        row.siteName.toLowerCase().includes(q) ||
+        row.siteLocation.toLowerCase().includes(q) ||
+        row.mixGrade.toLowerCase().includes(q)
+      );
+    });
+  }, [fromDate, toDate, searchQuery, checkedCubeAlerts, cubeAlerts]);
 
   const stats = useMemo(() => {
     const total = filteredTests.length;
@@ -589,7 +679,7 @@ export const AtSiteTestsPage: React.FC = () => {
             <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search TM vehicle, grade, test ID..."
+              placeholder="Search site, TM vehicle, grade, test ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
@@ -635,6 +725,108 @@ export const AtSiteTestsPage: React.FC = () => {
 
         <div className="text-slate-400 text-right">
           Showing <strong className="text-white">{filteredTests.length}</strong> of {tests.length} records
+        </div>
+      </div>
+
+      {/* All Sites Cube Cast & Check-To Schedule */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+        <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
+          <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+            All Sites Cube Cast Schedule (7 / 14 / 28 Days • 3 Cubes)
+          </span>
+          <span className="text-[11px] text-slate-400">
+            {cubeScheduleRows.length} Site Cast(s)
+          </span>
+        </div>
+        <div className="overflow-x-auto w-full">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                <th className="py-3.5 px-6">Site Name</th>
+                <th className="py-3.5 px-6">Casted Date</th>
+                <th className="py-3.5 px-6">Grade</th>
+                <th className="py-3.5 px-6">Check To (7-Day)</th>
+                <th className="py-3.5 px-6">Check To (14-Day)</th>
+                <th className="py-3.5 px-6">Check To (28-Day)</th>
+                <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#121c2d] text-slate-200">
+              {cubeScheduleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                    No casted cube schedules found for the selected date range.
+                  </td>
+                </tr>
+              ) : (
+                cubeScheduleRows.map((row) => {
+                  const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
+                  const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
+                  const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
+
+                  const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
+                  const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
+                  const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
+
+                  const dueKey =
+                    is7Due && !checkedCubeAlerts.has(key7)
+                      ? key7
+                      : is14Due && !checkedCubeAlerts.has(key14)
+                        ? key14
+                        : is28Due && !checkedCubeAlerts.has(key28)
+                          ? key28
+                          : null;
+
+                  return (
+                    <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-3.5 px-6 font-sans">
+                        <strong className="text-emerald-400 font-bold uppercase block">{row.siteName}</strong>
+                        {row.siteLocation && (
+                          <span className="text-[10px] text-cyan-300 font-mono block">{row.siteLocation}</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-6 font-bold text-white whitespace-nowrap">
+                        {formatDateDDMMYYYY(row.castDate)}
+                      </td>
+                      <td className="py-3.5 px-6">
+                        <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                          {row.mixGrade}
+                        </span>
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due7Date)}
+                        {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due14Date)}
+                        {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due28Date)}
+                        {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className="py-3.5 px-6 text-right no-print">
+                        {dueKey ? (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkCubeAlertChecked(dueKey)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Mark Checked</span>
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            {row.daysSinceCast < 7 ? `Day ${Math.max(0, row.daysSinceCast)}` : 'Scheduled'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
