@@ -259,9 +259,8 @@ export const AtSiteTestsPage: React.FC = () => {
   const [cubeAlerts, setCubeAlerts] = useState<CubeTestAlertItem[]>(() =>
     computeAllSitesCubeAlerts(readCheckedCubeAlerts())
   );
-  const [isAlertPopupOpen, setIsAlertPopupOpen] = useState<boolean>(() =>
-    computeAllSitesCubeAlerts(readCheckedCubeAlerts()).length > 0
-  );
+  // Starts closed (no auto pop-up); shows red dot alert button instead
+  const [isAlertPopupOpen, setIsAlertPopupOpen] = useState<boolean>(false);
 
   const monthBounds = getCurrentMonthBounds();
   const [fromDate, setFromDate] = useState<string>(monthBounds.start);
@@ -508,8 +507,13 @@ export const AtSiteTestsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsAlertPopupOpen(true)}
-              className="px-4 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
+              className="relative px-4 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
+              title="Click to view due cube test dates for all sites"
             >
+              <span className="absolute -top-1 -right-1 flex h-3 w-3" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500 border border-white/80" />
+              </span>
               <AlertTriangle className="w-4 h-4 text-amber-400" />
               <span>Cube Alerts ({cubeAlerts.length})</span>
             </button>
@@ -736,10 +740,16 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Pop-Up Modal: All Sites Cube Testing Alerts (7, 14, 28 Days • 3 Cubes • 2-Day Window) */}
+      {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
       {isAlertPopupOpen && cubeAlerts.length > 0 && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 no-print">
-          <div className="bg-[#0b1322] border border-amber-500/40 rounded-3xl w-full max-w-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col font-mono">
+        <div
+          onClick={() => setIsAlertPopupOpen(false)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0b1322] border border-amber-500/40 rounded-3xl w-full max-w-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col font-mono"
+          >
             <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
@@ -750,7 +760,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     Cube Testing Alert ({cubeAlerts.length} Due)
                   </h3>
                   <p className="text-[11px] text-slate-400 font-sans">
-                    All sites 7 / 14 / 28-day billing schedule • 3 cubes per set (2-day alert window)
+                    All sites 7 / 14 / 28-day cast & billing schedule • 3 cubes per set (2-day alert window)
                   </p>
                 </div>
               </div>
@@ -789,7 +799,7 @@ export const AtSiteTestsPage: React.FC = () => {
                       ) : null}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      Billed: <strong className="text-slate-200">{formatDateDDMMYYYY(alert.billDate)}</strong> • Grade:{' '}
+                      Cast / Billed: <strong className="text-slate-200">{formatDateDDMMYYYY(alert.billDate)}</strong> • Grade:{' '}
                       <strong className="text-emerald-300">{alert.mixGrade}</strong>
                     </div>
                   </div>
@@ -798,7 +808,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     type="button"
                     onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
                     className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
-                    title="Mark cube test as checked and dismiss alert"
+                    title="Mark cube test as checked so it won't show again"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>Checked</span>
