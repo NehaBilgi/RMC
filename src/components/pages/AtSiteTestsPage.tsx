@@ -112,6 +112,12 @@ export interface AivTestReport {
   approvedBy: string;
 }
 
+interface CompanyPrintInfo {
+  name: string;
+  address: string;
+  phones: string[];
+}
+
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
 const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
@@ -119,18 +125,74 @@ const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
 const CUBE_VIDEO_BUCKET = 'cube-test-videos';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
-// Company print header details (no GST or bank account details)
-const COMPANY_PRINT_INFO = {
+const DEFAULT_COMPANY_PRINT_INFO: CompanyPrintInfo = {
   name: 'BILGI BUILDCON RMC',
-  address: 'Burnapur Road, Ainapur Gram, Vijayapura, Karnataka',
-  phone: '' // Add confirmed phone number here when ready
+  address: 'SY NO 118/13 AINAPUR GRAM BURNAPUR ROAD, VIJAYAPURA-586104',
+  phones: ['+91 9931175133', '+91 9591055133']
 };
 
-const buildPrintCompanyBlock = (subtitle: string, rightMetaHtml: string) => `
+const COMPANY_STORAGE_KEYS = [
+  'concrete360_company_details',
+  'concrete360_company_info',
+  'concrete360_company_profile',
+  'concrete360_company_settings',
+  'concrete360_company'
+];
+
+const readCompanyPrintInfo = (): CompanyPrintInfo => {
+  try {
+    for (const key of COMPANY_STORAGE_KEYS) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') continue;
+
+      const name = String(
+        parsed.companyName || parsed.name || parsed.businessName || DEFAULT_COMPANY_PRINT_INFO.name
+      ).trim();
+
+      const address = String(
+        parsed.officeAddress ||
+          parsed.corporateAddress ||
+          parsed.address ||
+          DEFAULT_COMPANY_PRINT_INFO.address
+      ).trim();
+
+      const rawPhones = [
+        parsed.contactNumber1,
+        parsed.contact1,
+        parsed.phone1,
+        parsed.phone,
+        parsed.contactNumber2,
+        parsed.contact2,
+        parsed.phone2,
+        ...(Array.isArray(parsed.phones) ? parsed.phones : [])
+      ]
+        .map((p) => String(p || '').trim())
+        .filter(Boolean);
+
+      const phones = Array.from(new Set(rawPhones));
+
+      return {
+        name: name || DEFAULT_COMPANY_PRINT_INFO.name,
+        address: address || DEFAULT_COMPANY_PRINT_INFO.address,
+        phones: phones.length > 0 ? phones : DEFAULT_COMPANY_PRINT_INFO.phones
+      };
+    }
+  } catch {}
+  return DEFAULT_COMPANY_PRINT_INFO;
+};
+
+const buildPrintCompanyBlock = (
+  company: CompanyPrintInfo,
+  subtitle: string,
+  rightMetaHtml: string
+) => `
   <div class="header">
     <div>
-      <h1>${COMPANY_PRINT_INFO.name}</h1>
-      <p class="company-addr">${COMPANY_PRINT_INFO.address}${COMPANY_PRINT_INFO.phone ? ` &bull; Phone: ${COMPANY_PRINT_INFO.phone}` : ''}</p>
+      <h1>${company.name}</h1>
+      <p class="company-addr">${company.address}</p>
+      ${company.phones.length > 0 ? `<p class="company-addr">Tel: ${company.phones.join(' / ')}</p>` : ''}
       <p>${subtitle}</p>
     </div>
     <div class="meta-right">
@@ -772,6 +834,10 @@ export const AtSiteTestsPage: React.FC = () => {
   const [activeSiteInfo, setActiveSiteInfo] = useState(getOngoingSiteDetails());
   const currentSiteKey = activeSiteInfo.siteName;
 
+  const [companyPrintInfo, setCompanyPrintInfo] = useState<CompanyPrintInfo>(() =>
+    readCompanyPrintInfo()
+  );
+
   // Collapsible Cast Schedule Dropdown State
   const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
 
@@ -863,6 +929,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const company = readCompanyPrintInfo();
     const s20 = computeSieveRows(COARSE_20MM_SIEVES, report.weights20 || {});
     const s10 = computeSieveRows(COARSE_10MM_SIEVES, report.weights10 || {});
 
@@ -912,6 +979,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </head>
         <body>
           ${buildPrintCompanyBlock(
+            company,
             'Quality Control &amp; Testing Laboratory &bull; Sieve Analysis of Coarse Aggregates (IS: 2386 Part I &amp; IS: 383:2016)',
             `<div><strong>Date:</strong> ${formatDateDDMMYYYY(report.testDate)}</div>`
           )}
@@ -944,7 +1012,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>${company.name} &bull; ${company.address}</span>
             <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
@@ -1030,6 +1098,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const company = readCompanyPrintInfo();
     const calc = computeMSandSieve(rep.weights || {});
     const rowsHtml = calc.rows
       .map(
@@ -1065,6 +1134,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </head>
         <body>
           ${buildPrintCompanyBlock(
+            company,
             'Quality Control &amp; Testing Laboratory &bull; Sieve Analysis of M-Sand / Fine Aggregate (IS: 2386 Part I &amp; IS: 383:2016)',
             `<div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>`
           )}
@@ -1128,7 +1198,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>${company.name} &bull; ${company.address}</span>
             <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
@@ -1247,6 +1317,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const company = readCompanyPrintInfo();
     const calc = computeAiv(rep.trials, rep.appType);
     const valOrBlank = (raw: string) => (raw !== '' ? raw : '');
 
@@ -1261,6 +1332,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </head>
         <body>
           ${buildPrintCompanyBlock(
+            company,
             'Quality Control &amp; Testing Laboratory &bull; Aggregate Impact Value (AIV) Test (IS: 2386 Part IV &amp; IS: 383:2016)',
             `<div><strong>Report Ref:</strong> ${rep.reportRef || '—'}</div><div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>`
           )}
@@ -1393,7 +1465,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>${company.name} &bull; ${company.address}</span>
             <span>IS: 2386 Part IV / IS: 383:2016 &bull; Page 1 of 1</span>
           </div>
 
@@ -1504,6 +1576,7 @@ export const AtSiteTestsPage: React.FC = () => {
       const details = getOngoingSiteDetails();
       setActiveSiteInfo(details);
       setTests(loadSiteTests(details.siteName));
+      setCompanyPrintInfo(readCompanyPrintInfo());
       const latestChecked = readCheckedCubeAlerts();
       setCheckedCubeAlerts(latestChecked);
       setCubeAlerts(computeAllSitesCubeAlerts(latestChecked));
@@ -1512,12 +1585,14 @@ export const AtSiteTestsPage: React.FC = () => {
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
+    window.addEventListener('concrete360_company_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
+      window.removeEventListener('concrete360_company_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
@@ -1840,6 +1915,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const company = readCompanyPrintInfo();
     const cubeList = normalizeTestCubes(test);
     const isMultiCube = cubeList.length > 1;
     const validStrengths = cubeList
@@ -1918,6 +1994,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </head>
         <body>
           ${buildPrintCompanyBlock(
+            company,
             'Quality Control &amp; Testing Laboratory &bull; Concrete Cube Compressive Strength Register (IS: 516 &amp; IS: 456:2000)',
             `<div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>`
           )}
@@ -1988,7 +2065,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>${company.name} &bull; ${company.address}</span>
             <span>IS: 516 / IS: 456:2000</span>
           </div>
 
@@ -2010,7 +2087,7 @@ export const AtSiteTestsPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
-                BILGI BUILDCON RMC ({currentSiteKey})
+                {companyPrintInfo.name} ({currentSiteKey})
               </span>
               <span className="text-xs font-mono text-slate-400">IS: 516 &amp; IS: 456:2000</span>
             </div>
@@ -2636,7 +2713,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   <th className="py-4 px-5">Sample Wt.</th>
                   <th className="py-4 px-5">FM</th>
                   <th className="py-4 px-5">Zone</th>
-                  <th className="py-4 px-5">Fines ({'<'} 150 µm)</th>
+                  <th className="py-4 px-5">Fines ({'<' } 150 µm)</th>
                   <th className="py-4 px-5">Status</th>
                   <th className="py-4 px-5 text-right">Actions</th>
                 </tr>
@@ -3002,7 +3079,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingTestId ? 'Edit Concrete Cube Test Sheet' : 'Concrete Cube Compressive Strength Test Sheet'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • Quality Control &amp; Testing Laboratory (IS: 516 &amp; IS: 456:2000)
+                    {companyPrintInfo.name} • Quality Control &amp; Testing Laboratory (IS: 516 &amp; IS: 456:2000)
                   </p>
                 </div>
               </div>
@@ -3425,7 +3502,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingAggId ? 'Edit Aggregate Sieve Analysis' : 'Coarse Aggregate Sieve Analysis Test'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part I &amp; IS: 383:2016
+                    {companyPrintInfo.name} • IS: 2386 Part I &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
@@ -3663,7 +3740,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingMsandId ? 'Edit M-Sand Sieve Analysis' : 'M-Sand / Fine Aggregate Sieve Analysis'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part I &amp; IS: 383:2016
+                    {companyPrintInfo.name} • IS: 2386 Part I &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
@@ -3914,7 +3991,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingAivId ? 'Edit Aggregate Impact Value (AIV) Test' : 'Aggregate Impact Value (AIV) Test'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part IV &amp; IS: 383:2016
+                    {companyPrintInfo.name} • IS: 2386 Part IV &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
