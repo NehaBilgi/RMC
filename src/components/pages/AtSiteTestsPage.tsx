@@ -12,12 +12,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Check,
-  Camera,
-  Layers,
-  Hammer,
-  Filter,
-  Scale,
-  XCircle
+  Camera
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -58,8 +53,6 @@ export interface ConcreteSiteTest {
   approvedBy?: string;
   remarks?: string;
 }
-
-type LabTabId = 'cube' | 'coarse-sieve' | 'aiv' | 'msand-sieve' | 'bulk-density';
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
@@ -110,87 +103,6 @@ interface CubeFormRow {
   photoBefore: string;
   photoAfter: string;
 }
-
-// ---------------- IS 383:2016 AGGREGATE & SAND LIMITS ----------------
-interface SieveDef {
-  key: string;
-  label: string;
-  min?: number;
-  max?: number;
-  limitLabel: string;
-  isPan?: boolean;
-}
-
-const COARSE_20MM_SIEVES: SieveDef[] = [
-  { key: '40', label: '40 mm', min: 100, max: 100, limitLabel: '100' },
-  { key: '20', label: '20 mm', min: 85, max: 100, limitLabel: '85-100' },
-  { key: '10', label: '10 mm', min: 0, max: 20, limitLabel: '0-20' },
-  { key: '4.75', label: '4.75 mm', min: 0, max: 5, limitLabel: '0-5' },
-  { key: 'pan', label: 'Pan', limitLabel: '—', isPan: true }
-];
-
-const COARSE_10MM_SIEVES: SieveDef[] = [
-  { key: '12.5', label: '12.5 mm', min: 100, max: 100, limitLabel: '100' },
-  { key: '10', label: '10 mm', min: 85, max: 100, limitLabel: '85-100' },
-  { key: '4.75', label: '4.75 mm', min: 0, max: 20, limitLabel: '0-20' },
-  { key: '2.36', label: '2.36 mm', min: 0, max: 5, limitLabel: '0-5' },
-  { key: 'pan', label: 'Pan', limitLabel: '—', isPan: true }
-];
-
-interface FineSieveDef {
-  key: string;
-  label: string;
-  isPan?: boolean;
-  zone1?: [number, number];
-  zone2?: [number, number];
-  zone3?: [number, number];
-  zone4?: [number, number];
-  zoneLabels: [string, string, string, string];
-}
-
-const MSAND_SIEVES: FineSieveDef[] = [
-  { key: '10', label: '10 mm', zone1: [100, 100], zone2: [100, 100], zone3: [100, 100], zone4: [100, 100], zoneLabels: ['100', '100', '100', '100'] },
-  { key: '4.75', label: '4.75 mm', zone1: [90, 100], zone2: [90, 100], zone3: [90, 100], zone4: [95, 100], zoneLabels: ['90-100', '90-100', '90-100', '95-100'] },
-  { key: '2.36', label: '2.36 mm', zone1: [60, 95], zone2: [75, 100], zone3: [85, 100], zone4: [95, 100], zoneLabels: ['60-95', '75-100', '85-100', '95-100'] },
-  { key: '1.18', label: '1.18 mm', zone1: [30, 70], zone2: [55, 90], zone3: [75, 100], zone4: [90, 100], zoneLabels: ['30-70', '55-90', '75-100', '90-100'] },
-  { key: '600', label: '600 µm', zone1: [15, 34], zone2: [35, 59], zone3: [60, 79], zone4: [80, 100], zoneLabels: ['15-34', '35-59', '60-79', '80-100'] },
-  { key: '300', label: '300 µm', zone1: [5, 20], zone2: [8, 30], zone3: [12, 40], zone4: [15, 50], zoneLabels: ['5-20', '8-30', '12-40', '15-50'] },
-  { key: '150', label: '150 µm', zone1: [0, 20], zone2: [0, 20], zone3: [0, 20], zone4: [0, 15], zoneLabels: ['0-10*', '0-10*', '0-10*', '0-15*'] },
-  { key: 'pan', label: 'Pan (< 150 µm)', isPan: true, zoneLabels: ['—', '—', '—', '—'] }
-];
-
-const toNum = (val: string): number => {
-  const n = parseFloat(val);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-};
-
-const pct = (part: number, total: number): number => {
-  if (total <= 0) return 0;
-  return Number(((part / total) * 100).toFixed(2));
-};
-
-const computeSieveRows = (sieves: SieveDef[], weights: Record<string, string>) => {
-  const totalWeight = sieves.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
-  let cumRetained = 0;
-  let allPass = totalWeight > 0;
-
-  const rows = sieves.map((s) => {
-    const ret = toNum(weights[s.key] || '');
-    cumRetained += ret;
-    const pctCumRet = pct(cumRetained, totalWeight);
-    const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
-
-    let ok: boolean | null = null;
-    if (totalWeight > 0 && !s.isPan && s.min !== undefined && s.max !== undefined) {
-      ok = pctPassing >= s.min && pctPassing <= s.max;
-      if (!ok) allPass = false;
-    }
-
-    return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing, ok };
-  });
-
-  return { rows, totalWeight: Number(totalWeight.toFixed(2)), conforms: totalWeight > 0 ? allPass : null };
-};
 
 const getTodayLocalIso = (): string => {
   const now = new Date();
@@ -545,162 +457,6 @@ export const AtSiteTestsPage: React.FC = () => {
   const [activeSiteInfo, setActiveSiteInfo] = useState(getOngoingSiteDetails());
   const currentSiteKey = activeSiteInfo.siteName;
 
-  const [activeLabTab, setActiveLabTab] = useState<LabTabId>('cube');
-
-  // ---------------- AGGREGATE & SAND LAB STATE ----------------
-  const [labMeta, setLabMeta] = useState({
-    project: currentSiteKey,
-    sourceQuarry: '',
-    reportRef: `LAB-${Math.floor(100 + Math.random() * 900)}`,
-    date: getTodayLocalIso(),
-    remarks: '',
-    testedBy: 'Lab Technician / QC Officer',
-    checkedBy: 'Quality Control Engineer',
-    approvedBy: 'Quality Head / Plant Incharge'
-  });
-  const [coarse20, setCoarse20] = useState<Record<string, string>>({});
-  const [coarse10, setCoarse10] = useState<Record<string, string>>({});
-  const [aivAppType, setAivAppType] = useState<'wearing' | 'general'>('general');
-  const [aivTrials, setAivTrials] = useState([
-    { w1: '', w2: '', b: '', c: '' },
-    { w1: '', w2: '', b: '', c: '' },
-    { w1: '', w2: '', b: '', c: '' }
-  ]);
-  const [msandWeights, setMsandWeights] = useState<Record<string, string>>({});
-  const [bdMeasureL, setBdMeasureL] = useState('3.0');
-  const [bdGs, setBdGs] = useState('2.65');
-  const [bdLoose, setBdLoose] = useState([
-    { w1: '', w2: '' },
-    { w1: '', w2: '' }
-  ]);
-  const [bdRodded, setBdRodded] = useState([
-    { w1: '', w2: '' },
-    { w1: '', w2: '' }
-  ]);
-
-  const res20 = useMemo(() => computeSieveRows(COARSE_20MM_SIEVES, coarse20), [coarse20]);
-  const res10 = useMemo(() => computeSieveRows(COARSE_10MM_SIEVES, coarse10), [coarse10]);
-
-  const aivCalc = useMemo(() => {
-    const trials = aivTrials.map((t) => {
-      const w1 = toNum(t.w1);
-      const w2 = toNum(t.w2);
-      const a = w2 > w1 ? Number((w2 - w1).toFixed(2)) : 0;
-      const b = toNum(t.b);
-      const c = toNum(t.c);
-      const lossPct = a > 0 && (b > 0 || c > 0) ? Number((((a - (b + c)) / a) * 100).toFixed(2)) : 0;
-      const aivPct = a > 0 && b > 0 ? Number(((b / a) * 100).toFixed(2)) : null;
-      return { w1, w2, a, b, c, lossPct, aivPct };
-    });
-
-    const validAivs = trials.map((t) => t.aivPct).filter((v): v is number => v !== null);
-    const meanAiv =
-      validAivs.length > 0
-        ? Number((validAivs.reduce((s, v) => s + v, 0) / validAivs.length).toFixed(2))
-        : null;
-    const maxLimit = aivAppType === 'wearing' ? 30 : 45;
-    const conforms = meanAiv !== null ? meanAiv <= maxLimit : null;
-    return { trials, meanAiv, maxLimit, conforms };
-  }, [aivTrials, aivAppType]);
-
-  const msandCalc = useMemo(() => {
-    const totalWeight = MSAND_SIEVES.reduce((sum, s) => sum + toNum(msandWeights[s.key] || ''), 0);
-    let cumRetained = 0;
-    let sumPctCumRetForFM = 0;
-
-    const rows = MSAND_SIEVES.map((s) => {
-      const ret = toNum(msandWeights[s.key] || '');
-      cumRetained += ret;
-      const pctCumRet = pct(cumRetained, totalWeight);
-      const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
-      if (!s.isPan) {
-        sumPctCumRetForFM += pctCumRet;
-      }
-      return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing };
-    });
-
-    const fm = totalWeight > 0 ? Number((sumPctCumRetForFM / 100).toFixed(2)) : null;
-    const siltPct = totalWeight > 0 ? pct(toNum(msandWeights['pan'] || ''), totalWeight) : null;
-
-    let zone = '—';
-    if (totalWeight > 0) {
-      const matchesZone = (zKey: 'zone1' | 'zone2' | 'zone3' | 'zone4') =>
-        rows.every((r) => {
-          if (r.isPan || !r[zKey]) return true;
-          const [min, max] = r[zKey]!;
-          return r.pctPassing >= min && r.pctPassing <= max;
-        });
-      if (matchesZone('zone2')) zone = 'Zone II';
-      else if (matchesZone('zone1')) zone = 'Zone I';
-      else if (matchesZone('zone3')) zone = 'Zone III';
-      else if (matchesZone('zone4')) zone = 'Zone IV';
-      else zone = 'Non-Conforming';
-    }
-
-    const conforms = totalWeight > 0 && zone !== 'Non-Conforming' && (siltPct === null || siltPct <= 15);
-    return { rows, totalWeight: Number(totalWeight.toFixed(2)), sumPctCumRetForFM: Number(sumPctCumRetForFM.toFixed(2)), fm, siltPct, zone, conforms: totalWeight > 0 ? conforms : null };
-  }, [msandWeights]);
-
-  const bdCalc = useMemo(() => {
-    const vL = toNum(bdMeasureL) || 3;
-    const gs = toNum(bdGs) || 2.65;
-
-    const calcTrial = (t: { w1: string; w2: string }) => {
-      const w1 = toNum(t.w1);
-      const w2 = toNum(t.w2);
-      const w = w2 > w1 ? Number((w2 - w1).toFixed(3)) : 0;
-      const densityKgL = w > 0 && vL > 0 ? Number((w / vL).toFixed(3)) : null;
-      const densityKgM3 = densityKgL !== null ? Math.round(densityKgL * 1000) : null;
-      const voidsPct = densityKgL !== null && gs > 0 ? Number((((gs - densityKgL) / gs) * 100).toFixed(2)) : null;
-      return { w1, w2, w, densityKgL, densityKgM3, voidsPct };
-    };
-
-    const loose = bdLoose.map(calcTrial);
-    const rodded = bdRodded.map(calcTrial);
-
-    const avgOf = (arr: (number | null)[]) => {
-      const valid = arr.filter((x): x is number => x !== null);
-      if (valid.length === 0) return null;
-      return Number((valid.reduce((s, x) => s + x, 0) / valid.length).toFixed(2));
-    };
-
-    return {
-      vL,
-      gs,
-      loose,
-      rodded,
-      meanLooseKgM3: avgOf(loose.map((x) => x.densityKgM3)),
-      meanLooseVoids: avgOf(loose.map((x) => x.voidsPct)),
-      meanRoddedKgM3: avgOf(rodded.map((x) => x.densityKgM3)),
-      meanRoddedVoids: avgOf(rodded.map((x) => x.voidsPct))
-    };
-  }, [bdMeasureL, bdGs, bdLoose, bdRodded]);
-
-  const handleClearLabTab = () => {
-    if (activeLabTab === 'coarse-sieve') {
-      setCoarse20({});
-      setCoarse10({});
-    } else if (activeLabTab === 'aiv') {
-      setAivTrials([
-        { w1: '', w2: '', b: '', c: '' },
-        { w1: '', w2: '', b: '', c: '' },
-        { w1: '', w2: '', b: '', c: '' }
-      ]);
-    } else if (activeLabTab === 'msand-sieve') {
-      setMsandWeights({});
-    } else if (activeLabTab === 'bulk-density') {
-      setBdLoose([
-        { w1: '', w2: '' },
-        { w1: '', w2: '' }
-      ]);
-      setBdRodded([
-        { w1: '', w2: '' },
-        { w1: '', w2: '' }
-      ]);
-    }
-  };
-
-  // ---------------- CUBE TEST STATE ----------------
   const loadSiteTests = (siteKey: string): ConcreteSiteTest[] => {
     try {
       const saved = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
@@ -801,6 +557,7 @@ export const AtSiteTestsPage: React.FC = () => {
     }));
   };
 
+  // Auto-calculated Age (Days) & Average Compressive Strength (N/mm²)
   const calculatedAgeDays = useMemo(() => {
     const diff = getDiffDaysFromIso(formData.castingDate, formData.testDate);
     return diff >= 0 ? diff : 0;
@@ -1270,14 +1027,6 @@ export const AtSiteTestsPage: React.FC = () => {
     win.document.close();
   };
 
-  const labTabs: { id: LabTabId; label: string; std: string; icon: React.ReactNode }[] = [
-    { id: 'cube', label: 'Cube Test Sheet', std: 'IS: 516', icon: <FlaskConical className="w-4 h-4" /> },
-    { id: 'coarse-sieve', label: 'Coarse Sieve (20 & 10 mm)', std: 'IS: 2386 Pt I', icon: <Layers className="w-4 h-4" /> },
-    { id: 'aiv', label: 'Aggregate Impact (AIV)', std: 'IS: 2386 Pt IV', icon: <Hammer className="w-4 h-4" /> },
-    { id: 'msand-sieve', label: 'M-Sand Sieve Analysis', std: 'IS: 383:2016', icon: <Filter className="w-4 h-4" /> },
-    { id: 'bulk-density', label: 'Sand Bulk Density', std: 'IS: 2386 Pt III', icon: <Scale className="w-4 h-4" /> }
-  ];
-
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
       {/* Top Banner Header */}
@@ -1291,10 +1040,10 @@ export const AtSiteTestsPage: React.FC = () => {
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
                 BILGI BUILDCON RMC ({currentSiteKey})
               </span>
-              <span className="text-xs font-mono text-slate-400">IS: 516 / IS: 2386 / IS: 383:2016</span>
+              <span className="text-xs font-mono text-slate-400">IS: 516 & IS: 456:2000</span>
             </div>
             <h2 className="text-xl font-black text-white mt-1 tracking-tight">
-              Quality Control & At-Site Testing Laboratory
+              Concrete Cube Compressive Strength Register
             </h2>
           </div>
         </div>
@@ -1316,922 +1065,357 @@ export const AtSiteTestsPage: React.FC = () => {
             </button>
           )}
 
-          {activeLabTab === 'cube' ? (
-            canCreate && (
-              <button
-                onClick={handleOpenAdd}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 transition cursor-pointer active:scale-95"
-              >
-                <Plus className="w-4 h-4 stroke-[3]" />
-                <span>+ New Cube Test Sheet</span>
-              </button>
-            )
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleClearLabTab}
-                className="px-4 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4 text-amber-400" />
-                <span>Clear Values</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 transition cursor-pointer active:scale-95"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print Report</span>
-              </button>
-            </>
+          {canCreate && (
+            <button
+              onClick={handleOpenAdd}
+              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 transition cursor-pointer active:scale-95"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>+ New Cube Test Sheet</span>
+            </button>
           )}
         </div>
       </div>
 
-      {/* Test Type Selector Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 no-print">
-        {labTabs.map((t) => {
-          const active = activeLabTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveLabTab(t.id)}
-              className={`p-3.5 rounded-2xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
-                active
-                  ? 'bg-blue-600/20 border-blue-500 text-white shadow-lg shadow-blue-600/15'
-                  : 'bg-[#0b1322] border-[#1b273d] text-slate-400 hover:text-white hover:border-slate-600'
-              }`}
-            >
-              <div className={`p-2 rounded-xl shrink-0 ${active ? 'bg-blue-600 text-white' : 'bg-[#070d1a] text-cyan-400'}`}>
-                {t.icon}
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-black truncate">{t.label}</div>
-                <div className="text-[10px] font-mono text-slate-400 truncate">{t.std}</div>
-              </div>
-            </button>
-          );
-        })}
+      {/* KPI Stats Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 font-mono no-print">
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
+          <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+            <FlaskConical className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Cubes Tested</span>
+            <strong className="text-white text-lg">
+              {stats.totalCubes} Cubes ({stats.totalReports} Sheets)
+            </strong>
+          </div>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Quality Passed</span>
+            <strong className="text-emerald-400 text-lg">{stats.passed} Sheets</strong>
+          </div>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Results Pending</span>
+            <strong className="text-amber-400 text-lg">{stats.pending} Sheets</strong>
+          </div>
+        </div>
+
+        <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Avg Comp. Strength</span>
+            <strong className="text-cyan-300 text-lg">{stats.avgStrength} N/mm²</strong>
+          </div>
+        </div>
       </div>
 
-      {/* ===================== AGGREGATE & SAND LAB TABS ===================== */}
-      {activeLabTab !== 'cube' && (
-        <div className="space-y-6">
-          {/* Shared Metadata Strip */}
-          <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl font-mono text-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Client / Project</label>
-              <input
-                type="text"
-                placeholder="e.g. G B BILGI"
-                value={labMeta.project}
-                onChange={(e) => setLabMeta({ ...labMeta, project: e.target.value })}
-                className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Source / Quarry</label>
-              <input
-                type="text"
-                placeholder="e.g. M B Bilgi Crusher"
-                value={labMeta.sourceQuarry}
-                onChange={(e) => setLabMeta({ ...labMeta, sourceQuarry: e.target.value })}
-                className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Report Ref</label>
-              <input
-                type="text"
-                value={labMeta.reportRef}
-                onChange={(e) => setLabMeta({ ...labMeta, reportRef: e.target.value })}
-                className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-300 font-bold outline-none focus:border-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Date</label>
-              <input
-                type="date"
-                value={labMeta.date}
-                onChange={(e) => setLabMeta({ ...labMeta, date: e.target.value })}
-                className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
-              />
-            </div>
+      {/* Date & Search Filters */}
+      <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl no-print">
+        <div className="flex flex-wrap items-center gap-3 flex-1">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
+            <input
+              type="text"
+              placeholder="Search site, cube mark, grade..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
+            />
           </div>
 
-          {/* 1. COARSE AGGREGATE SIEVE ANALYSIS */}
-          {activeLabTab === 'coarse-sieve' && (
-            <div className="space-y-6 font-mono">
-              {[
-                { title: '1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate', data: res20, state: coarse20, setState: setCoarse20 },
-                { title: '2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate', data: res10, state: coarse10, setState: setCoarse10 }
-              ].map((block) => (
-                <div key={block.title} className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl">
-                  <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-cyan-300">{block.title}</h3>
-                    {block.data.conforms !== null && (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                          block.data.conforms
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                            : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                        }`}
-                      >
-                        {block.data.conforms ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                        <span>{block.data.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#1b273d] text-[10px] uppercase text-slate-400 bg-[#070d1a]/50">
-                          <th className="py-3 px-5">IS Sieve Size</th>
-                          <th className="py-3 px-5">Retained Weight (g)</th>
-                          <th className="py-3 px-5">Cumulative Retained (g)</th>
-                          <th className="py-3 px-5">% Cum. Retained</th>
-                          <th className="py-3 px-5">% Passing</th>
-                          <th className="py-3 px-5">IS 383 Limit (%)</th>
-                          <th className="py-3 px-5 text-center">Check</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#121c2d]">
-                        {block.data.rows.map((r) => (
-                          <tr key={r.key} className="hover:bg-[#0e1728]">
-                            <td className="py-3 px-5 font-bold text-white">{r.label}</td>
-                            <td className="py-2.5 px-5">
-                              <input
-                                type="number"
-                                step="any"
-                                min="0"
-                                placeholder="0"
-                                value={block.state[r.key] || ''}
-                                onChange={(e) => block.setState({ ...block.state, [r.key]: e.target.value })}
-                                className="w-28 px-3 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none focus:border-cyan-400"
-                              />
-                            </td>
-                            <td className="py-3 px-5 text-slate-300">{r.cumRetained}</td>
-                            <td className="py-3 px-5 text-slate-300">{r.pctCumRet}%</td>
-                            <td className="py-3 px-5 font-black text-cyan-300">{r.pctPassing}%</td>
-                            <td className="py-3 px-5 text-slate-400">{r.limitLabel}</td>
-                            <td className="py-3 px-5 text-center">
-                              {r.ok === null ? (
-                                <span className="text-slate-600">—</span>
-                              ) : r.ok ? (
-                                <span className="text-emerald-400 font-bold">OK</span>
-                              ) : (
-                                <span className="text-rose-400 font-bold">OUT</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                        <tr className="bg-[#070d1a]/70 font-bold">
-                          <td className="py-3 px-5 text-white">Total Sample Weight</td>
-                          <td className="py-3 px-5 text-emerald-400">{block.data.totalWeight} g</td>
-                          <td colSpan={5} className="py-3 px-5 text-right text-slate-400">
-                            Test Date: {formatDateDDMMYYYY(labMeta.date)}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+            <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="bg-transparent text-white outline-none cursor-pointer text-xs"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
+            <span className="text-slate-400 text-[10px] font-bold uppercase">To:</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="bg-transparent text-white outline-none cursor-pointer text-xs"
+            />
+          </div>
+
+          {(fromDate || toDate || searchQuery) && (
+            <button
+              onClick={() => {
+                const b = getCurrentMonthBounds();
+                setFromDate(b.start);
+                setToDate(b.end);
+                setSearchQuery('');
+              }}
+              className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              title="Reset Filters"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Reset</span>
+            </button>
           )}
+        </div>
 
-          {/* 2. AGGREGATE IMPACT VALUE (AIV) */}
-          {activeLabTab === 'aiv' && (
-            <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-              <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-cyan-300">
-                    Aggregate Impact Value (AIV) Test — IS: 2386 Part IV
-                  </h3>
-                  <p className="text-[11px] text-slate-400 font-sans">
-                    15 Blows (Drop Height: 380 ± 5 mm) • Oven Dried (100–110°C for 4 hrs)
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAivAppType('wearing')}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
-                      aivAppType === 'wearing'
-                        ? 'bg-blue-600 text-white border-blue-500'
-                        : 'bg-[#0b1322] text-slate-400 border-[#1b273d]'
-                    }`}
-                  >
-                    Wearing Surfaces (Max 30%)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAivAppType('general')}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
-                      aivAppType === 'general'
-                        ? 'bg-blue-600 text-white border-blue-500'
-                        : 'bg-[#0b1322] text-slate-400 border-[#1b273d]'
-                    }`}
-                  >
-                    General RCC (Max 45%)
-                  </button>
-                </div>
-              </div>
+        <div className="text-slate-400 text-right">
+          Showing <strong className="text-white">{filteredTests.length}</strong> of {tests.length} reports
+        </div>
+      </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#1b273d] text-[10px] uppercase text-slate-400 bg-[#070d1a]/50">
-                      <th className="py-3 px-4">#</th>
-                      <th className="py-3 px-4">Observation / Parameter</th>
-                      <th className="py-3 px-4">Trial 1</th>
-                      <th className="py-3 px-4">Trial 2</th>
-                      <th className="py-3 px-4">Trial 3</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#121c2d]">
-                    {[
-                      { no: 1, label: 'Weight of empty steel cup (W₁) in g', field: 'w1' as const },
-                      { no: 2, label: 'Weight of cup + oven-dried sample (W₂) in g', field: 'w2' as const }
-                    ].map((row) => (
-                      <tr key={row.no}>
-                        <td className="py-3 px-4 text-slate-400">{row.no}</td>
-                        <td className="py-3 px-4 font-sans text-slate-200">{row.label}</td>
-                        {aivTrials.map((t, idx) => (
-                          <td key={idx} className="py-2.5 px-4">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              placeholder="0"
-                              value={t[row.field]}
-                              onChange={(e) => {
-                                const next = [...aivTrials];
-                                next[idx] = { ...next[idx], [row.field]: e.target.value };
-                                setAivTrials(next);
-                              }}
-                              className="w-28 px-3 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none"
-                            />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">3</td>
-                      <td className="py-3 px-4 font-sans text-white font-bold">Net weight of sample, A = (W₂ - W₁) in g</td>
-                      {aivCalc.trials.map((t, idx) => (
-                        <td key={idx} className="py-3 px-4 text-cyan-300 font-black">{t.a || '—'}</td>
-                      ))}
-                    </tr>
-                    {[
-                      { no: 4, label: 'Fraction passing 2.36 mm sieve after 15 blows (B) in g', field: 'b' as const },
-                      { no: 5, label: 'Fraction retained on 2.36 mm sieve (C) in g', field: 'c' as const }
-                    ].map((row) => (
-                      <tr key={row.no}>
-                        <td className="py-3 px-4 text-slate-400">{row.no}</td>
-                        <td className="py-3 px-4 font-sans text-slate-200">{row.label}</td>
-                        {aivTrials.map((t, idx) => (
-                          <td key={idx} className="py-2.5 px-4">
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              placeholder="0"
-                              value={t[row.field]}
-                              onChange={(e) => {
-                                const next = [...aivTrials];
-                                next[idx] = { ...next[idx], [row.field]: e.target.value };
-                                setAivTrials(next);
-                              }}
-                              className="w-28 px-3 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none"
-                            />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">6</td>
-                      <td className="py-3 px-4 font-sans text-slate-200">Weight loss check = [(A - (B+C)) / A] × 100 (Max 1%)</td>
-                      {aivCalc.trials.map((t, idx) => (
-                        <td key={idx} className={`py-3 px-4 font-bold ${Math.abs(t.lossPct) > 1 ? 'text-rose-400' : 'text-slate-300'}`}>
-                          {t.a > 0 ? `${t.lossPct}%` : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">7</td>
-                      <td className="py-3 px-4 font-sans text-white font-bold">Aggregate Impact Value (%) = (B / A) × 100</td>
-                      {aivCalc.trials.map((t, idx) => (
-                        <td key={idx} className="py-3 px-4 text-emerald-400 font-black">
-                          {t.aivPct !== null ? `${t.aivPct}%` : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                    <tr className="bg-[#070d1a] font-black text-sm">
-                      <td className="py-4 px-4" colSpan={2}>
-                        Mean Aggregate Impact Value (Max {aivCalc.maxLimit}%)
+      {/* All Sites Cube Cast & Check-To Schedule */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+        <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
+          <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+            All Sites Cube Cast Schedule (7 / 14 / 28 Days • 3 Cubes)
+          </span>
+          <span className="text-[11px] text-slate-400">
+            {cubeScheduleRows.length} Site Cast(s)
+          </span>
+        </div>
+        <div className="overflow-x-auto w-full">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                <th className="py-3.5 px-6">Site Name</th>
+                <th className="py-3.5 px-6">Casted Date</th>
+                <th className="py-3.5 px-6">Grade</th>
+                <th className="py-3.5 px-6">Check To (7-Day)</th>
+                <th className="py-3.5 px-6">Check To (14-Day)</th>
+                <th className="py-3.5 px-6">Check To (28-Day)</th>
+                <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#121c2d] text-slate-200">
+              {cubeScheduleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                    No casted cube schedules found for the selected date range.
+                  </td>
+                </tr>
+              ) : (
+                cubeScheduleRows.map((row) => {
+                  const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
+                  const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
+                  const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
+
+                  const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
+                  const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
+                  const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
+
+                  const dueKey =
+                    is7Due && !checkedCubeAlerts.has(key7)
+                      ? key7
+                      : is14Due && !checkedCubeAlerts.has(key14)
+                        ? key14
+                        : is28Due && !checkedCubeAlerts.has(key28)
+                          ? key28
+                          : null;
+
+                  return (
+                    <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-3.5 px-6 font-sans">
+                        <strong className="text-emerald-400 font-bold uppercase block">{row.siteName}</strong>
+                        {row.siteLocation && (
+                          <span className="text-[10px] text-cyan-300 font-mono block">{row.siteLocation}</span>
+                        )}
                       </td>
-                      <td className="py-4 px-4 text-emerald-400" colSpan={2}>
-                        {aivCalc.meanAiv !== null ? `${aivCalc.meanAiv}%` : 'Enter trial values'}
+                      <td className="py-3.5 px-6 font-bold text-white whitespace-nowrap">
+                        {formatDateDDMMYYYY(row.castDate)}
                       </td>
-                      <td className="py-4 px-4">
-                        {aivCalc.conforms !== null && (
-                          <span
-                            className={`px-3 py-1 rounded-full text-[11px] border ${
-                              aivCalc.conforms
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                            }`}
+                      <td className="py-3.5 px-6">
+                        <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                          {row.mixGrade}
+                        </span>
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due7Date)}
+                        {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due14Date)}
+                        {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                        {formatDateDDMMYYYY(row.due28Date)}
+                        {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                      </td>
+                      <td className="py-3.5 px-6 text-right no-print">
+                        {dueKey ? (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkCubeAlertChecked(dueKey)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
                           >
-                            {aivCalc.conforms ? 'CONFORMING' : 'NON-CONFORMING'}
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Mark Checked</span>
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">
+                            {row.daysSinceCast < 7 ? `Day ${Math.max(0, row.daysSinceCast)}` : 'Scheduled'}
                           </span>
                         )}
                       </td>
                     </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* 3. M-SAND SIEVE ANALYSIS */}
-          {activeLabTab === 'msand-sieve' && (
-            <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-              <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-black uppercase tracking-wider text-cyan-300">
-                  Sieve Analysis of M-Sand / Fine Aggregate (IS: 2386 Part I & IS: 383:2016)
-                </h3>
-                <span className="text-xs font-bold text-emerald-400">
-                  Zone: {msandCalc.zone}
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#1b273d] text-[10px] uppercase text-slate-400 bg-[#070d1a]/50">
-                      <th className="py-3 px-4">IS Sieve</th>
-                      <th className="py-3 px-4">Ret. Wt (g)</th>
-                      <th className="py-3 px-4">Cum. Ret (g)</th>
-                      <th className="py-3 px-4">% Cum. Ret</th>
-                      <th className="py-3 px-4">% Passing</th>
-                      <th className="py-3 px-4">Zone I</th>
-                      <th className="py-3 px-4">Zone II</th>
-                      <th className="py-3 px-4">Zone III</th>
-                      <th className="py-3 px-4">Zone IV</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#121c2d]">
-                    {msandCalc.rows.map((r) => (
-                      <tr key={r.key} className="hover:bg-[#0e1728]">
-                        <td className="py-3 px-4 font-bold text-white">{r.label}</td>
-                        <td className="py-2.5 px-4">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            placeholder="0"
-                            value={msandWeights[r.key] || ''}
-                            onChange={(e) => setMsandWeights({ ...msandWeights, [r.key]: e.target.value })}
-                            className="w-24 px-2.5 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none"
-                          />
-                        </td>
-                        <td className="py-3 px-4 text-slate-300">{r.cumRetained}</td>
-                        <td className="py-3 px-4 text-slate-300">{r.pctCumRet}%</td>
-                        <td className="py-3 px-4 font-black text-cyan-300">{r.pctPassing}%</td>
-                        <td className="py-3 px-4 text-slate-400">{r.zoneLabels[0]}</td>
-                        <td className="py-3 px-4 text-slate-400">{r.zoneLabels[1]}</td>
-                        <td className="py-3 px-4 text-slate-400">{r.zoneLabels[2]}</td>
-                        <td className="py-3 px-4 text-slate-400">{r.zoneLabels[3]}</td>
-                      </tr>
-                    ))}
-                    <tr className="bg-[#070d1a] font-bold">
-                      <td className="py-3 px-4 text-white">Total (Σ)</td>
-                      <td className="py-3 px-4 text-emerald-400">{msandCalc.totalWeight} g</td>
-                      <td className="py-3 px-4">—</td>
-                      <td className="py-3 px-4 text-cyan-300">Σ = {msandCalc.sumPctCumRetForFM}</td>
-                      <td colSpan={5} className="py-3 px-4 text-slate-400">
-                        *For crushed sand, up to 20% passing 150 µm is permissible (IS 383 Table 9).
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-5 border-t border-[#1b273d] bg-[#070d1a]/50">
-                <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Fineness Modulus (FM)</span>
-                  <strong className="text-lg text-cyan-300">{msandCalc.fm !== null ? msandCalc.fm : '—'}</strong>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Determined Zone</span>
-                  <strong className="text-lg text-white">{msandCalc.zone}</strong>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Silt / Micro-fines (< 150 µm)</span>
-                  <strong className={`text-lg ${msandCalc.siltPct !== null && msandCalc.siltPct > 15 ? 'text-rose-400' : 'text-amber-300'}`}>
-                    {msandCalc.siltPct !== null ? `${msandCalc.siltPct}%` : '—'}
-                  </strong>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Conformance</span>
-                  <strong className={`text-lg ${msandCalc.conforms ? 'text-emerald-400' : msandCalc.conforms === false ? 'text-rose-400' : 'text-slate-500'}`}>
-                    {msandCalc.conforms === null ? 'Pending' : msandCalc.conforms ? 'Conforming' : 'Non-Conforming'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 4. SAND BULK DENSITY & VOIDS */}
-          {activeLabTab === 'bulk-density' && (
-            <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
-              <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-xs font-black uppercase tracking-wider text-cyan-300">
-                  Bulk Density & Voids of Fine Aggregate / Sand (IS: 2386 Part III)
-                </h3>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold">Capacity (L):</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.1"
-                      value={bdMeasureL}
-                      onChange={(e) => setBdMeasureL(e.target.value)}
-                      className="w-20 px-2.5 py-1 bg-[#0b1322] border border-cyan-500/40 rounded-lg text-cyan-300 font-bold outline-none"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold">Sp. Gravity (Gs):</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.1"
-                      value={bdGs}
-                      onChange={(e) => setBdGs(e.target.value)}
-                      className="w-20 px-2.5 py-1 bg-[#0b1322] border border-cyan-500/40 rounded-lg text-cyan-300 font-bold outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#1b273d] text-[10px] uppercase text-slate-400 bg-[#070d1a]/50">
-                      <th className="py-3 px-4">#</th>
-                      <th className="py-3 px-4">Observation / Parameter</th>
-                      <th className="py-3 px-4">Loose Trial 1</th>
-                      <th className="py-3 px-4">Loose Trial 2</th>
-                      <th className="py-3 px-4">Rodded Trial 1</th>
-                      <th className="py-3 px-4">Rodded Trial 2</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#121c2d]">
-                    <tr>
-                      <td className="py-3 px-4 text-slate-400">1</td>
-                      <td className="py-3 px-4 font-sans text-slate-200">Empty cylindrical measure (W₁) in kg</td>
-                      {bdLoose.map((t, i) => (
-                        <td key={`l1-${i}`} className="py-2.5 px-4">
-                          <input type="number" step="any" placeholder="0" value={t.w1} onChange={(e) => { const n = [...bdLoose]; n[i] = { ...n[i], w1: e.target.value }; setBdLoose(n); }} className="w-24 px-2.5 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none" />
-                        </td>
-                      ))}
-                      {bdRodded.map((t, i) => (
-                        <td key={`r1-${i}`} className="py-2.5 px-4">
-                          <input type="number" step="any" placeholder="0" value={t.w1} onChange={(e) => { const n = [...bdRodded]; n[i] = { ...n[i], w1: e.target.value }; setBdRodded(n); }} className="w-24 px-2.5 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none" />
-                        </td>
-                      ))}
-                    </tr>
-                    <tr>
-                      <td className="py-3 px-4 text-slate-400">2</td>
-                      <td className="py-3 px-4 font-sans text-slate-200">Measure + sand sample (W₂) in kg</td>
-                      {bdLoose.map((t, i) => (
-                        <td key={`l2-${i}`} className="py-2.5 px-4">
-                          <input type="number" step="any" placeholder="0" value={t.w2} onChange={(e) => { const n = [...bdLoose]; n[i] = { ...n[i], w2: e.target.value }; setBdLoose(n); }} className="w-24 px-2.5 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none" />
-                        </td>
-                      ))}
-                      {bdRodded.map((t, i) => (
-                        <td key={`r2-${i}`} className="py-2.5 px-4">
-                          <input type="number" step="any" placeholder="0" value={t.w2} onChange={(e) => { const n = [...bdRodded]; n[i] = { ...n[i], w2: e.target.value }; setBdRodded(n); }} className="w-24 px-2.5 py-1.5 bg-[#070d1a] border border-cyan-500/40 rounded-lg text-amber-300 font-bold outline-none" />
-                        </td>
-                      ))}
-                    </tr>
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">3</td>
-                      <td className="py-3 px-4 font-sans text-white font-bold">Net weight of sand, W = (W₂ - W₁) kg</td>
-                      {bdCalc.loose.map((x, i) => <td key={`lw-${i}`} className="py-3 px-4 text-cyan-300 font-bold">{x.w || '—'}</td>)}
-                      {bdCalc.rodded.map((x, i) => <td key={`rw-${i}`} className="py-3 px-4 text-cyan-300 font-bold">{x.w || '—'}</td>)}
-                    </tr>
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">4</td>
-                      <td className="py-3 px-4 font-sans text-slate-200">Bulk Density γ = W / V (kg/L)</td>
-                      {bdCalc.loose.map((x, i) => <td key={`ld-${i}`} className="py-3 px-4 text-slate-300">{x.densityKgL ?? '—'}</td>)}
-                      {bdCalc.rodded.map((x, i) => <td key={`rd-${i}`} className="py-3 px-4 text-slate-300">{x.densityKgL ?? '—'}</td>)}
-                    </tr>
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">5</td>
-                      <td className="py-3 px-4 font-sans text-white font-bold">Bulk Density (kg/m³)</td>
-                      {bdCalc.loose.map((x, i) => <td key={`lm-${i}`} className="py-3 px-4 text-emerald-400 font-black">{x.densityKgM3 ?? '—'}</td>)}
-                      {bdCalc.rodded.map((x, i) => <td key={`rm-${i}`} className="py-3 px-4 text-emerald-400 font-black">{x.densityKgM3 ?? '—'}</td>)}
-                    </tr>
-                    <tr className="bg-[#070d1a]/40">
-                      <td className="py-3 px-4 text-slate-400">6</td>
-                      <td className="py-3 px-4 font-sans text-slate-200">Voids (%) = [(Gs - γ) / Gs] × 100</td>
-                      {bdCalc.loose.map((x, i) => <td key={`lv-${i}`} className="py-3 px-4 text-amber-300 font-bold">{x.voidsPct !== null ? `${x.voidsPct}%` : '—'}</td>)}
-                      {bdCalc.rodded.map((x, i) => <td key={`rv-${i}`} className="py-3 px-4 text-amber-300 font-bold">{x.voidsPct !== null ? `${x.voidsPct}%` : '—'}</td>)}
-                    </tr>
-                    <tr className="bg-[#070d1a] font-black text-sm">
-                      <td className="py-4 px-4" colSpan={2}>Mean Bulk Density & Mean Voids</td>
-                      <td className="py-4 px-4 text-emerald-400" colSpan={2}>
-                        {bdCalc.meanLooseKgM3 !== null ? `${bdCalc.meanLooseKgM3} kg/m³ (${bdCalc.meanLooseVoids}%)` : '—'}
-                      </td>
-                      <td className="py-4 px-4 text-emerald-400" colSpan={2}>
-                        {bdCalc.meanRoddedKgM3 !== null ? `${bdCalc.meanRoddedKgM3} kg/m³ (${bdCalc.meanRoddedVoids}%)` : '—'}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* Remarks & Signatures */}
-          <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl font-mono text-xs space-y-4">
-            <div>
-              <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Observations & Remarks</label>
-              <input
-                type="text"
-                placeholder="Enter lab observations / remarks..."
-                value={labMeta.remarks}
-                onChange={(e) => setLabMeta({ ...labMeta, remarks: e.target.value })}
-                className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Tested By</label>
-                <input type="text" value={labMeta.testedBy} onChange={(e) => setLabMeta({ ...labMeta, testedBy: e.target.value })} className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans" />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Checked By</label>
-                <input type="text" value={labMeta.checkedBy} onChange={(e) => setLabMeta({ ...labMeta, checkedBy: e.target.value })} className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans" />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Approved By</label>
-                <input type="text" value={labMeta.approvedBy} onChange={(e) => setLabMeta({ ...labMeta, approvedBy: e.target.value })} className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans" />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ===================== CUBE TEST TAB ===================== */}
-      {activeLabTab === 'cube' && (
-        <>
-          {/* KPI Stats Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 font-mono no-print">
-            <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-                <FlaskConical className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Cubes Tested</span>
-                <strong className="text-white text-lg">
-                  {stats.totalCubes} Cubes ({stats.totalReports} Sheets)
-                </strong>
-              </div>
-            </div>
-
-            <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Quality Passed</span>
-                <strong className="text-emerald-400 text-lg">{stats.passed} Sheets</strong>
-              </div>
-            </div>
-
-            <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Results Pending</span>
-                <strong className="text-amber-400 text-lg">{stats.pending} Sheets</strong>
-              </div>
-            </div>
-
-            <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold block">Avg Comp. Strength</span>
-                <strong className="text-cyan-300 text-lg">{stats.avgStrength} N/mm²</strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Date & Search Filters */}
-          <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl no-print">
-            <div className="flex flex-wrap items-center gap-3 flex-1">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
-                <input
-                  type="text"
-                  placeholder="Search site, cube mark, grade..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-                <span className="text-slate-400 text-[10px] font-bold uppercase">From:</span>
-                <input
-                  type="date"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="bg-transparent text-white outline-none cursor-pointer text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 bg-[#070d1a] border border-[#1b273d] px-3 py-2 rounded-xl">
-                <span className="text-slate-400 text-[10px] font-bold uppercase">To:</span>
-                <input
-                  type="date"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="bg-transparent text-white outline-none cursor-pointer text-xs"
-                />
-              </div>
-
-              {(fromDate || toDate || searchQuery) && (
-                <button
-                  onClick={() => {
-                    const b = getCurrentMonthBounds();
-                    setFromDate(b.start);
-                    setToDate(b.end);
-                    setSearchQuery('');
-                  }}
-                  className="px-3 py-2 bg-[#070d1a] hover:bg-[#121c2d] border border-[#1b273d] text-slate-300 hover:text-white rounded-xl transition cursor-pointer flex items-center gap-1.5"
-                  title="Reset Filters"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Reset</span>
-                </button>
+                  );
+                })
               )}
-            </div>
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-            <div className="text-slate-400 text-right">
-              Showing <strong className="text-white">{filteredTests.length}</strong> of {tests.length} reports
-            </div>
-          </div>
-
-          {/* All Sites Cube Cast & Check-To Schedule */}
-          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
-            <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-                All Sites Cube Cast Schedule (7 / 14 / 28 Days • 3 Cubes)
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {cubeScheduleRows.length} Site Cast(s)
-              </span>
-            </div>
-            <div className="overflow-x-auto w-full">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                    <th className="py-3.5 px-6">Site Name</th>
-                    <th className="py-3.5 px-6">Casted Date</th>
-                    <th className="py-3.5 px-6">Grade</th>
-                    <th className="py-3.5 px-6">Check To (7-Day)</th>
-                    <th className="py-3.5 px-6">Check To (14-Day)</th>
-                    <th className="py-3.5 px-6">Check To (28-Day)</th>
-                    <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#121c2d] text-slate-200">
-                  {cubeScheduleRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
-                        No casted cube schedules found for the selected date range.
+      {/* IS: 516 Test Reports Table */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
+                <th className="py-4 px-5">Cubes</th>
+                <th className="py-4 px-5">Client / Project</th>
+                <th className="py-4 px-5">Grade</th>
+                <th className="py-4 px-5">Cast / Test Date</th>
+                <th className="py-4 px-5">Age</th>
+                <th className="py-4 px-5">Cube Readings</th>
+                <th className="py-4 px-5">Avg Strength</th>
+                <th className="py-4 px-5">Status</th>
+                <th className="py-4 px-5 text-right no-print">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#121c2d] text-slate-200">
+              {filteredTests.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-16 text-center text-slate-500 font-sans">
+                    {"No compressive strength test sheets recorded yet. Click '+ New Cube Test Sheet' to add."}
+                  </td>
+                </tr>
+              ) : (
+                filteredTests.map((test) => {
+                  const cubeList = normalizeTestCubes(test);
+                  return (
+                    <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        <strong className="text-amber-400 block">
+                          {cubeList.length} Cube{cubeList.length === 1 ? '' : 's'}
+                        </strong>
+                        <span className="text-[10px] text-slate-400 block">
+                          {cubeList.map((c) => c.cubeMark).join(', ')}
+                        </span>
                       </td>
-                    </tr>
-                  ) : (
-                    cubeScheduleRows.map((row) => {
-                      const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
-                      const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
-                      const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
 
-                      const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
-                      const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
-                      const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
+                      <td className="py-4 px-5 font-sans">
+                        <strong className="text-emerald-400 block font-bold uppercase">{test.siteKey}</strong>
+                        {test.structureElement && (
+                          <span className="text-[10px] text-slate-400 font-mono block">{test.structureElement}</span>
+                        )}
+                      </td>
 
-                      const dueKey =
-                        is7Due && !checkedCubeAlerts.has(key7)
-                          ? key7
-                          : is14Due && !checkedCubeAlerts.has(key14)
-                            ? key14
-                            : is28Due && !checkedCubeAlerts.has(key28)
-                              ? key28
-                              : null;
+                      <td className="py-4 px-5">
+                        <span className="px-2.5 py-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                          {test.mixGrade}
+                        </span>
+                      </td>
 
-                      return (
-                        <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
-                          <td className="py-3.5 px-6 font-sans">
-                            <strong className="text-emerald-400 font-bold uppercase block">{row.siteName}</strong>
-                            {row.siteLocation && (
-                              <span className="text-[10px] text-cyan-300 font-mono block">{row.siteLocation}</span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-6 font-bold text-white whitespace-nowrap">
-                            {formatDateDDMMYYYY(row.castDate)}
-                          </td>
-                          <td className="py-3.5 px-6">
-                            <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
-                              {row.mixGrade}
-                            </span>
-                          </td>
-                          <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                            {formatDateDDMMYYYY(row.due7Date)}
-                            {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                          </td>
-                          <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                            {formatDateDDMMYYYY(row.due14Date)}
-                            {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                          </td>
-                          <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                            {formatDateDDMMYYYY(row.due28Date)}
-                            {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                          </td>
-                          <td className="py-3.5 px-6 text-right no-print">
-                            {dueKey ? (
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        <span className="text-slate-300 block">Cast: {formatDateDDMMYYYY(test.castingDate || '')}</span>
+                        <span className="text-cyan-300 text-[10px] block">Test: {formatDateDDMMYYYY(test.testDate)}</span>
+                      </td>
+
+                      <td className="py-4 px-5 font-bold text-slate-200 whitespace-nowrap">
+                        {test.ageDays ?? '—'} Days
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <div className="space-y-0.5 text-[11px]">
+                          {cubeList.map((c, idx) => {
+                            const s = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
+                            return (
+                              <div key={c.id || idx} className="whitespace-nowrap">
+                                <span className="text-amber-300 font-bold">{c.cubeMark}:</span>{' '}
+                                <span className="text-slate-300">
+                                  {c.failureLoadKn !== undefined ? `${c.failureLoadKn} kN` : '—'}
+                                </span>{' '}
+                                {s !== null && s !== undefined && (
+                                  <span className="text-emerald-300 font-bold">({s} N/mm²)</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
+                        {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          test.testStatus === 'PASSED'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                            : test.testStatus === 'PENDING'
+                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                        }`}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                          {test.testStatus}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-5 text-right no-print">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintSingleTest(test)}
+                            title="Print Test Sheet PDF"
+                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          {canEditOrDelete && (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => handleMarkCubeAlertChecked(dueKey)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
+                                onClick={() => handleOpenEdit(test)}
+                                title="Edit Test Sheet"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
                               >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Mark Checked</span>
+                                <Edit2 className="w-3.5 h-3.5" />
                               </button>
-                            ) : (
-                              <span className="text-[10px] text-slate-400">
-                                {row.daysSinceCast < 7 ? `Day ${Math.max(0, row.daysSinceCast)}` : 'Scheduled'}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* IS: 516 Test Reports Table */}
-          <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
-            <div className="overflow-x-auto w-full">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                    <th className="py-4 px-5">Cubes</th>
-                    <th className="py-4 px-5">Client / Project</th>
-                    <th className="py-4 px-5">Grade</th>
-                    <th className="py-4 px-5">Cast / Test Date</th>
-                    <th className="py-4 px-5">Age</th>
-                    <th className="py-4 px-5">Cube Readings</th>
-                    <th className="py-4 px-5">Avg Strength</th>
-                    <th className="py-4 px-5">Status</th>
-                    <th className="py-4 px-5 text-right no-print">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#121c2d] text-slate-200">
-                  {filteredTests.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} className="py-16 text-center text-slate-500 font-sans">
-                        {"No compressive strength test sheets recorded yet. Click '+ New Cube Test Sheet' to add."}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredTests.map((test) => {
-                      const cubeList = normalizeTestCubes(test);
-                      return (
-                        <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
-                          <td className="py-4 px-5 whitespace-nowrap">
-                            <strong className="text-amber-400 block">
-                              {cubeList.length} Cube{cubeList.length === 1 ? '' : 's'}
-                            </strong>
-                            <span className="text-[10px] text-slate-400 block">
-                              {cubeList.map((c) => c.cubeMark).join(', ')}
-                            </span>
-                          </td>
-
-                          <td className="py-4 px-5 font-sans">
-                            <strong className="text-emerald-400 block font-bold uppercase">{test.siteKey}</strong>
-                            {test.structureElement && (
-                              <span className="text-[10px] text-slate-400 font-mono block">{test.structureElement}</span>
-                            )}
-                          </td>
-
-                          <td className="py-4 px-5">
-                            <span className="px-2.5 py-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
-                              {test.mixGrade}
-                            </span>
-                          </td>
-
-                          <td className="py-4 px-5 whitespace-nowrap">
-                            <span className="text-slate-300 block">Cast: {formatDateDDMMYYYY(test.castingDate || '')}</span>
-                            <span className="text-cyan-300 text-[10px] block">Test: {formatDateDDMMYYYY(test.testDate)}</span>
-                          </td>
-
-                          <td className="py-4 px-5 font-bold text-slate-200 whitespace-nowrap">
-                            {test.ageDays ?? '—'} Days
-                          </td>
-
-                          <td className="py-4 px-5">
-                            <div className="space-y-0.5 text-[11px]">
-                              {cubeList.map((c, idx) => {
-                                const s = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
-                                return (
-                                  <div key={c.id || idx} className="whitespace-nowrap">
-                                    <span className="text-amber-300 font-bold">{c.cubeMark}:</span>{' '}
-                                    <span className="text-slate-300">
-                                      {c.failureLoadKn !== undefined ? `${c.failureLoadKn} kN` : '—'}
-                                    </span>{' '}
-                                    {s !== null && s !== undefined && (
-                                      <span className="text-emerald-300 font-bold">({s} N/mm²)</span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </td>
-
-                          <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
-                            {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
-                          </td>
-
-                          <td className="py-4 px-5">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                              test.testStatus === 'PASSED'
-                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                                : test.testStatus === 'PENDING'
-                                  ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                                  : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                            }`}>
-                              <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                              {test.testStatus}
-                            </span>
-                          </td>
-
-                          <td className="py-4 px-5 text-right no-print">
-                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handlePrintSingleTest(test)}
-                                title="Print Test Sheet PDF"
-                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                                onClick={() => handleDelete(test.id)}
+                                title="Delete Test Sheet"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
                               >
-                                <Printer className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
-                              {canEditOrDelete && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEdit(test)}
-                                    title="Edit Test Sheet"
-                                    className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDelete(test.id)}
-                                    title="Delete Test Sheet"
-                                    className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
-      )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
       {isAlertPopupOpen && cubeAlerts.length > 0 && (
