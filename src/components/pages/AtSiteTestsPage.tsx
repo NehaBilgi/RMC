@@ -1415,7 +1415,7 @@ export const AtSiteTestsPage: React.FC = () => {
         {isAggModalOpen && (
           <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
             <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-              <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
+              <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
                     <Layers className="w-5 h-5" />
@@ -1429,13 +1429,27 @@ export const AtSiteTestsPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAggModalOpen(false)}
-                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAggModalOpen(false);
+                      setActivePage('cube');
+                      handleOpenAdd();
+                    }}
+                    className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Cube Test Sheet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAggModalOpen(false)}
+                    className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <form onSubmit={handleSubmitAgg} className="space-y-4 pt-4">
@@ -2111,7 +2125,7 @@ export const AtSiteTestsPage: React.FC = () => {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
+            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
                   <FlaskConical className="w-5 h-5" />
@@ -2125,12 +2139,27 @@ export const AtSiteTestsPage: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setActivePage('aggregate');
+                    handleOpenAddAgg();
+                  }}
+                  className="px-3.5 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Aggregate Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
