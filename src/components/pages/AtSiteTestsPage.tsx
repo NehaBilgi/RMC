@@ -2156,7 +2156,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   <th className="py-4 px-5">Sample Wt.</th>
                   <th className="py-4 px-5">FM</th>
                   <th className="py-4 px-5">Zone</th>
-                  <th className="py-4 px-5">Fines (< 150 µm)</th>
+                  <th className="py-4 px-5">Fines ({'<'} 150 µm)</th>
                   <th className="py-4 px-5">Status</th>
                   <th className="py-4 px-5 text-right">Actions</th>
                 </tr>
@@ -3085,7 +3085,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   <strong className="text-base text-white">{msandCalc.zone}</strong>
                 </div>
                 <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines (< 150 µm)</span>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines ({'<'} 150 µm)</span>
                   <strong className={`text-base ${msandCalc.siltPct !== null && msandCalc.siltPct > 15 ? 'text-rose-400' : 'text-amber-300'}`}>
                     {msandCalc.siltPct !== null ? `${msandCalc.siltPct}%` : '—'}
                   </strong>
