@@ -17,7 +17,9 @@ import {
   Filter,
   Hammer,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Video,
+  ExternalLink
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -31,6 +33,9 @@ export interface CubeReadingEntry {
   compStrengthMpa?: number;
   photoBefore?: string;
   photoAfter?: string;
+  videoUrl?: string;
+  videoName?: string;
+  videoStoragePath?: string;
 }
 
 export interface ConcreteSiteTest {
@@ -51,6 +56,7 @@ export interface ConcreteSiteTest {
   compStrengthMpa?: number;
   photoBefore?: string;
   photoAfter?: string;
+  videoUrl?: string;
   testStatus: 'PASSED' | 'PENDING' | 'FAILED';
   testedBy: string;
   checkedBy?: string;
@@ -110,6 +116,7 @@ const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
 const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
 const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
+const CUBE_VIDEO_BUCKET = 'cube-test-videos';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 const MODAL_SCROLL_CLASS =
@@ -147,6 +154,9 @@ interface CubeFormRow {
   failureLoadKn: string;
   photoBefore: string;
   photoAfter: string;
+  videoUrl: string;
+  videoName: string;
+  videoStoragePath: string;
 }
 
 interface SieveDef {
@@ -397,9 +407,22 @@ const normalizeTestCubes = (test: ConcreteSiteTest): CubeReadingEntry[] => {
       compStrengthMpa:
         test.compStrengthMpa ?? (calcStrengthFromKn(test.failureLoadKn) ?? undefined),
       photoBefore: test.photoBefore,
-      photoAfter: test.photoAfter
+      photoAfter: test.photoAfter,
+      videoUrl: test.videoUrl
     }
   ];
+};
+
+const isDirectVideoFileUrl = (url: string): boolean => {
+  const clean = url.split('?')[0].toLowerCase();
+  return (
+    clean.endsWith('.mp4') ||
+    clean.endsWith('.webm') ||
+    clean.endsWith('.mov') ||
+    clean.endsWith('.ogg') ||
+    clean.endsWith('.m4v') ||
+    url.includes('/storage/v1/object/public/')
+  );
 };
 
 const getCurrentMonthBounds = () => {
@@ -1088,7 +1111,7 @@ export const AtSiteTestsPage: React.FC = () => {
           <div class="summary-grid">
             <div class="summary-box"><strong>Fineness Modulus (FM):</strong><br/>${calc.fm !== null ? calc.fm : '—'}</div>
             <div class="summary-box"><strong>Determined Grading Zone:</strong><br/>${calc.zone}</div>
-            <div class="summary-box"><strong>Pan / Micro-fines (< 150 µm):</strong><br/>${calc.siltPct !== null ? `${calc.siltPct}%` : '—'} (Ref Max 15%)</div>
+            <div class="summary-box"><strong>Pan / Micro-fines (&lt; 150 µm):</strong><br/>${calc.siltPct !== null ? `${calc.siltPct}%` : '—'} (Ref Max 15%)</div>
             <div class="summary-box"><strong>Overall Conformance:</strong><br/>${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</div>
           </div>
 
@@ -1429,13 +1452,19 @@ export const AtSiteTestsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
 
+  const [uploadingCubeId, setUploadingCubeId] = useState<string | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<{ url: string; title: string } | null>(null);
+
   const makeEmptyCubeRow = (index: number): CubeFormRow => ({
     id: `CUBE-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
     cubeMark: `C-${index}`,
     cubeWeightKg: '',
     failureLoadKn: '',
     photoBefore: '',
-    photoAfter: ''
+    photoAfter: '',
+    videoUrl: '',
+    videoName: '',
+    videoStoragePath: ''
   });
 
   const createDefaultForm = (siteName: string, mixGrade: string) => {
@@ -1632,6 +1661,64 @@ export const AtSiteTestsPage: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
+  const handleCubeVideoUpload = async (
+    cubeId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!supabase) {
+      window.alert('Cloud storage is not configured. Paste a shareable video URL in the link field.');
+      return;
+    }
+
+    setUploadingCubeId(cubeId);
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const siteFolder = (formData.siteName || currentSiteKey || 'GENERAL').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const storagePath = `${siteFolder}/${Date.now()}-${cubeId}-${safeName}`;
+
+      const { error: uploadError } = await (supabase as any).storage
+        .from(CUBE_VIDEO_BUCKET)
+        .upload(storagePath, file, {
+          contentType: file.type || 'video/mp4',
+          upsert: false
+        });
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      const { data: pubData } = (supabase as any).storage
+        .from(CUBE_VIDEO_BUCKET)
+        .getPublicUrl(storagePath);
+
+      const publicUrl = String(pubData?.publicUrl || '').trim();
+      if (!publicUrl) {
+        throw new Error('Could not generate a public video link.');
+      }
+
+      setFormData((prev) => ({
+        ...prev,
+        cubes: prev.cubes.map((c) =>
+          c.id === cubeId
+            ? { ...c, videoUrl: publicUrl, videoName: file.name, videoStoragePath: storagePath }
+            : c
+        )
+      }));
+    } catch (err: any) {
+      console.error('Cube video upload failed:', err);
+      window.alert(
+        err?.message ||
+          `Video upload failed. Ensure the "${CUBE_VIDEO_BUCKET}" bucket exists and is public in Supabase Storage, or paste a video link.`
+      );
+    } finally {
+      setUploadingCubeId(null);
+    }
+  };
+
   const handleOpenAdd = () => {
     if (!canCreate) return;
     const currentSite = getOngoingSiteDetails();
@@ -1657,7 +1744,10 @@ export const AtSiteTestsPage: React.FC = () => {
         cubeWeightKg: c.cubeWeightKg !== undefined ? String(c.cubeWeightKg) : '',
         failureLoadKn: c.failureLoadKn !== undefined ? String(c.failureLoadKn) : '',
         photoBefore: c.photoBefore || '',
-        photoAfter: c.photoAfter || ''
+        photoAfter: c.photoAfter || '',
+        videoUrl: c.videoUrl || '',
+        videoName: c.videoName || '',
+        videoStoragePath: c.videoStoragePath || ''
       })),
       testedBy: item.testedBy || 'Lab Technician / QC Officer',
       checkedBy: item.checkedBy || 'Quality Control Engineer',
@@ -1694,7 +1784,10 @@ export const AtSiteTestsPage: React.FC = () => {
         failureLoadKn: c.failureLoadKn !== '' ? Number(c.failureLoadKn) : undefined,
         compStrengthMpa: strength !== null ? strength : undefined,
         photoBefore: c.photoBefore || undefined,
-        photoAfter: c.photoAfter || undefined
+        photoAfter: c.photoAfter || undefined,
+        videoUrl: c.videoUrl.trim() || undefined,
+        videoName: c.videoName || undefined,
+        videoStoragePath: c.videoStoragePath || undefined
       };
     });
 
@@ -1723,6 +1816,7 @@ export const AtSiteTestsPage: React.FC = () => {
       compStrengthMpa: averageStrengthMpa !== null ? averageStrengthMpa : undefined,
       photoBefore: firstCube?.photoBefore,
       photoAfter: firstCube?.photoAfter,
+      videoUrl: firstCube?.videoUrl,
       testStatus: computedStatus,
       testedBy: formData.testedBy.trim() || 'Lab Technician / QC Officer',
       checkedBy: formData.checkedBy.trim() || 'Quality Control Engineer',
@@ -1817,6 +1911,11 @@ export const AtSiteTestsPage: React.FC = () => {
               ${c.photoAfter ? `<img src="${c.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - After Failure]</div>`}
             </div>
           </div>
+          ${
+            c.videoUrl
+              ? `<div class="video-link-box"><strong>Testing Video Link:</strong> <a href="${c.videoUrl}" target="_blank" rel="noopener noreferrer">${c.videoUrl}</a></div>`
+              : ''
+          }
         `
       )
       .join('');
@@ -1841,11 +1940,12 @@ export const AtSiteTestsPage: React.FC = () => {
             .reading-table td { text-align: center; font-weight: 600; }
             .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
             .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
-            .photo-grid { display: flex; gap: 12px; margin-bottom: 14px; page-break-inside: avoid; }
+            .photo-grid { display: flex; gap: 12px; margin-bottom: 8px; page-break-inside: avoid; }
             .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 200px; display: flex; flex-direction: column; justify-content: space-between; }
             .photo-box h4 { margin: 0 0 6px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
             .photo-box img { max-width: 100%; max-height: 175px; object-fit: contain; margin: auto; }
             .photo-placeholder { margin: auto; color: #94a3b8; font-size: 10px; }
+            .video-link-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 8px; margin-bottom: 14px; font-size: 9.5px; word-break: break-all; page-break-inside: avoid; }
             .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; page-break-inside: avoid; }
             .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; page-break-inside: avoid; }
             .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
@@ -2272,13 +2372,29 @@ export const AtSiteTestsPage: React.FC = () => {
                           {cubeList.map((c, idx) => {
                             const s = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
                             return (
-                              <div key={c.id || idx} className="whitespace-nowrap">
+                              <div key={c.id || idx} className="flex items-center gap-2 whitespace-nowrap">
                                 <span className="text-amber-300 font-bold">{c.cubeMark}:</span>{' '}
                                 <span className="text-slate-300">
                                   {c.failureLoadKn !== undefined ? `${c.failureLoadKn} kN` : '—'}
                                 </span>{' '}
                                 {s !== null && s !== undefined && (
                                   <span className="text-emerald-300 font-bold">({s} N/mm²)</span>
+                                )}
+                                {c.videoUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewVideo({
+                                        url: c.videoUrl!,
+                                        title: `${test.siteKey} • ${c.cubeMark} Testing Video`
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer"
+                                    title="Open cube testing video"
+                                  >
+                                    <Video className="w-3 h-3" />
+                                    <span>Video</span>
+                                  </button>
                                 )}
                               </div>
                             );
@@ -2443,7 +2559,7 @@ export const AtSiteTestsPage: React.FC = () => {
           )}
         </div>
 
-        {/* Aggregate Sieve Analysis Table (Shown only when Aggregate button is active) */}
+        {/* Aggregate Sieve Analysis Table */}
         {openLabPanel === 'aggregate' && (
           <div className="overflow-x-auto w-full">
             <table className="w-full text-left text-xs border-collapse">
@@ -2550,7 +2666,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
         )}
 
-        {/* M-Sand Sieve Analysis Table (Shown only when M-Sand button is active) */}
+        {/* M-Sand Sieve Analysis Table */}
         {openLabPanel === 'msand' && (
           <div className="overflow-x-auto w-full">
             <table className="w-full text-left text-xs border-collapse">
@@ -2652,7 +2768,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Aggregate Impact Value (AIV) Table (Shown only when AIV button is active) */}
+        {/* Aggregate Impact Value (AIV) Table */}
         {openLabPanel === 'aiv' && (
           <div className="overflow-x-auto w-full">
             <table className="w-full text-left text-xs border-collapse">
@@ -2752,6 +2868,76 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Video Player Modal (Opens when client/user clicks a cube Video link) */}
+      {previewVideo && (
+        <div
+          onClick={() => setPreviewVideo(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 no-print"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0b1322] border border-cyan-500/40 rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col font-mono text-xs"
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#1e2d46] bg-[#070d1a]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Video className="w-5 h-5 text-cyan-400 shrink-0" />
+                <span className="text-sm font-black text-white truncate font-sans">
+                  {previewVideo.title}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewVideo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Link</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewVideo(null)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-xl bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 bg-black flex flex-col items-center justify-center gap-3">
+              {isDirectVideoFileUrl(previewVideo.url) ? (
+                <video
+                  src={previewVideo.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[65vh] rounded-2xl bg-black"
+                />
+              ) : (
+                <div className="py-12 text-center space-y-3 font-sans">
+                  <p className="text-slate-300 text-sm">
+                    This link is hosted externally and plays best in a new tab.
+                  </p>
+                  <a
+                    href={previewVideo.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Watch Testing Video</span>
+                  </a>
+                </div>
+              )}
+              <div className="w-full text-[11px] text-slate-400 break-all font-mono">
+                Link: <span className="text-cyan-300">{previewVideo.url}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
       {isAlertPopupOpen && cubeAlerts.length > 0 && (
@@ -3131,6 +3317,62 @@ export const AtSiteTestsPage: React.FC = () => {
                             onChange={(e) => handleCubePhotoUpload(cube.id, 'photoAfter', e)}
                           />
                         </label>
+                      </div>
+
+                      {/* Per-Cube Testing Video Upload & Shareable Client Link */}
+                      <div className="bg-[#0b1322] border border-[#1b273d] rounded-xl p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase text-cyan-300 flex items-center gap-1.5">
+                            <Video className="w-3.5 h-3.5" />
+                            <span>Cube #{idx + 1} Testing Video Link</span>
+                          </span>
+                          <label className="px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[10px] font-bold cursor-pointer transition">
+                            {uploadingCubeId === cube.id ? 'Uploading...' : 'Upload Video'}
+                            <input
+                              type="file"
+                              accept="video/*"
+                              className="hidden"
+                              disabled={uploadingCubeId === cube.id}
+                              onChange={(e) => void handleCubeVideoUpload(cube.id, e)}
+                            />
+                          </label>
+                        </div>
+
+                        <input
+                          type="url"
+                          placeholder="Paste video link or auto-generated link after upload..."
+                          value={cube.videoUrl}
+                          onChange={(e) => updateCubeField(cube.id, 'videoUrl', e.target.value)}
+                          className="w-full px-3 py-1.5 bg-[#070d1a] border border-[#1b273d] rounded-lg text-cyan-200 text-[11px] outline-none focus:border-cyan-500"
+                        />
+
+                        {cube.videoUrl && (
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewVideo({
+                                  url: cube.videoUrl,
+                                  title: `${cube.cubeMark || `Cube #${idx + 1}`} Testing Video`
+                                })
+                              }
+                              className="text-[11px] text-emerald-400 underline font-bold cursor-pointer truncate text-left"
+                            >
+                              {cube.videoUrl}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateCubeField(cube.id, 'videoUrl', '');
+                                updateCubeField(cube.id, 'videoName', '');
+                                updateCubeField(cube.id, 'videoStoragePath', '');
+                              }}
+                              className="text-[10px] text-rose-400 hover:text-rose-300 shrink-0 cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
