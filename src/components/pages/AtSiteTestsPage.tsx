@@ -28,6 +28,15 @@ export interface CubeReadingEntry {
   photoAfter?: string;
 }
 
+export interface CoarseSieveData {
+  enabled: boolean;
+  sourceQuarry?: string;
+  condition?: string;
+  weights20: Record<string, string>;
+  weights10: Record<string, string>;
+  observations?: string;
+}
+
 export interface ConcreteSiteTest {
   id: string;
   reportRef?: string;
@@ -51,6 +60,7 @@ export interface ConcreteSiteTest {
   checkedBy?: string;
   approvedBy?: string;
   remarks?: string;
+  sieveAnalysis?: CoarseSieveData;
 }
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
@@ -89,6 +99,68 @@ interface CubeFormRow {
   photoBefore: string;
   photoAfter: string;
 }
+
+interface SieveDef {
+  key: string;
+  label: string;
+  min?: number;
+  max?: number;
+  limitLabel: string;
+  isPan?: boolean;
+}
+
+const COARSE_20MM_SIEVES: SieveDef[] = [
+  { key: '40', label: '40 mm', min: 100, max: 100, limitLabel: '100' },
+  { key: '20', label: '20 mm', min: 85, max: 100, limitLabel: '85-100' },
+  { key: '10', label: '10 mm', min: 0, max: 20, limitLabel: '0-20' },
+  { key: '4.75', label: '4.75 mm', min: 0, max: 5, limitLabel: '0-5' },
+  { key: 'pan', label: 'Pan', limitLabel: '—', isPan: true }
+];
+
+const COARSE_10MM_SIEVES: SieveDef[] = [
+  { key: '12.5', label: '12.5 mm', min: 100, max: 100, limitLabel: '100' },
+  { key: '10', label: '10 mm', min: 85, max: 100, limitLabel: '85-100' },
+  { key: '4.75', label: '4.75 mm', min: 0, max: 20, limitLabel: '0-20' },
+  { key: '2.36', label: '2.36 mm', min: 0, max: 5, limitLabel: '0-5' },
+  { key: 'pan', label: 'Pan', limitLabel: '—', isPan: true }
+];
+
+const toNum = (val: string): number => {
+  const n = parseFloat(val);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+};
+
+const pct = (part: number, total: number): number => {
+  if (total <= 0) return 0;
+  return Number(((part / total) * 100).toFixed(2));
+};
+
+const computeSieveRows = (sieves: SieveDef[], weights: Record<string, string>) => {
+  const totalWeight = sieves.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+  let cumRetained = 0;
+  let allPass = totalWeight > 0;
+
+  const rows = sieves.map((s) => {
+    const ret = toNum(weights[s.key] || '');
+    cumRetained += ret;
+    const pctCumRet = pct(cumRetained, totalWeight);
+    const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
+
+    let ok: boolean | null = null;
+    if (totalWeight > 0 && !s.isPan && s.min !== undefined && s.max !== undefined) {
+      ok = pctPassing >= s.min && pctPassing <= s.max;
+      if (!ok) allPass = false;
+    }
+
+    return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing, ok };
+  });
+
+  return {
+    rows,
+    totalWeight: Number(totalWeight.toFixed(2)),
+    conforms: totalWeight > 0 ? allPass : null
+  };
+};
 
 const getTodayLocalIso = (): string => {
   const now = new Date();
@@ -409,6 +481,15 @@ const computeAllSitesCubeSchedule = (): CubeScheduleRow[] => {
   return Array.from(grouped.values()).sort((a, b) => b.castDate.localeCompare(a.castDate));
 };
 
+const createEmptySieveData = (): CoarseSieveData => ({
+  enabled: false,
+  sourceQuarry: '',
+  condition: 'Oven Dried / Dry',
+  weights20: {},
+  weights10: {},
+  observations: ''
+});
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -467,7 +548,8 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: 'Lab Technician / QC Officer',
       checkedBy: 'Quality Control Engineer',
       approvedBy: 'Quality Head / Client Rep.',
-      remarks: ''
+      remarks: '',
+      sieveAnalysis: createEmptySieveData()
     };
   };
 
@@ -501,6 +583,16 @@ export const AtSiteTestsPage: React.FC = () => {
     const avg = valid.reduce((sum, v) => sum + v, 0) / valid.length;
     return Number(avg.toFixed(2));
   }, [formData.cubes]);
+
+  const modalSieve20 = useMemo(
+    () => computeSieveRows(COARSE_20MM_SIEVES, formData.sieveAnalysis?.weights20 || {}),
+    [formData.sieveAnalysis?.weights20]
+  );
+
+  const modalSieve10 = useMemo(
+    () => computeSieveRows(COARSE_10MM_SIEVES, formData.sieveAnalysis?.weights10 || {}),
+    [formData.sieveAnalysis?.weights10]
+  );
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
@@ -676,7 +768,17 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: item.testedBy || 'Lab Technician / QC Officer',
       checkedBy: item.checkedBy || 'Quality Control Engineer',
       approvedBy: item.approvedBy || 'Quality Head / Client Rep.',
-      remarks: item.remarks || ''
+      remarks: item.remarks || '',
+      sieveAnalysis: item.sieveAnalysis
+        ? {
+            enabled: Boolean(item.sieveAnalysis.enabled),
+            sourceQuarry: item.sieveAnalysis.sourceQuarry || '',
+            condition: item.sieveAnalysis.condition || 'Oven Dried / Dry',
+            weights20: { ...(item.sieveAnalysis.weights20 || {}) },
+            weights10: { ...(item.sieveAnalysis.weights10 || {}) },
+            observations: item.sieveAnalysis.observations || ''
+          }
+        : createEmptySieveData()
     });
     setIsModalOpen(true);
   };
@@ -741,7 +843,8 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: formData.testedBy.trim() || 'Lab Technician / QC Officer',
       checkedBy: formData.checkedBy.trim() || 'Quality Control Engineer',
       approvedBy: formData.approvedBy.trim() || 'Quality Head / Client Rep.',
-      remarks: formData.remarks.trim()
+      remarks: formData.remarks.trim(),
+      sieveAnalysis: formData.sieveAnalysis?.enabled ? formData.sieveAnalysis : undefined
     };
 
     if (editingTestId) {
@@ -834,6 +937,98 @@ export const AtSiteTestsPage: React.FC = () => {
         `
       )
       .join('');
+
+    let sievePageHtml = '';
+    if (test.sieveAnalysis?.enabled) {
+      const s20 = computeSieveRows(COARSE_20MM_SIEVES, test.sieveAnalysis.weights20 || {});
+      const s10 = computeSieveRows(COARSE_10MM_SIEVES, test.sieveAnalysis.weights10 || {});
+
+      const buildSieveTable = (title: string, calc: ReturnType<typeof computeSieveRows>) => `
+        <div class="section-title">${title}</div>
+        <table class="reading-table">
+          <thead>
+            <tr>
+              <th>IS Sieve Size</th>
+              <th>Retained Weight (g)</th>
+              <th>Cumulative Retained (g)</th>
+              <th>% Cum. Retained</th>
+              <th>% Passing</th>
+              <th>IS 383 Limit (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${calc.rows
+              .map(
+                (r) => `
+              <tr>
+                <td>${r.label}</td>
+                <td>${r.ret || ''}</td>
+                <td>${calc.totalWeight > 0 ? r.cumRetained : ''}</td>
+                <td>${calc.totalWeight > 0 ? `${r.pctCumRet}%` : ''}</td>
+                <td><strong>${calc.totalWeight > 0 ? `${r.pctPassing}%` : ''}</strong></td>
+                <td>${r.limitLabel}</td>
+              </tr>
+            `
+              )
+              .join('')}
+            <tr style="background:#f1f5f9;font-weight:800;">
+              <td>Total Sample Weight</td>
+              <td>${calc.totalWeight} g</td>
+              <td colspan="2" style="text-align:right;">Test Conformance:</td>
+              <td colspan="2">${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+
+      sievePageHtml = `
+        <div style="page-break-before: always;">
+          <div class="header">
+            <div>
+              <h1>BILGI BUILDCON RMC</h1>
+              <p>Quality Control & Testing Laboratory • Sieve Analysis of Coarse Aggregates (IS: 2386 Part I & IS: 383:2016)</p>
+            </div>
+            <div class="meta-right">
+              <div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>
+            </div>
+          </div>
+
+          <table class="info-grid">
+            <tr>
+              <td class="label">Project</td>
+              <td style="width:30%;">${test.siteKey || ''}</td>
+              <td class="label">Source / Quarry</td>
+              <td style="width:30%;">${test.sieveAnalysis.sourceQuarry || ''}</td>
+            </tr>
+            <tr>
+              <td class="label">Sample Tested</td>
+              <td>20 mm & 10 mm Coarse Aggregates</td>
+              <td class="label">Condition</td>
+              <td>${test.sieveAnalysis.condition || 'Oven Dried / Dry'}</td>
+            </tr>
+          </table>
+
+          ${buildSieveTable('1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate', s20)}
+          ${buildSieveTable('2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate', s10)}
+
+          <div class="remarks-box">
+            <strong>Observations & Test Verdict:</strong><br/>
+            ${test.sieveAnalysis.observations || test.remarks || ''}
+          </div>
+
+          <div class="signatures">
+            <div class="sig-col"><strong>Tested By</strong><br/>${test.testedBy || 'Lab Technician / QC Officer'}</div>
+            <div class="sig-col"><strong>Checked By</strong><br/>${test.checkedBy || 'Quality Control Engineer'}</div>
+            <div class="sig-col"><strong>Approved By</strong><br/>${test.approvedBy || 'Resident Engineer / QA Head'}</div>
+          </div>
+
+          <div class="footer">
+            <span>BILGI BUILDCON RMC • Aggregate Sieve Analysis Report</span>
+            <span>IS 383:2016 / IS 2386 Part I</span>
+          </div>
+        </div>
+      `;
+    }
 
     win.document.write(`
       <html>
@@ -946,6 +1141,8 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>BILGI BUILDCON RMC • Concrete Compressive Strength Test Sheet</span>
             <span>IS: 516 / IS: 456:2000</span>
           </div>
+
+          ${sievePageHtml}
 
           <script>window.print();</script>
         </body>
@@ -1243,6 +1440,11 @@ export const AtSiteTestsPage: React.FC = () => {
                         <span className="text-[10px] text-slate-400 block">
                           {cubeList.map((c) => c.cubeMark).join(', ')}
                         </span>
+                        {test.sieveAnalysis?.enabled && (
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-[9px] font-bold">
+                            + Sieve Sheet
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-4 px-5 font-sans">
@@ -1695,6 +1897,166 @@ export const AtSiteTestsPage: React.FC = () => {
               {/* Calculation Formula Info */}
               <div className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 text-[10px] text-slate-400">
                 <strong className="text-slate-200">Formula (IS: 516):</strong> Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²
+              </div>
+
+              {/* Optional Coarse Aggregate Sieve Analysis (20 mm & 10 mm — IS: 2386 Part I / IS: 383:2016) */}
+              <div className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-4 space-y-4">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.sieveAnalysis?.enabled)}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sieveAnalysis: { ...prev.sieveAnalysis, enabled: e.target.checked }
+                        }))
+                      }
+                      className="w-4 h-4 accent-cyan-500 cursor-pointer"
+                    />
+                    <span className="text-xs font-black uppercase text-cyan-300">
+                      Attach Coarse Aggregate Sieve Analysis (20 mm & 10 mm — IS: 383:2016)
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400">Prints as Page 2</span>
+                </label>
+
+                {formData.sieveAnalysis?.enabled && (
+                  <div className="space-y-4 pt-2 border-t border-[#1b273d]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. M B Bilgi Crusher"
+                          value={formData.sieveAnalysis.sourceQuarry || ''}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              sieveAnalysis: { ...prev.sieveAnalysis, sourceQuarry: e.target.value }
+                            }))
+                          }
+                          className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">Sample Condition</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Oven Dried / Dry"
+                          value={formData.sieveAnalysis.condition || ''}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              sieveAnalysis: { ...prev.sieveAnalysis, condition: e.target.value }
+                            }))
+                          }
+                          className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                        />
+                      </div>
+                    </div>
+
+                    {[
+                      {
+                        title: '1. 20 mm Nominal Size Coarse Aggregate',
+                        field: 'weights20' as const,
+                        calc: modalSieve20
+                      },
+                      {
+                        title: '2. 10 mm Nominal Size Coarse Aggregate',
+                        field: 'weights10' as const,
+                        calc: modalSieve10
+                      }
+                    ].map((grp) => (
+                      <div key={grp.field} className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
+                          {grp.calc.conforms !== null && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                grp.calc.conforms
+                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                              }`}
+                            >
+                              {grp.calc.conforms ? 'Conforming' : 'Non-Conforming'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
+                          <table className="w-full text-left text-[11px] border-collapse">
+                            <thead>
+                              <tr className="bg-[#0b1322] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
+                                <th className="py-2 px-3">IS Sieve</th>
+                                <th className="py-2 px-3">Ret. Wt (g)</th>
+                                <th className="py-2 px-3">Cum. Ret (g)</th>
+                                <th className="py-2 px-3">% Cum.</th>
+                                <th className="py-2 px-3">% Pass</th>
+                                <th className="py-2 px-3">IS 383 Limit</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#121c2d]">
+                              {grp.calc.rows.map((r) => (
+                                <tr key={r.key}>
+                                  <td className="py-1.5 px-3 font-bold text-white">{r.label}</td>
+                                  <td className="py-1.5 px-3">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      placeholder="0"
+                                      value={formData.sieveAnalysis[grp.field][r.key] || ''}
+                                      onChange={(e) =>
+                                        setFormData((prev) => ({
+                                          ...prev,
+                                          sieveAnalysis: {
+                                            ...prev.sieveAnalysis,
+                                            [grp.field]: {
+                                              ...prev.sieveAnalysis[grp.field],
+                                              [r.key]: e.target.value
+                                            }
+                                          }
+                                        }))
+                                      }
+                                      className="w-20 px-2 py-1 bg-[#0b1322] border border-cyan-500/40 rounded text-amber-300 font-bold outline-none"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 px-3 text-slate-300">{r.cumRetained}</td>
+                                  <td className="py-1.5 px-3 text-slate-300">{r.pctCumRet}%</td>
+                                  <td className="py-1.5 px-3 font-bold text-cyan-300">{r.pctPassing}%</td>
+                                  <td className="py-1.5 px-3 text-slate-400">{r.limitLabel}</td>
+                                </tr>
+                              ))}
+                              <tr className="bg-[#0b1322] font-bold">
+                                <td className="py-2 px-3 text-white">Total</td>
+                                <td className="py-2 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
+                                <td colSpan={4} />
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div>
+                      <label className="block text-slate-300 font-bold mb-1">
+                        Sieve Analysis Observations & Verdict
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
+                        value={formData.sieveAnalysis.observations || ''}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            sieveAnalysis: { ...prev.sieveAnalysis, observations: e.target.value }
+                          }))
+                        }
+                        className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Remarks */}
