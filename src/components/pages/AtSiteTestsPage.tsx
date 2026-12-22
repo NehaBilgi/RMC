@@ -30,12 +30,12 @@ export interface CubeReadingEntry {
 
 export interface ConcreteSiteTest {
   id: string;
-  reportRef: string;
+  reportRef?: string;
   testDate: string; // Date of Testing
   castingDate: string; // Date of Casting
   siteKey: string; // Client / Project
   structureElement: string;
-  mixDesignBatch: string;
+  mixDesignBatch?: string;
   cubeSizeArea: string;
   mixGrade: string; // Grade (M)
   ageDays: number;
@@ -255,15 +255,10 @@ const getAllOngoingSiteNames = (): string[] => {
       if (Array.isArray(list)) {
         list.forEach((s: any) => {
           const clean = extractCleanSiteName(s?.name || s?.siteName || s?.id);
-          if (clean && clean !== 'DIRECT_PARTY') names.add(clean);
+          if (clean && clean !== 'DIRECT_PARTY' && !clean.startsWith('BACKUP_')) {
+            names.add(clean);
+          }
         });
-      }
-    }
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('concrete360_site_invoices_')) {
-        const sKey = extractCleanSiteName(k.replace('concrete360_site_invoices_', ''));
-        if (sKey && sKey !== 'DIRECT_PARTY') names.add(sKey);
       }
     }
   } catch {}
@@ -506,12 +501,8 @@ export const AtSiteTestsPage: React.FC = () => {
     const latestBill = bills[0];
 
     return {
-      reportRef: `CS-${Math.floor(100 + Math.random() * 900)}`,
       siteName,
       structureElement: latestBill?.structureElement || ongoingInfo.structureElement || '',
-      mixDesignBatch: latestBill
-        ? `${latestBill.mixGrade} / ${latestBill.invoiceNo}${latestBill.batchVehicleNo ? ` (${latestBill.batchVehicleNo})` : ''}`
-        : '',
       cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
       mixGrade: latestBill?.mixGrade || ongoingInfo.mixGrade || mixGrade,
       castingDate: latestBill?.date || today,
@@ -547,9 +538,6 @@ export const AtSiteTestsPage: React.FC = () => {
       structureElement:
         latestBill?.structureElement || ongoingInfo.structureElement || prev.structureElement,
       mixGrade: latestBill?.mixGrade || ongoingInfo.mixGrade || prev.mixGrade,
-      mixDesignBatch: latestBill
-        ? `${latestBill.mixGrade} / ${latestBill.invoiceNo}${latestBill.batchVehicleNo ? ` (${latestBill.batchVehicleNo})` : ''}`
-        : prev.mixDesignBatch,
       castingDate: latestBill?.date || prev.castingDate,
       testDate: latestBill?.date ? addDaysIso(latestBill.date, 7) : prev.testDate
     }));
@@ -564,7 +552,6 @@ export const AtSiteTestsPage: React.FC = () => {
       ...prev,
       mixGrade: bill.mixGrade || prev.mixGrade,
       structureElement: bill.structureElement || prev.structureElement,
-      mixDesignBatch: `${bill.mixGrade} / ${bill.invoiceNo}${bill.batchVehicleNo ? ` (${bill.batchVehicleNo})` : ''}`,
       castingDate: bill.date || prev.castingDate,
       testDate: bill.date ? addDaysIso(bill.date, 7) : prev.testDate
     }));
@@ -646,7 +633,6 @@ export const AtSiteTestsPage: React.FC = () => {
       return (
         anyMarkMatch ||
         (t.cubeMark || '').toLowerCase().includes(q) ||
-        (t.reportRef || '').toLowerCase().includes(q) ||
         (t.mixGrade || '').toLowerCase().includes(q) ||
         (t.id || '').toLowerCase().includes(q) ||
         (t.siteKey || '').toLowerCase().includes(q) ||
@@ -746,10 +732,8 @@ export const AtSiteTestsPage: React.FC = () => {
     setSelectedBillId('');
     const existingCubes = normalizeTestCubes(item);
     setFormData({
-      reportRef: item.reportRef || item.id,
       siteName: item.siteKey || currentSiteKey,
       structureElement: item.structureElement || '',
-      mixDesignBatch: item.mixDesignBatch || '',
       cubeSizeArea: item.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)',
       mixGrade: item.mixGrade || 'M25',
       castingDate: item.castingDate || item.testDate,
@@ -812,10 +796,8 @@ export const AtSiteTestsPage: React.FC = () => {
 
     const payload: ConcreteSiteTest = {
       id: editingTestId || `TEST-${Date.now()}`,
-      reportRef: formData.reportRef.trim() || `CS-${Math.floor(100 + Math.random() * 900)}`,
       siteKey: formData.siteName.trim() || currentSiteKey,
       structureElement: formData.structureElement.trim(),
-      mixDesignBatch: formData.mixDesignBatch.trim(),
       cubeSizeArea: formData.cubeSizeArea.trim() || '150 x 150 x 150 mm (22,500 mm²)',
       mixGrade: formData.mixGrade,
       castingDate: formData.castingDate,
@@ -929,7 +911,7 @@ export const AtSiteTestsPage: React.FC = () => {
     win.document.write(`
       <html>
         <head>
-          <title>Concrete Compressive Strength Test Sheet - ${test.reportRef || test.id}</title>
+          <title>Concrete Compressive Strength Test Sheet - ${test.siteKey || test.id}</title>
           <style>
             @page { size: A4; margin: 12mm; }
             * { box-sizing: border-box; }
@@ -964,7 +946,6 @@ export const AtSiteTestsPage: React.FC = () => {
               <p>Quality Control & Testing Laboratory • Concrete Cube Compressive Strength Register (IS: 516 & IS: 456:2000)</p>
             </div>
             <div class="meta-right">
-              <div><strong>Report Ref:</strong> ${test.reportRef || test.id}</div>
               <div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>
             </div>
           </div>
@@ -977,8 +958,8 @@ export const AtSiteTestsPage: React.FC = () => {
               <td style="width:30%;">${test.structureElement || ''}</td>
             </tr>
             <tr>
-              <td class="label">Mix Design / Batch</td>
-              <td>${test.mixDesignBatch || ''}</td>
+              <td class="label">Grade (M)</td>
+              <td>${test.mixGrade || ''}</td>
               <td class="label">Cube Size / Area</td>
               <td>${test.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)'}</td>
             </tr>
@@ -1148,7 +1129,7 @@ export const AtSiteTestsPage: React.FC = () => {
             <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search site, cube mark, report ref, grade..."
+              placeholder="Search site, cube mark, grade..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
@@ -1305,7 +1286,7 @@ export const AtSiteTestsPage: React.FC = () => {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                <th className="py-4 px-5">Report Ref / Cubes</th>
+                <th className="py-4 px-5">Cubes</th>
                 <th className="py-4 px-5">Client / Project</th>
                 <th className="py-4 px-5">Grade</th>
                 <th className="py-4 px-5">Cast / Test Date</th>
@@ -1329,9 +1310,11 @@ export const AtSiteTestsPage: React.FC = () => {
                   return (
                     <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
                       <td className="py-4 px-5 whitespace-nowrap">
-                        <strong className="text-white block">{test.reportRef || test.id}</strong>
-                        <span className="text-[10px] text-amber-400 block">
-                          {cubeList.length} Cube{cubeList.length === 1 ? '' : 's'} ({cubeList.map((c) => c.cubeMark).join(', ')})
+                        <strong className="text-amber-400 block">
+                          {cubeList.length} Cube{cubeList.length === 1 ? '' : 's'}
+                        </strong>
+                        <span className="text-[10px] text-slate-400 block">
+                          {cubeList.map((c) => c.cubeMark).join(', ')}
                         </span>
                       </td>
 
@@ -1551,41 +1534,29 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-              {/* Report Ref & Client / Project (From Ongoing Sites) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Report Ref *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.reportRef}
-                    onChange={(e) => setFormData({ ...formData, reportRef: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-slate-300 font-bold mb-1">
-                    Client / Project (From Ongoing Sites) *
-                  </label>
-                  <select
-                    value={formData.siteName}
-                    onChange={(e) => handleSelectOngoingSiteInForm(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none cursor-pointer"
-                  >
-                    {ongoingSiteNames.map((site) => (
-                      <option key={site} value={site}>
-                        {site}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              {/* Client / Project (Only Currently Present Ongoing Sites) */}
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">
+                  Client / Project (From Ongoing Sites) *
+                </label>
+                <select
+                  value={formData.siteName}
+                  onChange={(e) => handleSelectOngoingSiteInForm(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none cursor-pointer"
+                >
+                  {ongoingSiteNames.map((site) => (
+                    <option key={site} value={site}>
+                      {site}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Auto-Fill From Bill Dropdown */}
               {availableBillsForFormSite.length > 0 && (
                 <div>
                   <label className="block text-cyan-300 font-bold mb-1">
-                    Auto-Fill From Bill (Invoice Date, Grade, Batch & Vehicle)
+                    Auto-Fill From Bill (Invoice Date, Grade & Vehicle)
                   </label>
                   <select
                     value={selectedBillId}
@@ -1602,28 +1573,16 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               )}
 
-              {/* Structure / Element & Mix Design / Batch */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Structure / Element</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Slab / Footing / Column"
-                    value={formData.structureElement}
-                    onChange={(e) => setFormData({ ...formData, structureElement: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Mix Design / Batch</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. M25 / Batch #14"
-                    value={formData.mixDesignBatch}
-                    onChange={(e) => setFormData({ ...formData, mixDesignBatch: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
-                  />
-                </div>
+              {/* Structure / Element */}
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Structure / Element</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Slab / Footing / Column"
+                  value={formData.structureElement}
+                  onChange={(e) => setFormData({ ...formData, structureElement: e.target.value })}
+                  className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                />
               </div>
 
               {/* Grade (M) & Cube Size / Area */}
