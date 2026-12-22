@@ -1654,15 +1654,6 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setActivePage('aggregate')}
-            className="px-4 py-2.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
-          >
-            <Layers className="w-4 h-4 text-cyan-400" />
-            <span>Aggregate Sieve Test</span>
-          </button>
-
           {cubeAlerts.length > 0 && (
             <button
               type="button"
