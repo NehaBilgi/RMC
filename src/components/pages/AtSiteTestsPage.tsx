@@ -36,13 +36,13 @@ export interface CubeReadingEntry {
 export interface ConcreteSiteTest {
   id: string;
   reportRef?: string;
-  testDate: string; // Date of Testing
-  castingDate: string; // Date of Casting
-  siteKey: string; // Client / Project
+  testDate: string;
+  castingDate: string;
+  siteKey: string;
   structureElement: string;
   mixDesignBatch?: string;
   cubeSizeArea: string;
-  mixGrade: string; // Grade (M)
+  mixGrade: string;
   ageDays: number;
   cubes: CubeReadingEntry[];
   cubeMark: string;
@@ -61,7 +61,7 @@ export interface ConcreteSiteTest {
 type LabTabId = 'cube' | 'coarse-sieve' | 'aiv' | 'msand-sieve' | 'bulk-density';
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
-const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
+const CUBE_AREA_MM2 = 22500;
 
 interface CubeTestAlertItem {
   alertKey: string;
@@ -97,7 +97,6 @@ interface CubeFormRow {
   photoAfter: string;
 }
 
-// ---------------- IS 383:2016 AGGREGATE & SAND LIMITS ----------------
 interface SieveDef {
   key: string;
   label: string;
@@ -506,7 +505,6 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const [activeLabTab, setActiveLabTab] = useState<LabTabId>('cube');
 
-  // ---------------- AGGREGATE & SAND LAB STATE ----------------
   const [labMeta, setLabMeta] = useState({
     project: currentSiteKey,
     sourceQuarry: '',
@@ -597,7 +595,15 @@ export const AtSiteTestsPage: React.FC = () => {
     }
 
     const conforms = totalWeight > 0 && zone !== 'Non-Conforming' && (siltPct === null || siltPct <= 15);
-    return { rows, totalWeight: Number(totalWeight.toFixed(2)), sumPctCumRetForFM: Number(sumPctCumRetForFM.toFixed(2)), fm, siltPct, zone, conforms: totalWeight > 0 ? conforms : null };
+    return {
+      rows,
+      totalWeight: Number(totalWeight.toFixed(2)),
+      sumPctCumRetForFM: Number(sumPctCumRetForFM.toFixed(2)),
+      fm,
+      siltPct,
+      zone,
+      conforms: totalWeight > 0 ? conforms : null
+    };
   }, [msandWeights]);
 
   const bdCalc = useMemo(() => {
@@ -659,7 +665,6 @@ export const AtSiteTestsPage: React.FC = () => {
     }
   };
 
-  // ---------------- CUBE TEST STATE ----------------
   const loadSiteTests = (siteKey: string): ConcreteSiteTest[] => {
     try {
       const saved = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
@@ -1307,7 +1312,6 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* ===================== AGGREGATE & SAND LAB TABS ===================== */}
       {activeLabTab !== 'cube' && (
         <div className="space-y-6">
-          {/* Shared Metadata Strip */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl font-mono text-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Client / Project</label>
@@ -1349,7 +1353,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 1. COARSE AGGREGATE SIEVE ANALYSIS */}
           {activeLabTab === 'coarse-sieve' && (
             <div className="space-y-6 font-mono">
               {[
@@ -1430,7 +1433,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           )}
 
-          {/* 2. AGGREGATE IMPACT VALUE (AIV) */}
           {activeLabTab === 'aiv' && (
             <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
               <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
@@ -1584,7 +1586,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           )}
 
-          {/* 3. M-SAND SIEVE ANALYSIS */}
           {activeLabTab === 'msand-sieve' && (
             <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
               <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-2">
@@ -1673,7 +1674,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           )}
 
-          {/* 4. SAND BULK DENSITY & VOIDS */}
           {activeLabTab === 'bulk-density' && (
             <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl font-mono">
               <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
@@ -1786,7 +1786,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           )}
 
-          {/* Remarks & Signatures */}
           <div className="bg-[#0b1322] border border-[#1b273d] p-5 rounded-3xl shadow-xl font-mono text-xs space-y-4">
             <div>
               <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Observations & Remarks</label>
@@ -1819,7 +1818,6 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* ===================== CUBE TEST TAB ===================== */}
       {activeLabTab === 'cube' && (
         <>
-          {/* KPI Stats Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 font-mono no-print">
             <div className="bg-[#0b1322] border border-[#1b273d] p-4 rounded-2xl flex items-center gap-3.5 shadow-xl">
               <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
@@ -1864,7 +1862,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Date & Search Filters */}
           <div className="p-3.5 rounded-2xl bg-[#0b1322] border border-[#1b273d] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-xs shadow-xl no-print">
             <div className="flex flex-wrap items-center gap-3 flex-1">
               <div className="relative flex-1 min-w-[200px]">
@@ -1920,7 +1917,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* All Sites Cube Cast & Check-To Schedule */}
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
             <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
@@ -2022,7 +2018,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* IS: 516 Test Reports Table */}
           <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
             <div className="overflow-x-auto w-full">
               <table className="w-full text-left text-xs border-collapse">
@@ -2161,7 +2156,6 @@ export const AtSiteTestsPage: React.FC = () => {
         </>
       )}
 
-      {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
       {isAlertPopupOpen && cubeAlerts.length > 0 && (
         <div
           onClick={() => setIsAlertPopupOpen(false)}
@@ -2251,7 +2245,6 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Multi-Cube IS: 516 Concrete Cube Compressive Strength Test Sheet */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
@@ -2278,7 +2271,6 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-              {/* Client / Project (Only Currently Present Ongoing Sites) */}
               <div>
                 <label className="block text-slate-300 font-bold mb-1">
                   Client / Project (From Ongoing Sites) *
@@ -2296,7 +2288,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 </select>
               </div>
 
-              {/* Structure / Element */}
               <div>
                 <label className="block text-slate-300 font-bold mb-1">Structure / Element</label>
                 <input
@@ -2308,7 +2299,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 />
               </div>
 
-              {/* Grade (M) & Cube Size / Area */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Grade (M) *</label>
@@ -2337,7 +2327,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Date of Casting, Date of Testing, Auto Age */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Date of Casting *</label>
@@ -2367,7 +2356,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Multiple Cubes Section */}
               <div className="space-y-3 pt-1">
                 <div className="flex items-center justify-between">
                   <div>
@@ -2509,12 +2497,10 @@ export const AtSiteTestsPage: React.FC = () => {
                 })}
               </div>
 
-              {/* Calculation Formula Info */}
               <div className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 text-[10px] text-slate-400">
                 <strong className="text-slate-200">Formula (IS: 516):</strong> Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²
               </div>
 
-              {/* Remarks */}
               <div>
                 <label className="block text-slate-300 font-bold mb-1">
                   Remarks / Curing & Fracture Observations
@@ -2528,7 +2514,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 />
               </div>
 
-              {/* Signatures */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Tested By</label>
@@ -2559,7 +2544,6 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Form Buttons */}
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
                 <button
                   type="button"
