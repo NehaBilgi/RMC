@@ -14,7 +14,8 @@ import {
   Check,
   Camera,
   Layers,
-  ArrowLeft
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -517,10 +518,10 @@ export const AtSiteTestsPage: React.FC = () => {
   const [activeSiteInfo, setActiveSiteInfo] = useState(getOngoingSiteDetails());
   const currentSiteKey = activeSiteInfo.siteName;
 
-  // Separate Page View Switcher: 'cube' vs 'aggregate'
-  const [activePage, setActivePage] = useState<'cube' | 'aggregate'>('cube');
+  // Collapsible Cast Schedule Dropdown State
+  const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
 
-  // ==================== AGGREGATE SIEVE TEST PAGE STATE ====================
+  // ==================== AGGREGATE SIEVE TEST STATE ====================
   const [aggReports, setAggReports] = useState<AggregateSieveReport[]>(() => loadAggregateReports());
   const [isAggModalOpen, setIsAggModalOpen] = useState(false);
   const [editingAggId, setEditingAggId] = useState<string | null>(null);
@@ -1258,380 +1259,6 @@ export const AtSiteTestsPage: React.FC = () => {
     win.document.close();
   };
 
-  // ==================== SEPARATE AGGREGATE SIEVE TEST PAGE ====================
-  if (activePage === 'aggregate') {
-    return (
-      <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-        {/* Aggregate Page Header */}
-        <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl no-print">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-              <Layers className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
-                  BILGI BUILDCON RMC • QC LAB
-                </span>
-                <span className="text-xs font-mono text-slate-400">IS: 2386 Part I & IS: 383:2016</span>
-              </div>
-              <h2 className="text-xl font-black text-white mt-1 tracking-tight">
-                Coarse Aggregate Sieve Analysis Register (20 mm & 10 mm)
-              </h2>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setActivePage('cube')}
-              className="px-4 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 text-cyan-400" />
-              <span>Back to Cube Tests</span>
-            </button>
-
-            {canCreate && (
-              <button
-                type="button"
-                onClick={handleOpenAddAgg}
-                className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-cyan-600/30 transition cursor-pointer active:scale-95"
-              >
-                <Plus className="w-4 h-4 stroke-[3]" />
-                <span>+ New Aggregate Sieve Test</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Saved Aggregate Sieve Analysis Table */}
-        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
-          <div className="overflow-x-auto w-full">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                  <th className="py-4 px-5">Test Date</th>
-                  <th className="py-4 px-5">Source / Quarry</th>
-                  <th className="py-4 px-5">Condition</th>
-                  <th className="py-4 px-5">20 mm Status</th>
-                  <th className="py-4 px-5">10 mm Status</th>
-                  <th className="py-4 px-5">Observations</th>
-                  <th className="py-4 px-5 text-right no-print">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#121c2d] text-slate-200">
-                {aggReports.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-16 text-center text-slate-500 font-sans">
-                      {"No Aggregate Sieve Analysis reports saved yet. Click '+ New Aggregate Sieve Test' to add."}
-                    </td>
-                  </tr>
-                ) : (
-                  aggReports.map((rep) => {
-                    const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
-                    const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
-                    return (
-                      <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
-                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
-                          {formatDateDDMMYYYY(rep.testDate)}
-                        </td>
-                        <td className="py-4 px-5 font-sans font-bold text-cyan-300">
-                          {rep.sourceQuarry || '—'}
-                        </td>
-                        <td className="py-4 px-5 font-sans text-slate-300">
-                          {rep.condition || 'Oven Dried / Dry'}
-                        </td>
-                        <td className="py-4 px-5 whitespace-nowrap">
-                          {s20.conforms === null ? (
-                            <span className="text-slate-500">—</span>
-                          ) : s20.conforms ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                              Conforming ({s20.totalWeight} g)
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                              Non-Conforming
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-5 whitespace-nowrap">
-                          {s10.conforms === null ? (
-                            <span className="text-slate-500">—</span>
-                          ) : s10.conforms ? (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                              Conforming ({s10.totalWeight} g)
-                            </span>
-                          ) : (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                              Non-Conforming
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-5 font-sans text-slate-300 max-w-xs truncate">
-                          {rep.observations || '—'}
-                        </td>
-                        <td className="py-4 px-5 text-right no-print">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handlePrintAggregateReport(rep)}
-                              title="Print Aggregate Sieve Report PDF"
-                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </button>
-                            {canEditOrDelete && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditAgg(rep)}
-                                  title="Edit Report"
-                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteAgg(rep.id)}
-                                  title="Delete Report"
-                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Aggregate Sieve Analysis Modal (No Site Field) */}
-        {isAggModalOpen && (
-          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-            <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-              <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-                    <Layers className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
-                      {editingAggId ? 'Edit Aggregate Sieve Analysis' : 'Coarse Aggregate Sieve Analysis Test'}
-                    </h3>
-                    <p className="text-[11px] text-slate-400">
-                      BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAggModalOpen(false);
-                      setActivePage('cube');
-                      handleOpenAdd();
-                    }}
-                    className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Cube Test Sheet</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsAggModalOpen(false)}
-                    className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-
-              <form onSubmit={handleSubmitAgg} className="space-y-4 pt-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
-                    <input
-                      type="date"
-                      required
-                      value={aggForm.testDate}
-                      onChange={(e) => setAggForm({ ...aggForm, testDate: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. M B Bilgi Crusher"
-                      value={aggForm.sourceQuarry}
-                      onChange={(e) => setAggForm({ ...aggForm, sourceQuarry: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Condition</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Oven Dried / Dry"
-                      value={aggForm.condition}
-                      onChange={(e) => setAggForm({ ...aggForm, condition: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
-                    />
-                  </div>
-                </div>
-
-                {[
-                  {
-                    title: '1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate',
-                    field: 'weights20' as const,
-                    calc: aggSieve20
-                  },
-                  {
-                    title: '2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate',
-                    field: 'weights10' as const,
-                    calc: aggSieve10
-                  }
-                ].map((grp) => (
-                  <div key={grp.field} className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
-                      {grp.calc.conforms !== null && (
-                        <span
-                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                            grp.calc.conforms
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                          }`}
-                        >
-                          {grp.calc.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
-                      <table className="w-full text-left text-[11px] border-collapse">
-                        <thead>
-                          <tr className="bg-[#070d1a] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
-                            <th className="py-2.5 px-3">IS Sieve Size</th>
-                            <th className="py-2.5 px-3">Retained Wt. (g)</th>
-                            <th className="py-2.5 px-3">Cum. Retained (g)</th>
-                            <th className="py-2.5 px-3">% Cum. Retained</th>
-                            <th className="py-2.5 px-3">% Passing</th>
-                            <th className="py-2.5 px-3">IS 383 Limit (%)</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#121c2d]">
-                          {grp.calc.rows.map((r) => (
-                            <tr key={r.key}>
-                              <td className="py-2 px-3 font-bold text-white">{r.label}</td>
-                              <td className="py-2 px-3">
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder="0"
-                                  value={aggForm[grp.field][r.key] || ''}
-                                  onChange={(e) =>
-                                    setAggForm((prev) => ({
-                                      ...prev,
-                                      [grp.field]: {
-                                        ...prev[grp.field],
-                                        [r.key]: e.target.value
-                                      }
-                                    }))
-                                  }
-                                  className="w-24 px-2.5 py-1 bg-[#070d1a] border border-cyan-500/40 rounded text-amber-300 font-bold outline-none"
-                                />
-                              </td>
-                              <td className="py-2 px-3 text-slate-300">{r.cumRetained}</td>
-                              <td className="py-2 px-3 text-slate-300">{r.pctCumRet}%</td>
-                              <td className="py-2 px-3 font-black text-cyan-300">{r.pctPassing}%</td>
-                              <td className="py-2 px-3 text-slate-400">{r.limitLabel}</td>
-                            </tr>
-                          ))}
-                          <tr className="bg-[#070d1a] font-bold">
-                            <td className="py-2.5 px-3 text-white">Total Sample Weight</td>
-                            <td className="py-2.5 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
-                            <td colSpan={4} />
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ))}
-
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Observations & Test Verdict</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
-                    value={aggForm.observations}
-                    onChange={(e) => setAggForm({ ...aggForm, observations: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-cyan-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Tested By</label>
-                    <input
-                      type="text"
-                      value={aggForm.testedBy}
-                      onChange={(e) => setAggForm({ ...aggForm, testedBy: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Checked By</label>
-                    <input
-                      type="text"
-                      value={aggForm.checkedBy}
-                      onChange={(e) => setAggForm({ ...aggForm, checkedBy: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-300 font-bold mb-1">Approved By</label>
-                    <input
-                      type="text"
-                      value={aggForm.approvedBy}
-                      onChange={(e) => setAggForm({ ...aggForm, approvedBy: e.target.value })}
-                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
-                  <button
-                    type="button"
-                    onClick={() => setIsAggModalOpen(false)}
-                    className="px-5 py-2.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  {canCreate && (
-                    <button
-                      type="submit"
-                      className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition cursor-pointer"
-                    >
-                      {editingAggId ? 'Update Aggregate Report' : 'Save Aggregate Report'}
-                    </button>
-                  )}
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ==================== CONCRETE CUBE COMPRESSIVE STRENGTH PAGE ====================
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
       {/* Top Banner Header */}
@@ -1783,106 +1410,118 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* All Sites Cube Cast & Check-To Schedule */}
+      {/* All Sites Cube Cast & Check-To Schedule (Collapsible Dropdown) */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
-        <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex items-center justify-between">
-          <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+        <button
+          type="button"
+          onClick={() => setIsScheduleOpen((prev) => !prev)}
+          className="w-full px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] hover:bg-[#0d1628] flex items-center justify-between cursor-pointer transition"
+        >
+          <span className="text-xs font-bold uppercase tracking-wider text-cyan-300 text-left">
             All Sites Cube Cast Schedule (7 / 14 / 28 Days • 3 Cubes)
           </span>
-          <span className="text-[11px] text-slate-400">
-            {cubeScheduleRows.length} Site Cast(s)
-          </span>
-        </div>
-        <div className="overflow-x-auto w-full">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                <th className="py-3.5 px-6">Site Name</th>
-                <th className="py-3.5 px-6">Casted Date</th>
-                <th className="py-3.5 px-6">Grade</th>
-                <th className="py-3.5 px-6">Check To (7-Day)</th>
-                <th className="py-3.5 px-6">Check To (14-Day)</th>
-                <th className="py-3.5 px-6">Check To (28-Day)</th>
-                <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {cubeScheduleRows.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
-                    No casted cube schedules found for the selected date range.
-                  </td>
+          <div className="flex items-center gap-2 text-[11px] text-slate-400 shrink-0">
+            <span>{cubeScheduleRows.length} Site Cast(s)</span>
+            {isScheduleOpen ? (
+              <ChevronUp className="w-4 h-4 text-cyan-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-cyan-400" />
+            )}
+          </div>
+        </button>
+
+        {isScheduleOpen && (
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                  <th className="py-3.5 px-6">Site Name</th>
+                  <th className="py-3.5 px-6">Casted Date</th>
+                  <th className="py-3.5 px-6">Grade</th>
+                  <th className="py-3.5 px-6">Check To (7-Day)</th>
+                  <th className="py-3.5 px-6">Check To (14-Day)</th>
+                  <th className="py-3.5 px-6">Check To (28-Day)</th>
+                  <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
                 </tr>
-              ) : (
-                cubeScheduleRows.map((row) => {
-                  const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
-                  const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
-                  const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {cubeScheduleRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                      No casted cube schedules found for the selected date range.
+                    </td>
+                  </tr>
+                ) : (
+                  cubeScheduleRows.map((row) => {
+                    const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
+                    const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
+                    const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
 
-                  const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
-                  const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
-                  const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
+                    const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
+                    const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
+                    const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
 
-                  const dueKey =
-                    is7Due && !checkedCubeAlerts.has(key7)
-                      ? key7
-                      : is14Due && !checkedCubeAlerts.has(key14)
-                        ? key14
-                        : is28Due && !checkedCubeAlerts.has(key28)
-                          ? key28
-                          : null;
+                    const dueKey =
+                      is7Due && !checkedCubeAlerts.has(key7)
+                        ? key7
+                        : is14Due && !checkedCubeAlerts.has(key14)
+                          ? key14
+                          : is28Due && !checkedCubeAlerts.has(key28)
+                            ? key28
+                            : null;
 
-                  return (
-                    <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
-                      <td className="py-3.5 px-6 font-sans">
-                        <strong className="text-emerald-400 font-bold uppercase block">{row.siteName}</strong>
-                        {row.siteLocation && (
-                          <span className="text-[10px] text-cyan-300 font-mono block">{row.siteLocation}</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-6 font-bold text-white whitespace-nowrap">
-                        {formatDateDDMMYYYY(row.castDate)}
-                      </td>
-                      <td className="py-3.5 px-6">
-                        <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
-                          {row.mixGrade}
-                        </span>
-                      </td>
-                      <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                        {formatDateDDMMYYYY(row.due7Date)}
-                        {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                      </td>
-                      <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                        {formatDateDDMMYYYY(row.due14Date)}
-                        {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                      </td>
-                      <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                        {formatDateDDMMYYYY(row.due28Date)}
-                        {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                      </td>
-                      <td className="py-3.5 px-6 text-right no-print">
-                        {dueKey ? (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkCubeAlertChecked(dueKey)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Mark Checked</span>
-                          </button>
-                        ) : (
-                          <span className="text-[10px] text-slate-400">
-                            {row.daysSinceCast < 7 ? `Day ${Math.max(0, row.daysSinceCast)}` : 'Scheduled'}
+                    return (
+                      <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-3.5 px-6 font-sans">
+                          <strong className="text-emerald-400 font-bold uppercase block">{row.siteName}</strong>
+                          {row.siteLocation && (
+                            <span className="text-[10px] text-cyan-300 font-mono block">{row.siteLocation}</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-6 font-bold text-white whitespace-nowrap">
+                          {formatDateDDMMYYYY(row.castDate)}
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                            {row.mixGrade}
                           </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        </td>
+                        <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                          {formatDateDDMMYYYY(row.due7Date)}
+                          {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                        </td>
+                        <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                          {formatDateDDMMYYYY(row.due14Date)}
+                          {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                        </td>
+                        <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
+                          {formatDateDDMMYYYY(row.due28Date)}
+                          {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                        </td>
+                        <td className="py-3.5 px-6 text-right no-print">
+                          {dueKey ? (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkCubeAlertChecked(dueKey)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Mark Checked</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">
+                              {row.daysSinceCast < 7 ? `Day ${Math.max(0, row.daysSinceCast)}` : 'Scheduled'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* IS: 516 Test Reports Table */}
@@ -2022,6 +1661,132 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Saved Coarse Aggregate Sieve Analysis Reports (Same Page — No Site Field) */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+        <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+              Coarse Aggregate Sieve Analysis Reports (20 mm & 10 mm • IS: 383:2016)
+            </span>
+          </div>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={handleOpenAddAgg}
+              className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              <span>+ New Aggregate Test</span>
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto w-full">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                <th className="py-4 px-5">Test Date</th>
+                <th className="py-4 px-5">Source / Quarry</th>
+                <th className="py-4 px-5">Condition</th>
+                <th className="py-4 px-5">20 mm Status</th>
+                <th className="py-4 px-5">10 mm Status</th>
+                <th className="py-4 px-5">Observations</th>
+                <th className="py-4 px-5 text-right no-print">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#121c2d] text-slate-200">
+              {aggReports.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                    {"No Aggregate Sieve Analysis reports saved yet. Click '+ New Aggregate Test' to add."}
+                  </td>
+                </tr>
+              ) : (
+                aggReports.map((rep) => {
+                  const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
+                  const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
+                  return (
+                    <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                        {formatDateDDMMYYYY(rep.testDate)}
+                      </td>
+                      <td className="py-4 px-5 font-sans font-bold text-cyan-300">
+                        {rep.sourceQuarry || '—'}
+                      </td>
+                      <td className="py-4 px-5 font-sans text-slate-300">
+                        {rep.condition || 'Oven Dried / Dry'}
+                      </td>
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        {s20.conforms === null ? (
+                          <span className="text-slate-500">—</span>
+                        ) : s20.conforms ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                            Conforming ({s20.totalWeight} g)
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                            Non-Conforming
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        {s10.conforms === null ? (
+                          <span className="text-slate-500">—</span>
+                        ) : s10.conforms ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                            Conforming ({s10.totalWeight} g)
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                            Non-Conforming
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-4 px-5 font-sans text-slate-300 max-w-xs truncate">
+                        {rep.observations || '—'}
+                      </td>
+                      <td className="py-4 px-5 text-right no-print">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintAggregateReport(rep)}
+                            title="Print Aggregate Sieve Report PDF"
+                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          {canEditOrDelete && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditAgg(rep)}
+                                title="Edit Report"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAgg(rep.id)}
+                                title="Delete Report"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
       {isAlertPopupOpen && cubeAlerts.length > 0 && (
         <div
@@ -2135,7 +1900,6 @@ export const AtSiteTestsPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsModalOpen(false);
-                    setActivePage('aggregate');
                     handleOpenAddAgg();
                   }}
                   className="px-3.5 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
@@ -2450,6 +2214,222 @@ export const AtSiteTestsPage: React.FC = () => {
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 transition cursor-pointer"
                   >
                     {editingTestId ? 'Update Test Sheet' : 'Save Test Sheet'}
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Coarse Aggregate Sieve Analysis (Same Page — No Site Field) */}
+      {isAggModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
+                    {editingAggId ? 'Edit Aggregate Sieve Analysis' : 'Coarse Aggregate Sieve Analysis Test'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAggModalOpen(false);
+                    handleOpenAdd();
+                  }}
+                  className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Cube Test Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAggModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitAgg} className="space-y-4 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={aggForm.testDate}
+                    onChange={(e) => setAggForm({ ...aggForm, testDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. M B Bilgi Crusher"
+                    value={aggForm.sourceQuarry}
+                    onChange={(e) => setAggForm({ ...aggForm, sourceQuarry: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Condition</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Oven Dried / Dry"
+                    value={aggForm.condition}
+                    onChange={(e) => setAggForm({ ...aggForm, condition: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              {[
+                {
+                  title: '1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate',
+                  field: 'weights20' as const,
+                  calc: aggSieve20
+                },
+                {
+                  title: '2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate',
+                  field: 'weights10' as const,
+                  calc: aggSieve10
+                }
+              ].map((grp) => (
+                <div key={grp.field} className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
+                    {grp.calc.conforms !== null && (
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                          grp.calc.conforms
+                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                            : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                        }`}
+                      >
+                        {grp.calc.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead>
+                        <tr className="bg-[#070d1a] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
+                          <th className="py-2.5 px-3">IS Sieve Size</th>
+                          <th className="py-2.5 px-3">Retained Wt. (g)</th>
+                          <th className="py-2.5 px-3">Cum. Retained (g)</th>
+                          <th className="py-2.5 px-3">% Cum. Retained</th>
+                          <th className="py-2.5 px-3">% Passing</th>
+                          <th className="py-2.5 px-3">IS 383 Limit (%)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#121c2d]">
+                        {grp.calc.rows.map((r) => (
+                          <tr key={r.key}>
+                            <td className="py-2 px-3 font-bold text-white">{r.label}</td>
+                            <td className="py-2 px-3">
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                placeholder="0"
+                                value={aggForm[grp.field][r.key] || ''}
+                                onChange={(e) =>
+                                  setAggForm((prev) => ({
+                                    ...prev,
+                                    [grp.field]: {
+                                      ...prev[grp.field],
+                                      [r.key]: e.target.value
+                                    }
+                                  }))
+                                }
+                                className="w-24 px-2.5 py-1 bg-[#070d1a] border border-cyan-500/40 rounded text-amber-300 font-bold outline-none"
+                              />
+                            </td>
+                            <td className="py-2 px-3 text-slate-300">{r.cumRetained}</td>
+                            <td className="py-2 px-3 text-slate-300">{r.pctCumRet}%</td>
+                            <td className="py-2 px-3 font-black text-cyan-300">{r.pctPassing}%</td>
+                            <td className="py-2 px-3 text-slate-400">{r.limitLabel}</td>
+                          </tr>
+                        ))}
+                        <tr className="bg-[#070d1a] font-bold">
+                          <td className="py-2.5 px-3 text-white">Total Sample Weight</td>
+                          <td className="py-2.5 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
+                          <td colSpan={4} />
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Observations & Test Verdict</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
+                  value={aggForm.observations}
+                  onChange={(e) => setAggForm({ ...aggForm, observations: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Tested By</label>
+                  <input
+                    type="text"
+                    value={aggForm.testedBy}
+                    onChange={(e) => setAggForm({ ...aggForm, testedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Checked By</label>
+                  <input
+                    type="text"
+                    value={aggForm.checkedBy}
+                    onChange={(e) => setAggForm({ ...aggForm, checkedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Approved By</label>
+                  <input
+                    type="text"
+                    value={aggForm.approvedBy}
+                    onChange={(e) => setAggForm({ ...aggForm, approvedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
+                <button
+                  type="button"
+                  onClick={() => setIsAggModalOpen(false)}
+                  className="px-5 py-2.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {canCreate && (
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition cursor-pointer"
+                  >
+                    {editingAggId ? 'Update Aggregate Report' : 'Save Aggregate Report'}
                   </button>
                 )}
               </div>
