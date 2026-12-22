@@ -14,6 +14,7 @@ import {
   Check,
   Camera,
   Layers,
+  Filter,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
@@ -69,8 +70,20 @@ export interface AggregateSieveReport {
   approvedBy: string;
 }
 
+export interface MSandSieveReport {
+  id: string;
+  testDate: string;
+  sourceQuarry: string;
+  weights: Record<string, string>;
+  observations: string;
+  testedBy: string;
+  checkedBy: string;
+  approvedBy: string;
+}
+
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
+const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 interface CubeTestAlertItem {
@@ -116,6 +129,17 @@ interface SieveDef {
   isPan?: boolean;
 }
 
+interface FineSieveDef {
+  key: string;
+  label: string;
+  isPan?: boolean;
+  zone1?: [number, number];
+  zone2?: [number, number];
+  zone3?: [number, number];
+  zone4?: [number, number];
+  zoneLabels: [string, string, string, string];
+}
+
 const COARSE_20MM_SIEVES: SieveDef[] = [
   { key: '40', label: '40 mm', min: 100, max: 100, limitLabel: '100' },
   { key: '20', label: '20 mm', min: 85, max: 100, limitLabel: '85-100' },
@@ -130,6 +154,17 @@ const COARSE_10MM_SIEVES: SieveDef[] = [
   { key: '4.75', label: '4.75 mm', min: 0, max: 20, limitLabel: '0-20' },
   { key: '2.36', label: '2.36 mm', min: 0, max: 5, limitLabel: '0-5' },
   { key: 'pan', label: 'Pan', limitLabel: '—', isPan: true }
+];
+
+const MSAND_SIEVES: FineSieveDef[] = [
+  { key: '10', label: '10 mm', zone1: [100, 100], zone2: [100, 100], zone3: [100, 100], zone4: [100, 100], zoneLabels: ['100', '100', '100', '100'] },
+  { key: '4.75', label: '4.75 mm', zone1: [90, 100], zone2: [90, 100], zone3: [90, 100], zone4: [95, 100], zoneLabels: ['90-100', '90-100', '90-100', '95-100'] },
+  { key: '2.36', label: '2.36 mm', zone1: [60, 95], zone2: [75, 100], zone3: [85, 100], zone4: [95, 100], zoneLabels: ['60-95', '75-100', '85-100', '95-100'] },
+  { key: '1.18', label: '1.18 mm', zone1: [30, 70], zone2: [55, 90], zone3: [75, 100], zone4: [90, 100], zoneLabels: ['30-70', '55-90', '75-100', '90-100'] },
+  { key: '600', label: '600 µm', zone1: [15, 34], zone2: [35, 59], zone3: [60, 79], zone4: [80, 100], zoneLabels: ['15-34', '35-59', '60-79', '80-100'] },
+  { key: '300', label: '300 µm', zone1: [5, 20], zone2: [8, 30], zone3: [12, 40], zone4: [15, 50], zoneLabels: ['5-20', '8-30', '12-40', '15-50'] },
+  { key: '150', label: '150 µm', zone1: [0, 20], zone2: [0, 20], zone3: [0, 20], zone4: [0, 15], zoneLabels: ['0-10*', '0-10*', '0-10*', '0-15*'] },
+  { key: 'pan', label: 'Pan (< 150 µm)', isPan: true, zoneLabels: ['—', '—', '—', '—'] }
 ];
 
 const toNum = (val: string): number => {
@@ -166,6 +201,52 @@ const computeSieveRows = (sieves: SieveDef[], weights: Record<string, string>) =
     rows,
     totalWeight: Number(totalWeight.toFixed(2)),
     conforms: totalWeight > 0 ? allPass : null
+  };
+};
+
+const computeMSandSieve = (weights: Record<string, string>) => {
+  const totalWeight = MSAND_SIEVES.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+  let cumRetained = 0;
+  let sumPctCumRetForFM = 0;
+
+  const rows = MSAND_SIEVES.map((s) => {
+    const ret = toNum(weights[s.key] || '');
+    cumRetained += ret;
+    const pctCumRet = pct(cumRetained, totalWeight);
+    const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
+    if (!s.isPan) sumPctCumRetForFM += pctCumRet;
+    return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing };
+  });
+
+  const fm = totalWeight > 0 ? Number((sumPctCumRetForFM / 100).toFixed(2)) : null;
+  const siltPct = totalWeight > 0 ? pct(toNum(weights['pan'] || ''), totalWeight) : null;
+
+  let zone = '—';
+  if (totalWeight > 0) {
+    const matchesZone = (zKey: 'zone1' | 'zone2' | 'zone3' | 'zone4') =>
+      rows.every((r) => {
+        if (r.isPan || !r[zKey]) return true;
+        const [min, max] = r[zKey]!;
+        return r.pctPassing >= min && r.pctPassing <= max;
+      });
+    if (matchesZone('zone2')) zone = 'Zone II';
+    else if (matchesZone('zone1')) zone = 'Zone I';
+    else if (matchesZone('zone3')) zone = 'Zone III';
+    else if (matchesZone('zone4')) zone = 'Zone IV';
+    else zone = 'Non-Conforming';
+  }
+
+  const conforms =
+    totalWeight > 0 ? zone !== 'Non-Conforming' && (siltPct === null || siltPct <= 15) : null;
+
+  return {
+    rows,
+    totalWeight: Number(totalWeight.toFixed(2)),
+    sumPctCumRetForFM: Number(sumPctCumRetForFM.toFixed(2)),
+    fm,
+    siltPct,
+    zone,
+    conforms
   };
 };
 
@@ -499,6 +580,17 @@ const loadAggregateReports = (): AggregateSieveReport[] => {
   return [];
 };
 
+const loadMSandReports = (): MSandSieveReport[] => {
+  try {
+    const raw = localStorage.getItem(MSAND_SIEVE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+};
+
 const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
   testDate: getTodayLocalIso(),
   sourceQuarry: '',
@@ -511,6 +603,16 @@ const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
   approvedBy: 'Resident Engineer / QA Head'
 });
 
+const createEmptyMSandForm = (): Omit<MSandSieveReport, 'id'> => ({
+  testDate: getTodayLocalIso(),
+  sourceQuarry: '',
+  weights: {},
+  observations: '',
+  testedBy: 'Lab Technician / QC Officer',
+  checkedBy: 'Quality Control Engineer',
+  approvedBy: 'Quality Head / Plant Incharge'
+});
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -520,6 +622,9 @@ export const AtSiteTestsPage: React.FC = () => {
 
   // Collapsible Cast Schedule Dropdown State
   const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
+
+  // Single Toggleable Lab Reports Panel (Aggregate OR M-Sand via buttons — not stacked)
+  const [openLabPanel, setOpenLabPanel] = useState<'none' | 'aggregate' | 'msand'>('none');
 
   // ==================== AGGREGATE SIEVE TEST STATE ====================
   const [aggReports, setAggReports] = useState<AggregateSieveReport[]>(() => loadAggregateReports());
@@ -598,6 +703,7 @@ export const AtSiteTestsPage: React.FC = () => {
     } else {
       saveAggReports([payload, ...aggReports]);
     }
+    setOpenLabPanel('aggregate');
     setIsAggModalOpen(false);
   };
 
@@ -627,7 +733,7 @@ export const AtSiteTestsPage: React.FC = () => {
               (r) => `
             <tr>
               <td>${r.label}</td>
-              <td>${r.ret || ''}</td>
+              <td>${calc.totalWeight > 0 ? r.ret : ''}</td>
               <td>${calc.totalWeight > 0 ? r.cumRetained : ''}</td>
               <td>${calc.totalWeight > 0 ? `${r.pctCumRet}%` : ''}</td>
               <td><strong>${calc.totalWeight > 0 ? `${r.pctPassing}%` : ''}</strong></td>
@@ -710,6 +816,207 @@ export const AtSiteTestsPage: React.FC = () => {
 
           <div class="footer">
             <span>BILGI BUILDCON RMC • Aggregate Sieve Analysis Report</span>
+            <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
+          </div>
+
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  // ==================== M-SAND SIEVE TEST STATE ====================
+  const [msandReports, setMsandReports] = useState<MSandSieveReport[]>(() => loadMSandReports());
+  const [isMsandModalOpen, setIsMsandModalOpen] = useState(false);
+  const [editingMsandId, setEditingMsandId] = useState<string | null>(null);
+  const [msandForm, setMsandForm] = useState<Omit<MSandSieveReport, 'id'>>(() =>
+    createEmptyMSandForm()
+  );
+
+  const msandCalc = useMemo(() => computeMSandSieve(msandForm.weights), [msandForm.weights]);
+
+  const saveMSandReports = (updated: MSandSieveReport[]) => {
+    setMsandReports(updated);
+    try {
+      localStorage.setItem(MSAND_SIEVE_STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to save M-Sand sieve reports', e);
+    }
+  };
+
+  const handleOpenAddMSand = () => {
+    if (!canCreate) return;
+    setEditingMsandId(null);
+    setMsandForm(createEmptyMSandForm());
+    setIsMsandModalOpen(true);
+  };
+
+  const handleOpenEditMSand = (rep: MSandSieveReport) => {
+    if (!canEditOrDelete) return;
+    setEditingMsandId(rep.id);
+    setMsandForm({
+      testDate: rep.testDate,
+      sourceQuarry: rep.sourceQuarry || '',
+      weights: { ...(rep.weights || {}) },
+      observations: rep.observations || '',
+      testedBy: rep.testedBy || 'Lab Technician / QC Officer',
+      checkedBy: rep.checkedBy || 'Quality Control Engineer',
+      approvedBy: rep.approvedBy || 'Quality Head / Plant Incharge'
+    });
+    setIsMsandModalOpen(true);
+  };
+
+  const handleDeleteMSand = (id: string) => {
+    if (!canEditOrDelete) return;
+    if (!window.confirm('Delete this M-Sand Sieve Analysis report?')) return;
+    saveMSandReports(msandReports.filter((r) => r.id !== id));
+  };
+
+  const handleSubmitMSand = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCreate || (editingMsandId && !canEditOrDelete)) return;
+
+    const payload: MSandSieveReport = {
+      id: editingMsandId || `MSAND-${Date.now()}`,
+      testDate: msandForm.testDate,
+      sourceQuarry: msandForm.sourceQuarry.trim(),
+      weights: { ...msandForm.weights },
+      observations: msandForm.observations.trim(),
+      testedBy: msandForm.testedBy.trim() || 'Lab Technician / QC Officer',
+      checkedBy: msandForm.checkedBy.trim() || 'Quality Control Engineer',
+      approvedBy: msandForm.approvedBy.trim() || 'Quality Head / Plant Incharge'
+    };
+
+    if (editingMsandId) {
+      saveMSandReports(msandReports.map((r) => (r.id === editingMsandId ? payload : r)));
+    } else {
+      saveMSandReports([payload, ...msandReports]);
+    }
+    setOpenLabPanel('msand');
+    setIsMsandModalOpen(false);
+  };
+
+  const handlePrintMSandReport = (rep: MSandSieveReport) => {
+    const win = window.open('', '_blank');
+    if (!win) return;
+
+    const calc = computeMSandSieve(rep.weights || {});
+    const rowsHtml = calc.rows
+      .map(
+        (r) => `
+      <tr>
+        <td><strong>${r.label}</strong></td>
+        <td>${calc.totalWeight > 0 ? r.ret : ''}</td>
+        <td>${calc.totalWeight > 0 ? r.cumRetained : ''}</td>
+        <td>${calc.totalWeight > 0 ? `${r.pctCumRet}%` : ''}</td>
+        <td><strong>${calc.totalWeight > 0 ? `${r.pctPassing}%` : ''}</strong></td>
+        <td>${r.zoneLabels[0]}</td>
+        <td>${r.zoneLabels[1]}</td>
+        <td>${r.zoneLabels[2]}</td>
+        <td>${r.zoneLabels[3]}</td>
+      </tr>
+    `
+      )
+      .join('');
+
+    win.document.write(`
+      <html>
+        <head>
+          <title>M-Sand Sieve Analysis Report - ${formatDateDDMMYYYY(rep.testDate)}</title>
+          <style>
+            @page { size: A4; margin: 12mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
+            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
+            .meta-right { text-align: right; font-size: 10px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+            th, td { border: 1px solid #334155; padding: 5px 6px; text-align: center; font-size: 9.5px; }
+            th { background: #0f172a; color: #ffffff; font-size: 8.5px; text-transform: uppercase; }
+            .info-grid td { text-align: left; }
+            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
+            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
+            .summary-grid { display: flex; gap: 10px; margin-bottom: 12px; }
+            .summary-box { flex: 1; border: 1px solid #334155; background: #f8fafc; padding: 8px; font-size: 10px; }
+            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 50px; margin-bottom: 36px; font-size: 10px; }
+            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
+            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
+            .footer { margin-top: 20px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>BILGI BUILDCON RMC</h1>
+              <p>Quality Control & Testing Laboratory • Sieve Analysis of M-Sand / Fine Aggregate (IS: 2386 Part I & IS: 383:2016)</p>
+            </div>
+            <div class="meta-right">
+              <div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>
+            </div>
+          </div>
+
+          <table class="info-grid">
+            <tr>
+              <td class="label">Material Tested</td>
+              <td style="width:28%;">Manufactured Sand (M-Sand)</td>
+              <td class="label">Source / Quarry</td>
+              <td style="width:28%;">${rep.sourceQuarry || ''}</td>
+            </tr>
+            <tr>
+              <td class="label">Total Sample Wt. (g)</td>
+              <td colspan="3"><strong>${calc.totalWeight} g</strong></td>
+            </tr>
+          </table>
+
+          <div class="section-title">Gradation Test & IS 383:2016 Zone Grading Limits for Fine Aggregates</div>
+          <table>
+            <thead>
+              <tr>
+                <th>IS Sieve Size</th>
+                <th>Ret. Wt. (g)</th>
+                <th>Cum. Ret. Wt. (g)</th>
+                <th>% Cum. Ret.</th>
+                <th>% Passing</th>
+                <th>Zone I</th>
+                <th>Zone II</th>
+                <th>Zone III</th>
+                <th>Zone IV</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+              <tr style="background:#f1f5f9;font-weight:800;">
+                <td>Total / Sum (Σ)</td>
+                <td>${calc.totalWeight} g</td>
+                <td>—</td>
+                <td>Σ = ${calc.sumPctCumRetForFM}</td>
+                <td colspan="5" style="text-align:left;font-weight:400;font-size:8.5px;">*For crushed sand, up to 20% passing 150 µm is permissible per IS 383 Table 9.</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="summary-grid">
+            <div class="summary-box"><strong>Fineness Modulus (FM):</strong><br/>${calc.fm !== null ? calc.fm : '—'}</div>
+            <div class="summary-box"><strong>Determined Grading Zone:</strong><br/>${calc.zone}</div>
+            <div class="summary-box"><strong>Pan / Micro-fines (< 150 µm):</strong><br/>${calc.siltPct !== null ? `${calc.siltPct}%` : '—'} (Ref Max 15%)</div>
+            <div class="summary-box"><strong>Overall Conformance:</strong><br/>${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</div>
+          </div>
+
+          <div class="remarks-box">
+            <strong>Observations & Test Remarks:</strong><br/>
+            ${rep.observations || ''}
+          </div>
+
+          <div class="signatures">
+            <div class="sig-col"><strong>Tested By</strong><br/>${rep.testedBy || 'Lab Technician / QC Officer'}</div>
+            <div class="sig-col"><strong>Checked By</strong><br/>${rep.checkedBy || 'Quality Control Engineer'}</div>
+            <div class="sig-col"><strong>Approved By</strong><br/>${rep.approvedBy || 'Quality Head / Plant Incharge'}</div>
+          </div>
+
+          <div class="footer">
+            <span>BILGI BUILDCON RMC • M-Sand Sieve Analysis Test Report</span>
             <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
           </div>
 
@@ -1261,7 +1568,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
-      {/* Top Banner Header */}
+      {/* Top Banner Header (Clean: Cube Alerts & New Cube Test Sheet only) */}
       <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl no-print">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
@@ -1299,6 +1606,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
           {canCreate && (
             <button
+              type="button"
               onClick={handleOpenAdd}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 transition cursor-pointer active:scale-95"
             >
@@ -1390,6 +1698,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
           {(fromDate || toDate || searchQuery) && (
             <button
+              type="button"
               onClick={() => {
                 const b = getCurrentMonthBounds();
                 setFromDate(b.start);
@@ -1661,130 +1970,282 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Saved Coarse Aggregate Sieve Analysis Reports (Same Page — No Site Field) */}
-      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
-        <div className="px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-cyan-400" />
-            <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-              Coarse Aggregate Sieve Analysis Reports (20 mm & 10 mm • IS: 383:2016)
-            </span>
+      {/* Saved Lab Sieve Reports Card (Toggle Buttons: Aggregate & M-Sand — Same Page, Not Stacked) */}
+      <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono no-print">
+        <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenLabPanel((prev) => (prev === 'aggregate' ? 'none' : 'aggregate'))
+              }
+              className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 cursor-pointer transition ${
+                openLabPanel === 'aggregate'
+                  ? 'bg-cyan-600/25 border-cyan-400 text-cyan-200 shadow-md shadow-cyan-600/15'
+                  : 'bg-[#0b1322] border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/15'
+              }`}
+            >
+              <Layers className="w-4 h-4 text-cyan-400" />
+              <span>Aggregate Sieve Test ({aggReports.length})</span>
+              {openLabPanel === 'aggregate' ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setOpenLabPanel((prev) => (prev === 'msand' ? 'none' : 'msand'))
+              }
+              className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 cursor-pointer transition ${
+                openLabPanel === 'msand'
+                  ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 shadow-md shadow-emerald-600/15'
+                  : 'bg-[#0b1322] border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15'
+              }`}
+            >
+              <Filter className="w-4 h-4 text-emerald-400" />
+              <span>M-Sand Sieve Test ({msandReports.length})</span>
+              {openLabPanel === 'msand' ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
           </div>
-          {canCreate && (
+
+          {canCreate && openLabPanel === 'aggregate' && (
             <button
               type="button"
               onClick={handleOpenAddAgg}
-              className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+              className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
             >
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
               <span>+ New Aggregate Test</span>
             </button>
           )}
+
+          {canCreate && openLabPanel === 'msand' && (
+            <button
+              type="button"
+              onClick={handleOpenAddMSand}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              <span>+ New M-Sand Test</span>
+            </button>
+          )}
         </div>
 
-        <div className="overflow-x-auto w-full">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
-                <th className="py-4 px-5">Test Date</th>
-                <th className="py-4 px-5">Source / Quarry</th>
-                <th className="py-4 px-5">Condition</th>
-                <th className="py-4 px-5">20 mm Status</th>
-                <th className="py-4 px-5">10 mm Status</th>
-                <th className="py-4 px-5">Observations</th>
-                <th className="py-4 px-5 text-right no-print">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#121c2d] text-slate-200">
-              {aggReports.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
-                    {"No Aggregate Sieve Analysis reports saved yet. Click '+ New Aggregate Test' to add."}
-                  </td>
+        {/* Aggregate Sieve Analysis Table (Shown only when Aggregate button is active) */}
+        {openLabPanel === 'aggregate' && (
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                  <th className="py-4 px-5">Test Date</th>
+                  <th className="py-4 px-5">Source / Quarry</th>
+                  <th className="py-4 px-5">Condition</th>
+                  <th className="py-4 px-5">20 mm Status</th>
+                  <th className="py-4 px-5">10 mm Status</th>
+                  <th className="py-4 px-5">Observations</th>
+                  <th className="py-4 px-5 text-right">Actions</th>
                 </tr>
-              ) : (
-                aggReports.map((rep) => {
-                  const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
-                  const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
-                  return (
-                    <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
-                      <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
-                        {formatDateDDMMYYYY(rep.testDate)}
-                      </td>
-                      <td className="py-4 px-5 font-sans font-bold text-cyan-300">
-                        {rep.sourceQuarry || '—'}
-                      </td>
-                      <td className="py-4 px-5 font-sans text-slate-300">
-                        {rep.condition || 'Oven Dried / Dry'}
-                      </td>
-                      <td className="py-4 px-5 whitespace-nowrap">
-                        {s20.conforms === null ? (
-                          <span className="text-slate-500">—</span>
-                        ) : s20.conforms ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                            Conforming ({s20.totalWeight} g)
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                            Non-Conforming
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-5 whitespace-nowrap">
-                        {s10.conforms === null ? (
-                          <span className="text-slate-500">—</span>
-                        ) : s10.conforms ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                            Conforming ({s10.totalWeight} g)
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
-                            Non-Conforming
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-5 font-sans text-slate-300 max-w-xs truncate">
-                        {rep.observations || '—'}
-                      </td>
-                      <td className="py-4 px-5 text-right no-print">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handlePrintAggregateReport(rep)}
-                            title="Print Aggregate Sieve Report PDF"
-                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                          {canEditOrDelete && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditAgg(rep)}
-                                title="Edit Report"
-                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteAgg(rep.id)}
-                                title="Delete Report"
-                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {aggReports.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                      {"No Aggregate Sieve Analysis reports saved yet. Click '+ New Aggregate Test' to add."}
+                    </td>
+                  </tr>
+                ) : (
+                  aggReports.map((rep) => {
+                    const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
+                    const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
+                    return (
+                      <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                          {formatDateDDMMYYYY(rep.testDate)}
+                        </td>
+                        <td className="py-4 px-5 font-sans font-bold text-cyan-300">
+                          {rep.sourceQuarry || '—'}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300">
+                          {rep.condition || 'Oven Dried / Dry'}
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {s20.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : s20.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming ({s20.totalWeight} g)
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {s10.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : s10.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming ({s10.totalWeight} g)
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300 max-w-xs truncate">
+                          {rep.observations || '—'}
+                        </td>
+                        <td className="py-4 px-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintAggregateReport(rep)}
+                              title="Print Aggregate Sieve Report PDF"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            {canEditOrDelete && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditAgg(rep)}
+                                  title="Edit Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAgg(rep.id)}
+                                  title="Delete Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* M-Sand Sieve Analysis Table (Shown only when M-Sand button is active) */}
+        {openLabPanel === 'msand' && (
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                  <th className="py-4 px-5">Test Date</th>
+                  <th className="py-4 px-5">Source / Quarry</th>
+                  <th className="py-4 px-5">Sample Wt.</th>
+                  <th className="py-4 px-5">FM</th>
+                  <th className="py-4 px-5">Zone</th>
+                  <th className="py-4 px-5">Fines (< 150 µm)</th>
+                  <th className="py-4 px-5">Status</th>
+                  <th className="py-4 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {msandReports.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-500 font-sans">
+                      {"No M-Sand Sieve Analysis reports saved yet. Click '+ New M-Sand Test' to add."}
+                    </td>
+                  </tr>
+                ) : (
+                  msandReports.map((rep) => {
+                    const calc = computeMSandSieve(rep.weights || {});
+                    return (
+                      <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                          {formatDateDDMMYYYY(rep.testDate)}
+                        </td>
+                        <td className="py-4 px-5 font-sans font-bold text-emerald-300">
+                          {rep.sourceQuarry || '—'}
+                        </td>
+                        <td className="py-4 px-5 text-slate-300 whitespace-nowrap">
+                          {calc.totalWeight} g
+                        </td>
+                        <td className="py-4 px-5 font-bold text-cyan-300">
+                          {calc.fm !== null ? calc.fm : '—'}
+                        </td>
+                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                          {calc.zone}
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          <span className={calc.siltPct !== null && calc.siltPct > 15 ? 'text-rose-400 font-bold' : 'text-amber-300 font-bold'}>
+                            {calc.siltPct !== null ? `${calc.siltPct}%` : '—'}
+                          </span>
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {calc.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : calc.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 px-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintMSandReport(rep)}
+                              title="Print M-Sand Sieve Report PDF"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-emerald-600/20 text-emerald-400 transition cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            {canEditOrDelete && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditMSand(rep)}
+                                  title="Edit Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteMSand(rep.id)}
+                                  title="Delete Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
@@ -1881,7 +2342,7 @@ export const AtSiteTestsPage: React.FC = () => {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
                   <FlaskConical className="w-5 h-5" />
@@ -1895,7 +2356,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1906,6 +2367,17 @@ export const AtSiteTestsPage: React.FC = () => {
                 >
                   <Layers className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Aggregate Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    handleOpenAddMSand();
+                  }}
+                  className="px-3.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>M-Sand Sieve Test</span>
                 </button>
                 <button
                   type="button"
@@ -2226,7 +2698,7 @@ export const AtSiteTestsPage: React.FC = () => {
       {isAggModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
           <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
                   <Layers className="w-5 h-5" />
@@ -2240,7 +2712,18 @@ export const AtSiteTestsPage: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAggModalOpen(false);
+                    handleOpenAddMSand();
+                  }}
+                  className="px-3.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>M-Sand Sieve Test</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2430,6 +2913,246 @@ export const AtSiteTestsPage: React.FC = () => {
                     className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition cursor-pointer"
                   >
                     {editingAggId ? 'Update Aggregate Report' : 'Save Aggregate Report'}
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: M-Sand Sieve Analysis (Same Page — No Site Field) */}
+      {isMsandModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <Filter className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
+                    {editingMsandId ? 'Edit M-Sand Sieve Analysis' : 'M-Sand / Fine Aggregate Sieve Analysis'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMsandModalOpen(false);
+                    handleOpenAddAgg();
+                  }}
+                  className="px-3.5 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Aggregate Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMsandModalOpen(false);
+                    handleOpenAdd();
+                  }}
+                  className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Cube Test Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMsandModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitMSand} className="space-y-4 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={msandForm.testDate}
+                    onChange={(e) => setMsandForm({ ...msandForm, testDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. M B Bilgi Crusher"
+                    value={msandForm.sourceQuarry}
+                    onChange={(e) => setMsandForm({ ...msandForm, sourceQuarry: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-emerald-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black text-emerald-300 uppercase">
+                    Gradation Test & IS 383:2016 Zone Grading Limits
+                  </span>
+                  {msandCalc.conforms !== null && (
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        msandCalc.conforms
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      {msandCalc.zone} • {msandCalc.conforms ? 'Conforming' : 'Non-Conforming'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
+                  <table className="w-full text-left text-[11px] border-collapse">
+                    <thead>
+                      <tr className="bg-[#070d1a] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
+                        <th className="py-2.5 px-3">IS Sieve</th>
+                        <th className="py-2.5 px-3">Ret. Wt (g)</th>
+                        <th className="py-2.5 px-3">Cum. Ret (g)</th>
+                        <th className="py-2.5 px-3">% Cum.</th>
+                        <th className="py-2.5 px-3">% Pass</th>
+                        <th className="py-2.5 px-2">Zone I</th>
+                        <th className="py-2.5 px-2">Zone II</th>
+                        <th className="py-2.5 px-2">Zone III</th>
+                        <th className="py-2.5 px-2">Zone IV</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#121c2d]">
+                      {msandCalc.rows.map((r) => (
+                        <tr key={r.key}>
+                          <td className="py-2 px-3 font-bold text-white whitespace-nowrap">{r.label}</td>
+                          <td className="py-2 px-3">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              placeholder="0"
+                              value={msandForm.weights[r.key] || ''}
+                              onChange={(e) =>
+                                setMsandForm((prev) => ({
+                                  ...prev,
+                                  weights: {
+                                    ...prev.weights,
+                                    [r.key]: e.target.value
+                                  }
+                                }))
+                              }
+                              className="w-20 px-2 py-1 bg-[#070d1a] border border-emerald-500/40 rounded text-amber-300 font-bold outline-none"
+                            />
+                          </td>
+                          <td className="py-2 px-3 text-slate-300">{r.cumRetained}</td>
+                          <td className="py-2 px-3 text-slate-300">{r.pctCumRet}%</td>
+                          <td className="py-2 px-3 font-black text-cyan-300">{r.pctPassing}%</td>
+                          <td className="py-2 px-2 text-slate-400">{r.zoneLabels[0]}</td>
+                          <td className="py-2 px-2 text-slate-400">{r.zoneLabels[1]}</td>
+                          <td className="py-2 px-2 text-slate-400">{r.zoneLabels[2]}</td>
+                          <td className="py-2 px-2 text-slate-400">{r.zoneLabels[3]}</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-[#070d1a] font-bold">
+                        <td className="py-2.5 px-3 text-white">Total (Σ)</td>
+                        <td className="py-2.5 px-3 text-emerald-400">{msandCalc.totalWeight} g</td>
+                        <td className="py-2.5 px-3">—</td>
+                        <td className="py-2.5 px-3 text-cyan-300">Σ = {msandCalc.sumPctCumRetForFM}</td>
+                        <td colSpan={5} className="py-2.5 px-3 text-[10px] font-normal text-slate-400">
+                          *For crushed sand, up to 20% passing 150 µm is permissible per IS 383 Table 9.
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Fineness Modulus</span>
+                  <strong className="text-base text-cyan-300">{msandCalc.fm !== null ? msandCalc.fm : '—'}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Grading Zone</span>
+                  <strong className="text-base text-white">{msandCalc.zone}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines (< 150 µm)</span>
+                  <strong className={`text-base ${msandCalc.siltPct !== null && msandCalc.siltPct > 15 ? 'text-rose-400' : 'text-amber-300'}`}>
+                    {msandCalc.siltPct !== null ? `${msandCalc.siltPct}%` : '—'}
+                  </strong>
+                </div>
+                <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Conformance</span>
+                  <strong className={`text-base ${msandCalc.conforms ? 'text-emerald-400' : msandCalc.conforms === false ? 'text-rose-400' : 'text-slate-500'}`}>
+                    {msandCalc.conforms === null ? 'Pending' : msandCalc.conforms ? 'Conforming' : 'Non-Conforming'}
+                  </strong>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Observations & Test Remarks</label>
+                <input
+                  type="text"
+                  placeholder="e.g. M-Sand sample conforms to Zone II grading limits per IS 383:2016"
+                  value={msandForm.observations}
+                  onChange={(e) => setMsandForm({ ...msandForm, observations: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Tested By</label>
+                  <input
+                    type="text"
+                    value={msandForm.testedBy}
+                    onChange={(e) => setMsandForm({ ...msandForm, testedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Checked By</label>
+                  <input
+                    type="text"
+                    value={msandForm.checkedBy}
+                    onChange={(e) => setMsandForm({ ...msandForm, checkedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Approved By</label>
+                  <input
+                    type="text"
+                    value={msandForm.approvedBy}
+                    onChange={(e) => setMsandForm({ ...msandForm, approvedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
+                <button
+                  type="button"
+                  onClick={() => setIsMsandModalOpen(false)}
+                  className="px-5 py-2.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {canCreate && (
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-600/30 transition cursor-pointer"
+                  >
+                    {editingMsandId ? 'Update M-Sand Report' : 'Save M-Sand Report'}
                   </button>
                 )}
               </div>
