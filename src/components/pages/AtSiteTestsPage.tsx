@@ -18,6 +18,16 @@ import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/acces
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
+export interface CubeReadingEntry {
+  id: string;
+  cubeMark: string;
+  cubeWeightKg?: number;
+  failureLoadKn?: number;
+  compStrengthMpa?: number;
+  photoBefore?: string;
+  photoAfter?: string;
+}
+
 export interface ConcreteSiteTest {
   id: string;
   reportRef: string;
@@ -27,25 +37,21 @@ export interface ConcreteSiteTest {
   structureElement: string;
   mixDesignBatch: string;
   cubeSizeArea: string;
-  cubeMark: string; // Cube ID / Mark
   mixGrade: string; // Grade (M)
   ageDays: number;
+  cubes: CubeReadingEntry[];
+  // Summary / backward-compatible fields
+  cubeMark: string;
   cubeWeightKg?: number;
   failureLoadKn?: number;
   compStrengthMpa?: number;
-  photoBefore?: string; // base64 Data URL
-  photoAfter?: string; // base64 Data URL
+  photoBefore?: string;
+  photoAfter?: string;
   testStatus: 'PASSED' | 'PENDING' | 'FAILED';
   testedBy: string;
   checkedBy?: string;
   approvedBy?: string;
   remarks?: string;
-  // Optional legacy fields for backward compatibility
-  batchVehicleNo?: string;
-  slumpMm?: number;
-  concreteTempC?: number;
-  cube7DayMpa?: number;
-  cube28DayMpa?: number;
 }
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
@@ -74,6 +80,15 @@ interface CubeScheduleRow {
   due28Date: string;
   daysSinceCast: number;
   loadsCount: number;
+}
+
+interface CubeFormRow {
+  id: string;
+  cubeMark: string;
+  cubeWeightKg: string;
+  failureLoadKn: string;
+  photoBefore: string;
+  photoAfter: string;
 }
 
 const getTodayLocalIso = (): string => {
@@ -145,6 +160,30 @@ const formatDateDDMMYYYY = (dateStr: string) => {
     return `${parts[2]}-${parts[1]}-${parts[0]}`;
   }
   return dateStr;
+};
+
+const calcStrengthFromKn = (loadKnRaw: string | number | undefined): number | null => {
+  const loadKn = typeof loadKnRaw === 'number' ? loadKnRaw : parseFloat(String(loadKnRaw || ''));
+  if (!Number.isFinite(loadKn) || loadKn <= 0) return null;
+  return Number(((loadKn * 1000) / CUBE_AREA_MM2).toFixed(2));
+};
+
+const normalizeTestCubes = (test: ConcreteSiteTest): CubeReadingEntry[] => {
+  if (Array.isArray(test.cubes) && test.cubes.length > 0) {
+    return test.cubes;
+  }
+  return [
+    {
+      id: `${test.id}-C1`,
+      cubeMark: test.cubeMark || 'C-1',
+      cubeWeightKg: test.cubeWeightKg,
+      failureLoadKn: test.failureLoadKn,
+      compStrengthMpa:
+        test.compStrengthMpa ?? (calcStrengthFromKn(test.failureLoadKn) ?? undefined),
+      photoBefore: test.photoBefore,
+      photoAfter: test.photoAfter
+    }
+  ];
 };
 
 const getCurrentMonthBounds = () => {
@@ -357,6 +396,15 @@ export const AtSiteTestsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
 
+  const makeEmptyCubeRow = (index: number): CubeFormRow => ({
+    id: `CUBE-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
+    cubeMark: `C-${index}`,
+    cubeWeightKg: '',
+    failureLoadKn: '',
+    photoBefore: '',
+    photoAfter: ''
+  });
+
   const createDefaultForm = (siteName: string, mixGrade: string) => {
     const today = getTodayLocalIso();
     return {
@@ -365,14 +413,10 @@ export const AtSiteTestsPage: React.FC = () => {
       structureElement: '',
       mixDesignBatch: '',
       cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
-      cubeMark: 'C-1',
       mixGrade,
       castingDate: today,
       testDate: today,
-      cubeWeightKg: '',
-      failureLoadKn: '',
-      photoBefore: '',
-      photoAfter: '',
+      cubes: [makeEmptyCubeRow(1)],
       testedBy: 'Lab Technician / QC Officer',
       checkedBy: 'Quality Control Engineer',
       approvedBy: 'Quality Head / Client Rep.',
@@ -384,17 +428,20 @@ export const AtSiteTestsPage: React.FC = () => {
     createDefaultForm(activeSiteInfo.siteName, activeSiteInfo.mixGrade)
   );
 
-  // Auto-calculated Age (Days) & Compressive Strength (N/mm²)
+  // Auto-calculated Age (Days) & Average Compressive Strength (N/mm²)
   const calculatedAgeDays = useMemo(() => {
     const diff = getDiffDaysFromIso(formData.castingDate, formData.testDate);
     return diff >= 0 ? diff : 0;
   }, [formData.castingDate, formData.testDate]);
 
-  const calculatedStrengthMpa = useMemo(() => {
-    const loadKn = parseFloat(formData.failureLoadKn);
-    if (!Number.isFinite(loadKn) || loadKn <= 0) return null;
-    return Number(((loadKn * 1000) / CUBE_AREA_MM2).toFixed(2));
-  }, [formData.failureLoadKn]);
+  const averageStrengthMpa = useMemo(() => {
+    const valid = formData.cubes
+      .map((c) => calcStrengthFromKn(c.failureLoadKn))
+      .filter((v): v is number => v !== null);
+    if (valid.length === 0) return null;
+    const avg = valid.reduce((sum, v) => sum + v, 0) / valid.length;
+    return Number(avg.toFixed(2));
+  }, [formData.cubes]);
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
@@ -452,7 +499,10 @@ export const AtSiteTestsPage: React.FC = () => {
       if (toDate && t.testDate > toDate) return false;
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase().trim();
+      const cubeList = normalizeTestCubes(t);
+      const anyMarkMatch = cubeList.some((c) => (c.cubeMark || '').toLowerCase().includes(q));
       return (
+        anyMarkMatch ||
         (t.cubeMark || '').toLowerCase().includes(q) ||
         (t.reportRef || '').toLowerCase().includes(q) ||
         (t.mixGrade || '').toLowerCase().includes(q) ||
@@ -479,7 +529,8 @@ export const AtSiteTestsPage: React.FC = () => {
   }, [fromDate, toDate, searchQuery, checkedCubeAlerts, cubeAlerts]);
 
   const stats = useMemo(() => {
-    const total = filteredTests.length;
+    const totalReports = filteredTests.length;
+    const totalCubes = filteredTests.reduce((sum, t) => sum + normalizeTestCubes(t).length, 0);
     const passed = filteredTests.filter((t) => t.testStatus === 'PASSED').length;
     const pending = filteredTests.filter((t) => t.testStatus === 'PENDING').length;
     const strengthItems = filteredTests.filter((t) => Number(t.compStrengthMpa) > 0);
@@ -490,10 +541,39 @@ export const AtSiteTestsPage: React.FC = () => {
             strengthItems.length
           ).toFixed(2)
         : '0.00';
-    return { total, passed, pending, avgStrength };
+    return { totalReports, totalCubes, passed, pending, avgStrength };
   }, [filteredTests]);
 
-  const handlePhotoUpload = (
+  const handleAddCubeRow = () => {
+    setFormData((prev) => ({
+      ...prev,
+      cubes: [...prev.cubes, makeEmptyCubeRow(prev.cubes.length + 1)]
+    }));
+  };
+
+  const handleRemoveCubeRow = (cubeId: string) => {
+    setFormData((prev) => {
+      if (prev.cubes.length <= 1) return prev;
+      return {
+        ...prev,
+        cubes: prev.cubes.filter((c) => c.id !== cubeId)
+      };
+    });
+  };
+
+  const updateCubeField = (
+    cubeId: string,
+    field: keyof Omit<CubeFormRow, 'id'>,
+    value: string
+  ) => {
+    setFormData((prev) => ({
+      ...prev,
+      cubes: prev.cubes.map((c) => (c.id === cubeId ? { ...c, [field]: value } : c))
+    }));
+  };
+
+  const handleCubePhotoUpload = (
+    cubeId: string,
     field: 'photoBefore' | 'photoAfter',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -502,7 +582,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setFormData((prev) => ({ ...prev, [field]: reader.result as string }));
+        updateCubeField(cubeId, field, reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -519,20 +599,24 @@ export const AtSiteTestsPage: React.FC = () => {
   const handleOpenEdit = (item: ConcreteSiteTest) => {
     if (!canEditOrDelete) return;
     setEditingTestId(item.id);
+    const existingCubes = normalizeTestCubes(item);
     setFormData({
       reportRef: item.reportRef || item.id,
       siteName: item.siteKey || currentSiteKey,
       structureElement: item.structureElement || '',
       mixDesignBatch: item.mixDesignBatch || '',
       cubeSizeArea: item.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)',
-      cubeMark: item.cubeMark || 'C-1',
       mixGrade: item.mixGrade || 'M25',
       castingDate: item.castingDate || item.testDate,
       testDate: item.testDate,
-      cubeWeightKg: item.cubeWeightKg !== undefined ? String(item.cubeWeightKg) : '',
-      failureLoadKn: item.failureLoadKn !== undefined ? String(item.failureLoadKn) : '',
-      photoBefore: item.photoBefore || '',
-      photoAfter: item.photoAfter || '',
+      cubes: existingCubes.map((c, idx) => ({
+        id: c.id || `CUBE-EDIT-${idx}`,
+        cubeMark: c.cubeMark || `C-${idx + 1}`,
+        cubeWeightKg: c.cubeWeightKg !== undefined ? String(c.cubeWeightKg) : '',
+        failureLoadKn: c.failureLoadKn !== undefined ? String(c.failureLoadKn) : '',
+        photoBefore: c.photoBefore || '',
+        photoAfter: c.photoAfter || ''
+      })),
       testedBy: item.testedBy || 'Lab Technician / QC Officer',
       checkedBy: item.checkedBy || 'Quality Control Engineer',
       approvedBy: item.approvedBy || 'Quality Head / Client Rep.',
@@ -559,11 +643,27 @@ export const AtSiteTestsPage: React.FC = () => {
     e.preventDefault();
     if (!canCreate || (editingTestId && !canEditOrDelete)) return;
 
+    const normalizedCubes: CubeReadingEntry[] = formData.cubes.map((c, idx) => {
+      const strength = calcStrengthFromKn(c.failureLoadKn);
+      return {
+        id: c.id || `CUBE-${Date.now()}-${idx + 1}`,
+        cubeMark: c.cubeMark.trim() || `C-${idx + 1}`,
+        cubeWeightKg: c.cubeWeightKg !== '' ? Number(c.cubeWeightKg) : undefined,
+        failureLoadKn: c.failureLoadKn !== '' ? Number(c.failureLoadKn) : undefined,
+        compStrengthMpa: strength !== null ? strength : undefined,
+        photoBefore: c.photoBefore || undefined,
+        photoAfter: c.photoAfter || undefined
+      };
+    });
+
     const targetGradeNum = parseInt(formData.mixGrade.replace(/\D/g, ''), 10) || 25;
     let computedStatus: 'PASSED' | 'PENDING' | 'FAILED' = 'PENDING';
-    if (calculatedStrengthMpa !== null) {
-      computedStatus = calculatedStrengthMpa >= targetGradeNum ? 'PASSED' : 'FAILED';
+    if (averageStrengthMpa !== null) {
+      computedStatus = averageStrengthMpa >= targetGradeNum ? 'PASSED' : 'FAILED';
     }
+
+    const firstCube = normalizedCubes[0];
+    const marksSummary = normalizedCubes.map((c) => c.cubeMark).join(', ');
 
     const payload: ConcreteSiteTest = {
       id: editingTestId || `TEST-${Date.now()}`,
@@ -572,16 +672,17 @@ export const AtSiteTestsPage: React.FC = () => {
       structureElement: formData.structureElement.trim(),
       mixDesignBatch: formData.mixDesignBatch.trim(),
       cubeSizeArea: formData.cubeSizeArea.trim() || '150 x 150 x 150 mm (22,500 mm²)',
-      cubeMark: formData.cubeMark.trim() || 'C-1',
       mixGrade: formData.mixGrade,
       castingDate: formData.castingDate,
       testDate: formData.testDate,
       ageDays: calculatedAgeDays,
-      cubeWeightKg: formData.cubeWeightKg !== '' ? Number(formData.cubeWeightKg) : undefined,
-      failureLoadKn: formData.failureLoadKn !== '' ? Number(formData.failureLoadKn) : undefined,
-      compStrengthMpa: calculatedStrengthMpa !== null ? calculatedStrengthMpa : undefined,
-      photoBefore: formData.photoBefore || undefined,
-      photoAfter: formData.photoAfter || undefined,
+      cubes: normalizedCubes,
+      cubeMark: marksSummary,
+      cubeWeightKg: firstCube?.cubeWeightKg,
+      failureLoadKn: firstCube?.failureLoadKn,
+      compStrengthMpa: averageStrengthMpa !== null ? averageStrengthMpa : undefined,
+      photoBefore: firstCube?.photoBefore,
+      photoAfter: firstCube?.photoAfter,
       testStatus: computedStatus,
       testedBy: formData.testedBy.trim() || 'Lab Technician / QC Officer',
       checkedBy: formData.checkedBy.trim() || 'Quality Control Engineer',
@@ -625,6 +726,61 @@ export const AtSiteTestsPage: React.FC = () => {
     const win = window.open('', '_blank');
     if (!win) return;
 
+    const cubeList = normalizeTestCubes(test);
+    const isMultiCube = cubeList.length > 1;
+    const validStrengths = cubeList
+      .map((c) => c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn))
+      .filter((v): v is number => v !== null && v !== undefined);
+    const avgStrength =
+      validStrengths.length > 0
+        ? (validStrengths.reduce((s, v) => s + v, 0) / validStrengths.length).toFixed(2)
+        : null;
+
+    const readingsRowsHtml = cubeList
+      .map((c) => {
+        const strVal = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
+        return `
+          <tr>
+            <td>${c.cubeMark || '—'}</td>
+            <td>${test.mixGrade}</td>
+            <td>${formatDateDDMMYYYY(test.castingDate || '')}</td>
+            <td>${formatDateDDMMYYYY(test.testDate)}</td>
+            <td>${test.ageDays ?? '—'}</td>
+            <td>${c.cubeWeightKg !== undefined ? c.cubeWeightKg : '—'}</td>
+            <td>${c.failureLoadKn !== undefined ? c.failureLoadKn : '—'}</td>
+            <td><strong>${strVal !== null && strVal !== undefined ? `${strVal} N/mm²` : 'Pending'}</strong></td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const avgRowHtml = isMultiCube
+      ? `
+        <tr style="background: #f1f5f9;">
+          <td colspan="7" style="text-align: right; font-weight: 800;">Average Compressive Strength (${cubeList.length} Cubes):</td>
+          <td style="font-weight: 900; color: #0f172a;">${avgStrength ? `${avgStrength} N/mm²` : 'Pending'}</td>
+        </tr>
+      `
+      : '';
+
+    const photosSectionsHtml = cubeList
+      .map(
+        (c, idx) => `
+          <div class="section-title">Photographic Evidence - Cube ${idx + 1} (Ref / Mark: ${c.cubeMark || `C-${idx + 1}`})</div>
+          <div class="photo-grid">
+            <div class="photo-box">
+              <h4>Photo 1: Before Testing / CTM Placement</h4>
+              ${c.photoBefore ? `<img src="${c.photoBefore}" alt="Before Testing" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - Before Test]</div>`}
+            </div>
+            <div class="photo-box">
+              <h4>Photo 2: After Failure / Fracture Pattern</h4>
+              ${c.photoAfter ? `<img src="${c.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - After Failure]</div>`}
+            </div>
+          </div>
+        `
+      )
+      .join('');
+
     win.document.write(`
       <html>
         <head>
@@ -640,18 +796,18 @@ export const AtSiteTestsPage: React.FC = () => {
             table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
             th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
             th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
-            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
+            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; page-break-after: avoid; }
             .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 20%; }
             .reading-table td { text-align: center; font-weight: 600; }
             .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
             .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
-            .photo-grid { display: flex; gap: 12px; margin-bottom: 14px; }
-            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 220px; display: flex; flex-direction: column; justify-content: space-between; }
+            .photo-grid { display: flex; gap: 12px; margin-bottom: 14px; page-break-inside: avoid; }
+            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 200px; display: flex; flex-direction: column; justify-content: space-between; }
             .photo-box h4 { margin: 0 0 6px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
-            .photo-box img { max-width: 100%; max-height: 190px; object-fit: contain; margin: auto; }
+            .photo-box img { max-width: 100%; max-height: 175px; object-fit: contain; margin: auto; }
             .photo-placeholder { margin: auto; color: #94a3b8; font-size: 10px; }
-            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
-            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
+            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; page-break-inside: avoid; }
+            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; page-break-inside: avoid; }
             .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
             .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
           </style>
@@ -683,7 +839,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </tr>
           </table>
 
-          <div class="section-title">Compressive Strength Test Reading - Single Cube (IS: 516)</div>
+          <div class="section-title">Compressive Strength Test Reading - ${isMultiCube ? `${cubeList.length} Cubes` : 'Single Cube'} (IS: 516)</div>
           <table class="reading-table">
             <thead>
               <tr>
@@ -698,16 +854,8 @@ export const AtSiteTestsPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td>${test.cubeMark || '—'}</td>
-                <td>${test.mixGrade}</td>
-                <td>${formatDateDDMMYYYY(test.castingDate || '')}</td>
-                <td>${formatDateDDMMYYYY(test.testDate)}</td>
-                <td>${test.ageDays ?? '—'}</td>
-                <td>${test.cubeWeightKg !== undefined ? test.cubeWeightKg : '—'}</td>
-                <td>${test.failureLoadKn !== undefined ? test.failureLoadKn : '—'}</td>
-                <td><strong>${test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}</strong></td>
-              </tr>
+              ${readingsRowsHtml}
+              ${avgRowHtml}
             </tbody>
           </table>
 
@@ -722,17 +870,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
           </div>
 
-          <div class="section-title">Photographic Evidence - Cube 1 (Ref / Mark: ${test.cubeMark || '—'})</div>
-          <div class="photo-grid">
-            <div class="photo-box">
-              <h4>Photo 1: Before Testing / CTM Placement</h4>
-              ${test.photoBefore ? `<img src="${test.photoBefore}" alt="Before Testing" />` : `<div class="photo-placeholder">[Attach / Paste Cube 1 Photo - Before Test]</div>`}
-            </div>
-            <div class="photo-box">
-              <h4>Photo 2: After Failure / Fracture Pattern</h4>
-              ${test.photoAfter ? `<img src="${test.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube 1 Photo - After Failure]</div>`}
-            </div>
-          </div>
+          ${photosSectionsHtml}
 
           <div class="remarks-box">
             <strong>Remarks / Curing & Fracture Observations:</strong><br/>
@@ -753,7 +891,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
           <div class="footer">
             <span>BILGI BUILDCON RMC • Concrete Compressive Strength Test Sheet</span>
-            <span>IS: 516 / IS: 456:2000 • Page 1 of 1</span>
+            <span>IS: 516 / IS: 456:2000</span>
           </div>
 
           <script>window.print();</script>
@@ -821,7 +959,9 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
           <div>
             <span className="text-slate-400 text-[10px] uppercase font-bold block">Cubes Tested</span>
-            <strong className="text-white text-lg">{stats.total} Reports</strong>
+            <strong className="text-white text-lg">
+              {stats.totalCubes} Cubes ({stats.totalReports} Sheets)
+            </strong>
           </div>
         </div>
 
@@ -831,7 +971,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
           <div>
             <span className="text-slate-400 text-[10px] uppercase font-bold block">Quality Passed</span>
-            <strong className="text-emerald-400 text-lg">{stats.passed} Cubes</strong>
+            <strong className="text-emerald-400 text-lg">{stats.passed} Sheets</strong>
           </div>
         </div>
 
@@ -841,7 +981,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
           <div>
             <span className="text-slate-400 text-[10px] uppercase font-bold block">Results Pending</span>
-            <strong className="text-amber-400 text-lg">{stats.pending} Cubes</strong>
+            <strong className="text-amber-400 text-lg">{stats.pending} Sheets</strong>
           </div>
         </div>
 
@@ -1014,19 +1154,19 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Single-Cube IS: 516 Test Reports Table */}
+      {/* IS: 516 Test Reports Table */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
         <div className="overflow-x-auto w-full">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                <th className="py-4 px-5">Report Ref / Mark</th>
+                <th className="py-4 px-5">Report Ref / Cubes</th>
                 <th className="py-4 px-5">Client / Project</th>
                 <th className="py-4 px-5">Grade</th>
                 <th className="py-4 px-5">Cast / Test Date</th>
                 <th className="py-4 px-5">Age</th>
-                <th className="py-4 px-5">Wt. / Load</th>
-                <th className="py-4 px-5">Comp. Strength</th>
+                <th className="py-4 px-5">Cube Readings</th>
+                <th className="py-4 px-5">Avg Strength</th>
                 <th className="py-4 px-5">Status</th>
                 <th className="py-4 px-5 text-right no-print">Actions</th>
               </tr>
@@ -1039,91 +1179,110 @@ export const AtSiteTestsPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filteredTests.map((test) => (
-                  <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-4 px-5 whitespace-nowrap">
-                      <strong className="text-white block">{test.reportRef || test.id}</strong>
-                      <span className="text-[10px] text-amber-400 block">Cube: {test.cubeMark || 'C-1'}</span>
-                    </td>
+                filteredTests.map((test) => {
+                  const cubeList = normalizeTestCubes(test);
+                  return (
+                    <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        <strong className="text-white block">{test.reportRef || test.id}</strong>
+                        <span className="text-[10px] text-amber-400 block">
+                          {cubeList.length} Cube{cubeList.length === 1 ? '' : 's'} ({cubeList.map((c) => c.cubeMark).join(', ')})
+                        </span>
+                      </td>
 
-                    <td className="py-4 px-5 font-sans">
-                      <strong className="text-emerald-400 block font-bold uppercase">{test.siteKey}</strong>
-                      {test.structureElement && (
-                        <span className="text-[10px] text-slate-400 font-mono block">{test.structureElement}</span>
-                      )}
-                    </td>
-
-                    <td className="py-4 px-5">
-                      <span className="px-2.5 py-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
-                        {test.mixGrade}
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-5 whitespace-nowrap">
-                      <span className="text-slate-300 block">Cast: {formatDateDDMMYYYY(test.castingDate || '')}</span>
-                      <span className="text-cyan-300 text-[10px] block">Test: {formatDateDDMMYYYY(test.testDate)}</span>
-                    </td>
-
-                    <td className="py-4 px-5 font-bold text-slate-200 whitespace-nowrap">
-                      {test.ageDays ?? '—'} Days
-                    </td>
-
-                    <td className="py-4 px-5 whitespace-nowrap">
-                      <span className="text-slate-300 block">Wt: {test.cubeWeightKg !== undefined ? `${test.cubeWeightKg} kg` : '—'}</span>
-                      <span className="text-amber-300 text-[10px] block">Load: {test.failureLoadKn !== undefined ? `${test.failureLoadKn} kN` : '—'}</span>
-                    </td>
-
-                    <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
-                      {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
-                    </td>
-
-                    <td className="py-4 px-5">
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        test.testStatus === 'PASSED'
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                          : test.testStatus === 'PENDING'
-                            ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                            : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                      }`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                        {test.testStatus}
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-5 text-right no-print">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintSingleTest(test)}
-                          title="Print Test Sheet PDF"
-                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                        </button>
-                        {canEditOrDelete && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(test)}
-                              title="Edit Test Sheet"
-                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(test.id)}
-                              title="Delete Test Sheet"
-                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
+                      <td className="py-4 px-5 font-sans">
+                        <strong className="text-emerald-400 block font-bold uppercase">{test.siteKey}</strong>
+                        {test.structureElement && (
+                          <span className="text-[10px] text-slate-400 font-mono block">{test.structureElement}</span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <span className="px-2.5 py-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
+                          {test.mixGrade}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-5 whitespace-nowrap">
+                        <span className="text-slate-300 block">Cast: {formatDateDDMMYYYY(test.castingDate || '')}</span>
+                        <span className="text-cyan-300 text-[10px] block">Test: {formatDateDDMMYYYY(test.testDate)}</span>
+                      </td>
+
+                      <td className="py-4 px-5 font-bold text-slate-200 whitespace-nowrap">
+                        {test.ageDays ?? '—'} Days
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <div className="space-y-0.5 text-[11px]">
+                          {cubeList.map((c, idx) => {
+                            const s = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
+                            return (
+                              <div key={c.id || idx} className="whitespace-nowrap">
+                                <span className="text-amber-300 font-bold">{c.cubeMark}:</span>{' '}
+                                <span className="text-slate-300">
+                                  {c.failureLoadKn !== undefined ? `${c.failureLoadKn} kN` : '—'}
+                                </span>{' '}
+                                {s !== null && s !== undefined && (
+                                  <span className="text-emerald-300 font-bold">({s} N/mm²)</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </td>
+
+                      <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
+                        {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          test.testStatus === 'PASSED'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                            : test.testStatus === 'PENDING'
+                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                        }`}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                          {test.testStatus}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-5 text-right no-print">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintSingleTest(test)}
+                            title="Print Test Sheet PDF"
+                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          {canEditOrDelete && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(test)}
+                                title="Edit Test Sheet"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(test.id)}
+                                title="Delete Test Sheet"
+                                className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1220,10 +1379,10 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: IS: 516 Concrete Cube Compressive Strength Test Sheet (matches PDF) */}
+      {/* Modal: Multi-Cube IS: 516 Concrete Cube Compressive Strength Test Sheet */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-3xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
             <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
@@ -1271,7 +1430,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Structure / Element, Mix Design / Batch, Cube Size / Area */}
+              {/* Structure / Element & Mix Design / Batch */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Structure / Element</label>
@@ -1295,19 +1454,8 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Cube ID / Mark, Grade (M), Cube Size */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Cube ID / Mark *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. C-1"
-                    value={formData.cubeMark}
-                    onChange={(e) => setFormData({ ...formData, cubeMark: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-blue-500"
-                  />
-                </div>
+              {/* Grade (M) & Cube Size / Area */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Grade (M) *</label>
                   <select
@@ -1330,7 +1478,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     type="text"
                     readOnly
                     value={formData.cubeSizeArea}
-                    className="w-full px-3 py-2 bg-[#070d1a]/70 border border-[#1b273d] rounded-xl text-slate-300 outline-none cursor-not-allowed text-[10px]"
+                    className="w-full px-3 py-2 bg-[#070d1a]/70 border border-[#1b273d] rounded-xl text-slate-300 outline-none cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -1365,92 +1513,151 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Cube Wt, Failure Load, Auto Compressive Strength */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Cube Wt. (kg)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 8.35"
-                    value={formData.cubeWeightKg}
-                    onChange={(e) => setFormData({ ...formData, cubeWeightKg: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Failure Load (kN)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 576.0"
-                    value={formData.failureLoadKn}
-                    onChange={(e) => setFormData({ ...formData, failureLoadKn: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-300 font-bold outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Comp. Strength (N/mm²)</label>
-                  <div className="w-full px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 font-black">
-                    {calculatedStrengthMpa !== null ? `${calculatedStrengthMpa} N/mm²` : 'Enter Load (kN)'}
+              {/* Multiple Cubes Section */}
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-black uppercase text-amber-300">
+                      Cube Readings & Photographic Evidence ({formData.cubes.length} Cube{formData.cubes.length === 1 ? '' : 's'})
+                    </span>
+                    {averageStrengthMpa !== null && (
+                      <span className="ml-3 text-[11px] text-emerald-400 font-bold">
+                        Avg Strength: {averageStrengthMpa} N/mm²
+                      </span>
+                    )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={handleAddCubeRow}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                    <span>+ Add Cube</span>
+                  </button>
                 </div>
+
+                {formData.cubes.map((cube, idx) => {
+                  const cubeStrength = calcStrengthFromKn(cube.failureLoadKn);
+                  return (
+                    <div
+                      key={cube.id}
+                      className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#1b273d] pb-2">
+                        <span className="text-xs font-black text-cyan-300 uppercase">
+                          Cube #{idx + 1}
+                        </span>
+                        {formData.cubes.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCubeRow(cube.id)}
+                            className="text-rose-400 hover:text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">Cube ID / Mark *</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder={`C-${idx + 1}`}
+                            value={cube.cubeMark}
+                            onChange={(e) => updateCubeField(cube.id, 'cubeMark', e.target.value)}
+                            className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">Cube Wt. (kg)</label>
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="e.g. 8.35"
+                            value={cube.cubeWeightKg}
+                            onChange={(e) => updateCubeField(cube.id, 'cubeWeightKg', e.target.value)}
+                            className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">Failure Load (kN)</label>
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="e.g. 576.0"
+                            value={cube.failureLoadKn}
+                            onChange={(e) => updateCubeField(cube.id, 'failureLoadKn', e.target.value)}
+                            className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-amber-300 font-bold outline-none focus:border-blue-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">Comp. Strength (N/mm²)</label>
+                          <div className="w-full px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 font-black">
+                            {cubeStrength !== null ? `${cubeStrength} N/mm²` : 'Enter Load'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#0b1322] rounded-xl p-2.5 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition min-h-[100px]">
+                          <span className="text-[10px] font-bold uppercase text-cyan-300">
+                            Cube #{idx + 1} Photo 1: Before Testing
+                          </span>
+                          {cube.photoBefore ? (
+                            <img
+                              src={cube.photoBefore}
+                              alt={`Cube ${idx + 1} before test`}
+                              className="max-h-20 rounded-lg object-contain"
+                            />
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>Click to attach photo</span>
+                            </div>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleCubePhotoUpload(cube.id, 'photoBefore', e)}
+                          />
+                        </label>
+
+                        <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#0b1322] rounded-xl p-2.5 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition min-h-[100px]">
+                          <span className="text-[10px] font-bold uppercase text-cyan-300">
+                            Cube #{idx + 1} Photo 2: After Failure
+                          </span>
+                          {cube.photoAfter ? (
+                            <img
+                              src={cube.photoAfter}
+                              alt={`Cube ${idx + 1} after failure`}
+                              className="max-h-20 rounded-lg object-contain"
+                            />
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>Click to attach photo</span>
+                            </div>
+                          )}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleCubePhotoUpload(cube.id, 'photoAfter', e)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Calculation Formula Info */}
               <div className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 text-[10px] text-slate-400">
                 <strong className="text-slate-200">Formula (IS: 516):</strong> Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²
-              </div>
-
-              {/* Photographic Evidence Upload */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#070d1a] rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition min-h-[120px]">
-                  <span className="text-[10px] font-bold uppercase text-cyan-300">
-                    Photo 1: Before Testing / CTM Placement
-                  </span>
-                  {formData.photoBefore ? (
-                    <img
-                      src={formData.photoBefore}
-                      alt="Before test preview"
-                      className="max-h-24 rounded-lg object-contain"
-                    />
-                  ) : (
-                    <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                      <Camera className="w-4 h-4" />
-                      <span>Click to attach photo</span>
-                    </div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handlePhotoUpload('photoBefore', e)}
-                  />
-                </label>
-
-                <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#070d1a] rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition min-h-[120px]">
-                  <span className="text-[10px] font-bold uppercase text-cyan-300">
-                    Photo 2: After Failure / Fracture Pattern
-                  </span>
-                  {formData.photoAfter ? (
-                    <img
-                      src={formData.photoAfter}
-                      alt="After failure preview"
-                      className="max-h-24 rounded-lg object-contain"
-                    />
-                  ) : (
-                    <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                      <Camera className="w-4 h-4" />
-                      <span>Click to attach photo</span>
-                    </div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handlePhotoUpload('photoAfter', e)}
-                  />
-                </label>
               </div>
 
               {/* Remarks */}
