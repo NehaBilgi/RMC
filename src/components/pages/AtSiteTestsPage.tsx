@@ -82,6 +82,19 @@ interface CubeScheduleRow {
   loadsCount: number;
 }
 
+interface SiteInvoiceOption {
+  id: string;
+  invoiceNo: string;
+  siteKey: string;
+  clientName: string;
+  siteLocation: string;
+  date: string;
+  mixGrade: string;
+  structureElement: string;
+  batchVehicleNo: string;
+  volumeM3: number;
+}
+
 interface CubeFormRow {
   id: string;
   cubeMark: string;
@@ -229,6 +242,86 @@ const getOngoingSiteDetails = () => {
     }
   } catch {}
   return { siteName: 'MBBILGI', mixGrade: 'M25' };
+};
+
+const getAllOngoingSiteNames = (): string[] => {
+  const names = new Set<string>();
+  try {
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') ||
+      localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        list.forEach((s: any) => {
+          const clean = extractCleanSiteName(s?.name || s?.siteName || s?.id);
+          if (clean && clean !== 'DIRECT_PARTY') names.add(clean);
+        });
+      }
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('concrete360_site_invoices_')) {
+        const sKey = extractCleanSiteName(k.replace('concrete360_site_invoices_', ''));
+        if (sKey && sKey !== 'DIRECT_PARTY') names.add(sKey);
+      }
+    }
+  } catch {}
+  return Array.from(names).sort();
+};
+
+const getSiteDetailsFromOngoing = (siteKey: string) => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  try {
+    const ongoingRaw =
+      localStorage.getItem('concrete360_ongoing_sites') ||
+      localStorage.getItem('concrete360_sites');
+    if (ongoingRaw) {
+      const list = JSON.parse(ongoingRaw);
+      if (Array.isArray(list)) {
+        const found = list.find(
+          (s: any) => extractCleanSiteName(s?.name || s?.siteName || s?.id) === cleanSite
+        );
+        if (found) {
+          return {
+            clientName: String(found.clientName || found.client || cleanSite).trim(),
+            structureElement: String(found.scope || found.element || found.structure || '').trim(),
+            mixGrade: String(found.mixGrade || found.grade || found.defaultConcreteGrade || 'M25')
+              .toUpperCase()
+              .slice(0, 3)
+          };
+        }
+      }
+    }
+  } catch {}
+  return { clientName: cleanSite, structureElement: '', mixGrade: 'M25' };
+};
+
+const getBillsForSite = (siteKey: string): SiteInvoiceOption[] => {
+  const cleanSite = extractCleanSiteName(siteKey);
+  const results: SiteInvoiceOption[] = [];
+  try {
+    const raw = localStorage.getItem(`concrete360_site_invoices_${cleanSite}`);
+    const list = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(list)) {
+      list.forEach((inv: any, idx: number) => {
+        const normDate = normalizeDateIso(inv?.date || inv?.tripDate);
+        results.push({
+          id: String(inv?.id || `INV-${idx}`),
+          invoiceNo: String(inv?.invoiceNo || inv?.id || `INV-${idx + 1}`),
+          siteKey: cleanSite,
+          clientName: String(inv?.clientName || cleanSite).trim(),
+          siteLocation: String(inv?.siteLocation || inv?.siteAddress || '').trim(),
+          date: normDate,
+          mixGrade: String(inv?.mixGrade || 'M25').toUpperCase().slice(0, 3),
+          structureElement: String(inv?.workElementLabel || inv?.structureElement || '').trim(),
+          batchVehicleNo: String(inv?.vehicleNo || '').trim(),
+          volumeM3: Number(inv?.volumeM3) || 0
+        });
+      });
+    }
+  } catch {}
+  return results.sort((a, b) => b.date.localeCompare(a.date));
 };
 
 const computeAllSitesCubeAlerts = (checkedSet: Set<string>): CubeTestAlertItem[] => {
@@ -395,6 +488,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
+  const [selectedBillId, setSelectedBillId] = useState<string>('');
 
   const makeEmptyCubeRow = (index: number): CubeFormRow => ({
     id: `CUBE-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
@@ -407,15 +501,21 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const createDefaultForm = (siteName: string, mixGrade: string) => {
     const today = getTodayLocalIso();
+    const ongoingInfo = getSiteDetailsFromOngoing(siteName);
+    const bills = getBillsForSite(siteName);
+    const latestBill = bills[0];
+
     return {
       reportRef: `CS-${Math.floor(100 + Math.random() * 900)}`,
       siteName,
-      structureElement: '',
-      mixDesignBatch: '',
+      structureElement: latestBill?.structureElement || ongoingInfo.structureElement || '',
+      mixDesignBatch: latestBill
+        ? `${latestBill.mixGrade} / ${latestBill.invoiceNo}${latestBill.batchVehicleNo ? ` (${latestBill.batchVehicleNo})` : ''}`
+        : '',
       cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
-      mixGrade,
-      castingDate: today,
-      testDate: today,
+      mixGrade: latestBill?.mixGrade || ongoingInfo.mixGrade || mixGrade,
+      castingDate: latestBill?.date || today,
+      testDate: latestBill?.date ? addDaysIso(latestBill.date, 7) : today,
       cubes: [makeEmptyCubeRow(1)],
       testedBy: 'Lab Technician / QC Officer',
       checkedBy: 'Quality Control Engineer',
@@ -427,6 +527,48 @@ export const AtSiteTestsPage: React.FC = () => {
   const [formData, setFormData] = useState(() =>
     createDefaultForm(activeSiteInfo.siteName, activeSiteInfo.mixGrade)
   );
+
+  const ongoingSiteNames = useMemo(() => getAllOngoingSiteNames(), [currentSiteKey, tests, isModalOpen]);
+
+  const availableBillsForFormSite = useMemo(
+    () => getBillsForSite(formData.siteName || currentSiteKey),
+    [formData.siteName, currentSiteKey, isModalOpen]
+  );
+
+  const handleSelectOngoingSiteInForm = (nextSite: string) => {
+    const ongoingInfo = getSiteDetailsFromOngoing(nextSite);
+    const bills = getBillsForSite(nextSite);
+    const latestBill = bills[0];
+    setSelectedBillId(latestBill ? latestBill.id : '');
+
+    setFormData((prev) => ({
+      ...prev,
+      siteName: nextSite,
+      structureElement:
+        latestBill?.structureElement || ongoingInfo.structureElement || prev.structureElement,
+      mixGrade: latestBill?.mixGrade || ongoingInfo.mixGrade || prev.mixGrade,
+      mixDesignBatch: latestBill
+        ? `${latestBill.mixGrade} / ${latestBill.invoiceNo}${latestBill.batchVehicleNo ? ` (${latestBill.batchVehicleNo})` : ''}`
+        : prev.mixDesignBatch,
+      castingDate: latestBill?.date || prev.castingDate,
+      testDate: latestBill?.date ? addDaysIso(latestBill.date, 7) : prev.testDate
+    }));
+  };
+
+  const handleSelectBillInForm = (billId: string) => {
+    setSelectedBillId(billId);
+    const bill = availableBillsForFormSite.find((b) => b.id === billId);
+    if (!bill) return;
+
+    setFormData((prev) => ({
+      ...prev,
+      mixGrade: bill.mixGrade || prev.mixGrade,
+      structureElement: bill.structureElement || prev.structureElement,
+      mixDesignBatch: `${bill.mixGrade} / ${bill.invoiceNo}${bill.batchVehicleNo ? ` (${bill.batchVehicleNo})` : ''}`,
+      castingDate: bill.date || prev.castingDate,
+      testDate: bill.date ? addDaysIso(bill.date, 7) : prev.testDate
+    }));
+  };
 
   // Auto-calculated Age (Days) & Average Compressive Strength (N/mm²)
   const calculatedAgeDays = useMemo(() => {
@@ -591,6 +733,8 @@ export const AtSiteTestsPage: React.FC = () => {
   const handleOpenAdd = () => {
     if (!canCreate) return;
     const currentSite = getOngoingSiteDetails();
+    const bills = getBillsForSite(currentSite.siteName);
+    setSelectedBillId(bills[0]?.id || '');
     setEditingTestId(null);
     setFormData(createDefaultForm(currentSite.siteName, currentSite.mixGrade));
     setIsModalOpen(true);
@@ -599,6 +743,7 @@ export const AtSiteTestsPage: React.FC = () => {
   const handleOpenEdit = (item: ConcreteSiteTest) => {
     if (!canEditOrDelete) return;
     setEditingTestId(item.id);
+    setSelectedBillId('');
     const existingCubes = normalizeTestCubes(item);
     setFormData({
       reportRef: item.reportRef || item.id,
@@ -1406,7 +1551,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-              {/* Report Ref & Client / Project */}
+              {/* Report Ref & Client / Project (From Ongoing Sites) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Report Ref *</label>
@@ -1419,16 +1564,43 @@ export const AtSiteTestsPage: React.FC = () => {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-slate-300 font-bold mb-1">Client / Project *</label>
-                  <input
-                    type="text"
-                    required
+                  <label className="block text-slate-300 font-bold mb-1">
+                    Client / Project (From Ongoing Sites) *
+                  </label>
+                  <select
                     value={formData.siteName}
-                    onChange={(e) => setFormData({ ...formData, siteName: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-blue-500"
-                  />
+                    onChange={(e) => handleSelectOngoingSiteInForm(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none cursor-pointer"
+                  >
+                    {ongoingSiteNames.map((site) => (
+                      <option key={site} value={site}>
+                        {site}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
+
+              {/* Auto-Fill From Bill Dropdown */}
+              {availableBillsForFormSite.length > 0 && (
+                <div>
+                  <label className="block text-cyan-300 font-bold mb-1">
+                    Auto-Fill From Bill (Invoice Date, Grade, Batch & Vehicle)
+                  </label>
+                  <select
+                    value={selectedBillId}
+                    onChange={(e) => handleSelectBillInForm(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-cyan-500/40 rounded-xl text-cyan-200 font-bold outline-none cursor-pointer"
+                  >
+                    <option value="">-- Select Bill / Cast Date --</option>
+                    {availableBillsForFormSite.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {formatDateDDMMYYYY(b.date)} • {b.invoiceNo} • {b.mixGrade} • {b.volumeM3} m³ ({b.batchVehicleNo || 'TM'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Structure / Element & Mix Design / Batch */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
