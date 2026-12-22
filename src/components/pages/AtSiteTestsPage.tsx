@@ -15,6 +15,7 @@ import {
   Camera,
   Layers,
   Filter,
+  Hammer,
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
@@ -81,9 +82,34 @@ export interface MSandSieveReport {
   approvedBy: string;
 }
 
+export interface AivTrialEntry {
+  w1: string;
+  w2: string;
+  b: string;
+  c: string;
+}
+
+export interface AivTestReport {
+  id: string;
+  reportRef: string;
+  testDate: string;
+  sourceQuarry: string;
+  aggregateType: string;
+  testFraction: string;
+  sampleCondition: string;
+  hammerBlows: string;
+  appType: 'wearing' | 'general';
+  trials: [AivTrialEntry, AivTrialEntry, AivTrialEntry];
+  observations: string;
+  testedBy: string;
+  checkedBy: string;
+  approvedBy: string;
+}
+
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
 const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
+const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 interface CubeTestAlertItem {
@@ -248,6 +274,34 @@ const computeMSandSieve = (weights: Record<string, string>) => {
     zone,
     conforms
   };
+};
+
+const computeAiv = (
+  trialsInput: [AivTrialEntry, AivTrialEntry, AivTrialEntry],
+  appType: 'wearing' | 'general'
+) => {
+  const trials = trialsInput.map((t) => {
+    const w1 = toNum(t.w1);
+    const w2 = toNum(t.w2);
+    const a = w2 > w1 ? Number((w2 - w1).toFixed(2)) : 0;
+    const b = toNum(t.b);
+    const c = toNum(t.c);
+    const lossPct =
+      a > 0 && (t.b !== '' || t.c !== '')
+        ? Number((((a - (b + c)) / a) * 100).toFixed(2))
+        : null;
+    const aivPct = a > 0 && t.b !== '' ? Number(((b / a) * 100).toFixed(2)) : null;
+    return { w1, w2, a, b, c, lossPct, aivPct };
+  });
+
+  const validAivs = trials.map((t) => t.aivPct).filter((v): v is number => v !== null);
+  const meanAiv =
+    validAivs.length > 0
+      ? Number((validAivs.reduce((s, v) => s + v, 0) / validAivs.length).toFixed(2))
+      : null;
+  const maxLimit = appType === 'wearing' ? 30 : 45;
+  const conforms = meanAiv !== null ? meanAiv <= maxLimit : null;
+  return { trials, meanAiv, maxLimit, conforms };
 };
 
 const getTodayLocalIso = (): string => {
@@ -591,6 +645,17 @@ const loadMSandReports = (): MSandSieveReport[] => {
   return [];
 };
 
+const loadAivReports = (): AivTestReport[] => {
+  try {
+    const raw = localStorage.getItem(AIV_TEST_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+};
+
 const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
   testDate: getTodayLocalIso(),
   sourceQuarry: '',
@@ -613,6 +678,26 @@ const createEmptyMSandForm = (): Omit<MSandSieveReport, 'id'> => ({
   approvedBy: 'Quality Head / Plant Incharge'
 });
 
+const createEmptyAivForm = (): Omit<AivTestReport, 'id'> => ({
+  reportRef: '',
+  testDate: getTodayLocalIso(),
+  sourceQuarry: '',
+  aggregateType: '20 mm',
+  testFraction: 'Passing 22.5 mm & Retained on 20 mm',
+  sampleCondition: 'Oven Dried (100-110°C for 4 hrs)',
+  hammerBlows: '15 Blows (Drop Height: 380 ± 5 mm)',
+  appType: 'general',
+  trials: [
+    { w1: '', w2: '', b: '', c: '' },
+    { w1: '', w2: '', b: '', c: '' },
+    { w1: '', w2: '', b: '', c: '' }
+  ],
+  observations: '',
+  testedBy: 'Lab Technician / QC Officer',
+  checkedBy: 'Quality Control Engineer',
+  approvedBy: 'Quality Head / Plant Incharge'
+});
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -623,8 +708,8 @@ export const AtSiteTestsPage: React.FC = () => {
   // Collapsible Cast Schedule Dropdown State
   const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
 
-  // Single Toggleable Lab Reports Panel (Aggregate OR M-Sand via buttons — not stacked)
-  const [openLabPanel, setOpenLabPanel] = useState<'none' | 'aggregate' | 'msand'>('none');
+  // Single Toggleable Lab Reports Panel (Aggregate, M-Sand, or AIV via buttons — not stacked)
+  const [openLabPanel, setOpenLabPanel] = useState<'none' | 'aggregate' | 'msand' | 'aiv'>('none');
 
   // ==================== AGGREGATE SIEVE TEST STATE ====================
   const [aggReports, setAggReports] = useState<AggregateSieveReport[]>(() => loadAggregateReports());
@@ -1018,6 +1103,292 @@ export const AtSiteTestsPage: React.FC = () => {
           <div class="footer">
             <span>BILGI BUILDCON RMC • M-Sand Sieve Analysis Test Report</span>
             <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
+          </div>
+
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  // ==================== AGGREGATE IMPACT VALUE (AIV) TEST STATE ====================
+  const [aivReports, setAivReports] = useState<AivTestReport[]>(() => loadAivReports());
+  const [isAivModalOpen, setIsAivModalOpen] = useState(false);
+  const [editingAivId, setEditingAivId] = useState<string | null>(null);
+  const [aivForm, setAivForm] = useState<Omit<AivTestReport, 'id'>>(() => createEmptyAivForm());
+
+  const aivCalc = useMemo(
+    () => computeAiv(aivForm.trials, aivForm.appType),
+    [aivForm.trials, aivForm.appType]
+  );
+
+  const saveAivReports = (updated: AivTestReport[]) => {
+    setAivReports(updated);
+    try {
+      localStorage.setItem(AIV_TEST_STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to save AIV test reports', e);
+    }
+  };
+
+  const handleOpenAddAiv = () => {
+    if (!canCreate) return;
+    setEditingAivId(null);
+    setAivForm(createEmptyAivForm());
+    setIsAivModalOpen(true);
+  };
+
+  const handleOpenEditAiv = (rep: AivTestReport) => {
+    if (!canEditOrDelete) return;
+    setEditingAivId(rep.id);
+    setAivForm({
+      reportRef: rep.reportRef || '',
+      testDate: rep.testDate,
+      sourceQuarry: rep.sourceQuarry || '',
+      aggregateType: rep.aggregateType || '20 mm',
+      testFraction: rep.testFraction || 'Passing 22.5 mm & Retained on 20 mm',
+      sampleCondition: rep.sampleCondition || 'Oven Dried (100-110°C for 4 hrs)',
+      hammerBlows: rep.hammerBlows || '15 Blows (Drop Height: 380 ± 5 mm)',
+      appType: rep.appType === 'wearing' ? 'wearing' : 'general',
+      trials: [
+        { ...(rep.trials?.[0] || { w1: '', w2: '', b: '', c: '' }) },
+        { ...(rep.trials?.[1] || { w1: '', w2: '', b: '', c: '' }) },
+        { ...(rep.trials?.[2] || { w1: '', w2: '', b: '', c: '' }) }
+      ],
+      observations: rep.observations || '',
+      testedBy: rep.testedBy || 'Lab Technician / QC Officer',
+      checkedBy: rep.checkedBy || 'Quality Control Engineer',
+      approvedBy: rep.approvedBy || 'Quality Head / Plant Incharge'
+    });
+    setIsAivModalOpen(true);
+  };
+
+  const handleDeleteAiv = (id: string) => {
+    if (!canEditOrDelete) return;
+    if (!window.confirm('Delete this Aggregate Impact Value (AIV) report?')) return;
+    saveAivReports(aivReports.filter((r) => r.id !== id));
+  };
+
+  const updateAivTrial = (idx: 0 | 1 | 2, field: keyof AivTrialEntry, value: string) => {
+    setAivForm((prev) => {
+      const nextTrials: [AivTrialEntry, AivTrialEntry, AivTrialEntry] = [
+        { ...prev.trials[0] },
+        { ...prev.trials[1] },
+        { ...prev.trials[2] }
+      ];
+      nextTrials[idx] = { ...nextTrials[idx], [field]: value };
+      return { ...prev, trials: nextTrials };
+    });
+  };
+
+  const handleSubmitAiv = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCreate || (editingAivId && !canEditOrDelete)) return;
+
+    const payload: AivTestReport = {
+      id: editingAivId || `AIV-${Date.now()}`,
+      reportRef: aivForm.reportRef.trim(),
+      testDate: aivForm.testDate,
+      sourceQuarry: aivForm.sourceQuarry.trim(),
+      aggregateType: aivForm.aggregateType.trim() || '20 mm',
+      testFraction: aivForm.testFraction.trim() || 'Passing 22.5 mm & Retained on 20 mm',
+      sampleCondition: aivForm.sampleCondition.trim() || 'Oven Dried (100-110°C for 4 hrs)',
+      hammerBlows: aivForm.hammerBlows.trim() || '15 Blows (Drop Height: 380 ± 5 mm)',
+      appType: aivForm.appType,
+      trials: [
+        { ...aivForm.trials[0] },
+        { ...aivForm.trials[1] },
+        { ...aivForm.trials[2] }
+      ],
+      observations: aivForm.observations.trim(),
+      testedBy: aivForm.testedBy.trim() || 'Lab Technician / QC Officer',
+      checkedBy: aivForm.checkedBy.trim() || 'Quality Control Engineer',
+      approvedBy: aivForm.approvedBy.trim() || 'Quality Head / Plant Incharge'
+    };
+
+    if (editingAivId) {
+      saveAivReports(aivReports.map((r) => (r.id === editingAivId ? payload : r)));
+    } else {
+      saveAivReports([payload, ...aivReports]);
+    }
+    setOpenLabPanel('aiv');
+    setIsAivModalOpen(false);
+  };
+
+  const handlePrintAivReport = (rep: AivTestReport) => {
+    const win = window.open('', '_blank');
+    if (!win) return;
+
+    const calc = computeAiv(rep.trials, rep.appType);
+    const valOrBlank = (raw: string) => (raw !== '' ? raw : '');
+
+    win.document.write(`
+      <html>
+        <head>
+          <title>Aggregate Impact Value (AIV) Test Report - ${formatDateDDMMYYYY(rep.testDate)}</title>
+          <style>
+            @page { size: A4; margin: 12mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
+            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
+            .meta-right { text-align: right; font-size: 10px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
+            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
+            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
+            .center { text-align: center; }
+            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
+            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
+            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
+            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
+            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>BILGI BUILDCON RMC</h1>
+              <p>Quality Control & Testing Laboratory • Aggregate Impact Value (AIV) Test (IS: 2386 Part IV & IS: 383:2016)</p>
+            </div>
+            <div class="meta-right">
+              <div><strong>Report Ref:</strong> ${rep.reportRef || '—'}</div>
+              <div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>
+            </div>
+          </div>
+
+          <table class="info-grid">
+            <tr>
+              <td class="label">Aggregate Type</td>
+              <td style="width:28%;">${rep.aggregateType || '20 mm'}</td>
+              <td class="label">Source / Quarry</td>
+              <td style="width:28%;">${rep.sourceQuarry || ''}</td>
+            </tr>
+            <tr>
+              <td class="label">Test Fraction</td>
+              <td>${rep.testFraction || 'Passing 22.5 mm & Retained on 20 mm'}</td>
+              <td class="label">Sample Condition</td>
+              <td>${rep.sampleCondition || 'Oven Dried (100-110°C for 4 hrs)'}</td>
+            </tr>
+            <tr>
+              <td class="label">No. of Hammer Blows</td>
+              <td colspan="3">${rep.hammerBlows || '15 Blows (Drop Height: 380 ± 5 mm)'}</td>
+            </tr>
+          </table>
+
+          <div class="section-title">Aggregate Impact Value (AIV) Test Observations & Calculations</div>
+          <table>
+            <thead>
+              <tr>
+                <th style="width:8%;">Sl. No.</th>
+                <th>Description of Observation / Parameter</th>
+                <th style="width:14%;">Trial 1</th>
+                <th style="width:14%;">Trial 2</th>
+                <th style="width:14%;">Trial 3</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="center">1</td>
+                <td>Weight of empty cylindrical steel cup (W₁) in g</td>
+                <td class="center">${valOrBlank(rep.trials[0].w1)}</td>
+                <td class="center">${valOrBlank(rep.trials[1].w1)}</td>
+                <td class="center">${valOrBlank(rep.trials[2].w1)}</td>
+              </tr>
+              <tr>
+                <td class="center">2</td>
+                <td>Weight of cup + oven-dried aggregate sample (W₂) in g</td>
+                <td class="center">${valOrBlank(rep.trials[0].w2)}</td>
+                <td class="center">${valOrBlank(rep.trials[1].w2)}</td>
+                <td class="center">${valOrBlank(rep.trials[2].w2)}</td>
+              </tr>
+              <tr style="background:#f8fafc;font-weight:700;">
+                <td class="center">3</td>
+                <td>Net weight of aggregate sample taken, A = (W₂ - W₁) in g</td>
+                <td class="center">${calc.trials[0].a > 0 ? calc.trials[0].a : ''}</td>
+                <td class="center">${calc.trials[1].a > 0 ? calc.trials[1].a : ''}</td>
+                <td class="center">${calc.trials[2].a > 0 ? calc.trials[2].a : ''}</td>
+              </tr>
+              <tr>
+                <td class="center">4</td>
+                <td>Weight of fraction passing 2.36 mm IS sieve after 15 blows (B) in g</td>
+                <td class="center">${valOrBlank(rep.trials[0].b)}</td>
+                <td class="center">${valOrBlank(rep.trials[1].b)}</td>
+                <td class="center">${valOrBlank(rep.trials[2].b)}</td>
+              </tr>
+              <tr>
+                <td class="center">5</td>
+                <td>Weight of fraction retained on 2.36 mm IS sieve (C) in g</td>
+                <td class="center">${valOrBlank(rep.trials[0].c)}</td>
+                <td class="center">${valOrBlank(rep.trials[1].c)}</td>
+                <td class="center">${valOrBlank(rep.trials[2].c)}</td>
+              </tr>
+              <tr>
+                <td class="center">6</td>
+                <td>Percentage weight loss check = [(A - (B+C)) / A] × 100 (Max 1%)</td>
+                <td class="center">${calc.trials[0].lossPct !== null ? `${calc.trials[0].lossPct}%` : ''}</td>
+                <td class="center">${calc.trials[1].lossPct !== null ? `${calc.trials[1].lossPct}%` : ''}</td>
+                <td class="center">${calc.trials[2].lossPct !== null ? `${calc.trials[2].lossPct}%` : ''}</td>
+              </tr>
+              <tr style="background:#f8fafc;font-weight:700;">
+                <td class="center">7</td>
+                <td>Aggregate Impact Value (%) = (B / A) × 100</td>
+                <td class="center">${calc.trials[0].aivPct !== null ? `${calc.trials[0].aivPct}%` : ''}</td>
+                <td class="center">${calc.trials[1].aivPct !== null ? `${calc.trials[1].aivPct}%` : ''}</td>
+                <td class="center">${calc.trials[2].aivPct !== null ? `${calc.trials[2].aivPct}%` : ''}</td>
+              </tr>
+              <tr style="background:#f1f5f9;font-weight:900;">
+                <td colspan="2" style="text-align:right;">Mean Aggregate Impact Value (Average of Trials) (%)</td>
+                <td colspan="3" class="center">${calc.meanAiv !== null ? `${calc.meanAiv}%` : '—'}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="section-title">IS: 383:2016 Specification Limits & Compliance Status</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Type of Concrete / Application (IS: 383:2016 Clause 5.4)</th>
+                <th style="width:20%;">Max. Permissible AIV</th>
+                <th style="width:22%;">Applicable Check</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Concrete for wearing surfaces (Runways, Roads, Pavements, Industrial Floors)</td>
+                <td class="center"><strong>30%</strong></td>
+                <td class="center">${rep.appType === 'wearing' ? '☑ Applicable' : '☐ Applicable'}</td>
+              </tr>
+              <tr>
+                <td>Concrete other than wearing surfaces (General RCC / Structural Concrete)</td>
+                <td class="center"><strong>45%</strong></td>
+                <td class="center">${rep.appType === 'general' ? '☑ Applicable' : '☐ Applicable'}</td>
+              </tr>
+              <tr style="background:#f1f5f9;font-weight:800;">
+                <td colspan="2">Overall Test Result & Conformance Status</td>
+                <td class="center">
+                  ${calc.conforms === null ? '☐ Conforming  ☐ Non-Conforming' : calc.conforms ? '☑ Conforming  ☐ Non-Conforming' : '☐ Conforming  ☑ Non-Conforming'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="remarks-box">
+            <strong>Observations & Test Remarks:</strong><br/>
+            ${rep.observations || ''}
+          </div>
+
+          <div class="signatures">
+            <div class="sig-col"><strong>Tested By</strong><br/>${rep.testedBy || 'Lab Technician / QC Officer'}</div>
+            <div class="sig-col"><strong>Checked By</strong><br/>${rep.checkedBy || 'Quality Control Engineer'}</div>
+            <div class="sig-col"><strong>Approved By</strong><br/>${rep.approvedBy || 'Quality Head / Plant Incharge'}</div>
+          </div>
+
+          <div class="footer">
+            <span>BILGI BUILDCON RMC • Aggregate Impact Value (AIV) Test Report</span>
+            <span>IS: 2386 Part IV / IS: 383:2016 • Page 1 of 1</span>
           </div>
 
           <script>window.print();</script>
@@ -1970,7 +2341,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Saved Lab Sieve Reports Card (Toggle Buttons: Aggregate & M-Sand — Same Page, Not Stacked) */}
+      {/* Saved Lab Reports Card (Toggle Buttons: Aggregate, M-Sand & AIV — Same Page, Not Stacked) */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono no-print">
         <div className="px-6 py-4 bg-[#070d1a] border-b border-[#1b273d] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -2013,6 +2384,26 @@ export const AtSiteTestsPage: React.FC = () => {
                 <ChevronDown className="w-4 h-4" />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setOpenLabPanel((prev) => (prev === 'aiv' ? 'none' : 'aiv'))
+              }
+              className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 cursor-pointer transition ${
+                openLabPanel === 'aiv'
+                  ? 'bg-violet-600/25 border-violet-400 text-violet-200 shadow-md shadow-violet-600/15'
+                  : 'bg-[#0b1322] border-violet-500/40 text-violet-300 hover:bg-violet-500/15'
+              }`}
+            >
+              <Hammer className="w-4 h-4 text-violet-400" />
+              <span>AIV Impact Test ({aivReports.length})</span>
+              {openLabPanel === 'aiv' ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
           </div>
 
           {canCreate && openLabPanel === 'aggregate' && (
@@ -2034,6 +2425,17 @@ export const AtSiteTestsPage: React.FC = () => {
             >
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
               <span>+ New M-Sand Test</span>
+            </button>
+          )}
+
+          {canCreate && openLabPanel === 'aiv' && (
+            <button
+              type="button"
+              onClick={handleOpenAddAiv}
+              className="px-3.5 py-2 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl text-[11px] flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              <span>+ New AIV Test</span>
             </button>
           )}
         </div>
@@ -2246,6 +2648,106 @@ export const AtSiteTestsPage: React.FC = () => {
             </table>
           </div>
         )}
+
+        {/* Aggregate Impact Value (AIV) Table (Shown only when AIV button is active) */}
+        {openLabPanel === 'aiv' && (
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]/60">
+                  <th className="py-4 px-5">Test Date</th>
+                  <th className="py-4 px-5">Report Ref</th>
+                  <th className="py-4 px-5">Source / Quarry</th>
+                  <th className="py-4 px-5">Aggregate</th>
+                  <th className="py-4 px-5">Application / Limit</th>
+                  <th className="py-4 px-5">Mean AIV</th>
+                  <th className="py-4 px-5">Status</th>
+                  <th className="py-4 px-5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {aivReports.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-500 font-sans">
+                      {"No Aggregate Impact Value (AIV) reports saved yet. Click '+ New AIV Test' to add."}
+                    </td>
+                  </tr>
+                ) : (
+                  aivReports.map((rep) => {
+                    const calc = computeAiv(rep.trials, rep.appType);
+                    return (
+                      <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                          {formatDateDDMMYYYY(rep.testDate)}
+                        </td>
+                        <td className="py-4 px-5 text-violet-300 font-bold whitespace-nowrap">
+                          {rep.reportRef || '—'}
+                        </td>
+                        <td className="py-4 px-5 font-sans font-bold text-slate-200">
+                          {rep.sourceQuarry || '—'}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300 whitespace-nowrap">
+                          {rep.aggregateType || '20 mm'}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300 whitespace-nowrap">
+                          {rep.appType === 'wearing' ? 'Wearing (Max 30%)' : 'General RCC (Max 45%)'}
+                        </td>
+                        <td className="py-4 px-5 font-black text-violet-300 whitespace-nowrap">
+                          {calc.meanAiv !== null ? `${calc.meanAiv}%` : '—'}
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {calc.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : calc.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 px-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintAivReport(rep)}
+                              title="Print AIV Test Report PDF"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-violet-600/20 text-violet-400 transition cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            {canEditOrDelete && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditAiv(rep)}
+                                  title="Edit Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAiv(rep.id)}
+                                  title="Delete Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Pop-Up Modal: Opens only when clicking the Cube Alerts button */}
@@ -2378,6 +2880,17 @@ export const AtSiteTestsPage: React.FC = () => {
                 >
                   <Filter className="w-3.5 h-3.5 text-emerald-400" />
                   <span>M-Sand Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    handleOpenAddAiv();
+                  }}
+                  className="px-3.5 py-2 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-violet-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Hammer className="w-3.5 h-3.5 text-violet-400" />
+                  <span>AIV Impact Test</span>
                 </button>
                 <button
                   type="button"
@@ -2728,6 +3241,17 @@ export const AtSiteTestsPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsAggModalOpen(false);
+                    handleOpenAddAiv();
+                  }}
+                  className="px-3.5 py-2 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-violet-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Hammer className="w-3.5 h-3.5 text-violet-400" />
+                  <span>AIV Impact Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAggModalOpen(false);
                     handleOpenAdd();
                   }}
                   className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
@@ -2955,6 +3479,17 @@ export const AtSiteTestsPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsMsandModalOpen(false);
+                    handleOpenAddAiv();
+                  }}
+                  className="px-3.5 py-2 bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/40 text-violet-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Hammer className="w-3.5 h-3.5 text-violet-400" />
+                  <span>AIV Impact Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMsandModalOpen(false);
                     handleOpenAdd();
                   }}
                   className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
@@ -3153,6 +3688,378 @@ export const AtSiteTestsPage: React.FC = () => {
                     className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg shadow-emerald-600/30 transition cursor-pointer"
                   >
                     {editingMsandId ? 'Update M-Sand Report' : 'Save M-Sand Report'}
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Aggregate Impact Value (AIV) Test (Same Page — No Site Field) */}
+      {isAivModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
+                  <Hammer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
+                    {editingAivId ? 'Edit Aggregate Impact Value (AIV) Test' : 'Aggregate Impact Value (AIV) Test'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    BILGI BUILDCON RMC • IS: 2386 Part IV & IS: 383:2016
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAivModalOpen(false);
+                    handleOpenAddAgg();
+                  }}
+                  className="px-3.5 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Aggregate Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAivModalOpen(false);
+                    handleOpenAddMSand();
+                  }}
+                  className="px-3.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>M-Sand Sieve Test</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAivModalOpen(false);
+                    handleOpenAdd();
+                  }}
+                  className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Cube Test Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsAivModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitAiv} className="space-y-4 pt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={aivForm.testDate}
+                    onChange={(e) => setAivForm({ ...aivForm, testDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Report Ref</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. AIV-001"
+                    value={aivForm.reportRef}
+                    onChange={(e) => setAivForm({ ...aivForm, reportRef: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-violet-300 font-bold outline-none focus:border-violet-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. M B Bilgi Crusher"
+                    value={aivForm.sourceQuarry}
+                    onChange={(e) => setAivForm({ ...aivForm, sourceQuarry: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Aggregate Type</label>
+                  <input
+                    type="text"
+                    value={aivForm.aggregateType}
+                    onChange={(e) => setAivForm({ ...aivForm, aggregateType: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Test Fraction</label>
+                  <input
+                    type="text"
+                    value={aivForm.testFraction}
+                    onChange={(e) => setAivForm({ ...aivForm, testFraction: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Sample Condition</label>
+                  <input
+                    type="text"
+                    value={aivForm.sampleCondition}
+                    onChange={(e) => setAivForm({ ...aivForm, sampleCondition: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">No. of Hammer Blows</label>
+                  <input
+                    type="text"
+                    value={aivForm.hammerBlows}
+                    onChange={(e) => setAivForm({ ...aivForm, hammerBlows: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-violet-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              {/* Application Limit Selector (IS: 383:2016 Clause 5.4) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3">
+                <span className="text-[11px] font-bold text-slate-300 font-sans">
+                  IS: 383:2016 Clause 5.4 Application Limit:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAivForm({ ...aivForm, appType: 'wearing' })}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition ${
+                      aivForm.appType === 'wearing'
+                        ? 'bg-violet-600 text-white border-violet-400'
+                        : 'bg-[#0b1322] text-slate-400 border-[#1b273d] hover:text-white'
+                    }`}
+                  >
+                    Wearing Surfaces (Max 30%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAivForm({ ...aivForm, appType: 'general' })}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition ${
+                      aivForm.appType === 'general'
+                        ? 'bg-violet-600 text-white border-violet-400'
+                        : 'bg-[#0b1322] text-slate-400 border-[#1b273d] hover:text-white'
+                    }`}
+                  >
+                    General RCC / Structural (Max 45%)
+                  </button>
+                </div>
+              </div>
+
+              {/* Observations & Calculations Table */}
+              <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead>
+                    <tr className="bg-[#070d1a] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
+                      <th className="py-2.5 px-3 w-12">Sl.</th>
+                      <th className="py-2.5 px-3">Description of Observation / Parameter</th>
+                      <th className="py-2.5 px-3">Trial 1</th>
+                      <th className="py-2.5 px-3">Trial 2</th>
+                      <th className="py-2.5 px-3">Trial 3</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#121c2d]">
+                    <tr>
+                      <td className="py-2 px-3 text-slate-400">1</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Weight of empty cylindrical steel cup (W₁) in g</td>
+                      {([0, 1, 2] as const).map((idx) => (
+                        <td key={idx} className="py-2 px-3">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0"
+                            value={aivForm.trials[idx].w1}
+                            onChange={(e) => updateAivTrial(idx, 'w1', e.target.value)}
+                            className="w-24 px-2.5 py-1 bg-[#070d1a] border border-violet-500/40 rounded text-amber-300 font-bold outline-none"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-3 text-slate-400">2</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Weight of cup + oven-dried aggregate sample (W₂) in g</td>
+                      {([0, 1, 2] as const).map((idx) => (
+                        <td key={idx} className="py-2 px-3">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0"
+                            value={aivForm.trials[idx].w2}
+                            onChange={(e) => updateAivTrial(idx, 'w2', e.target.value)}
+                            className="w-24 px-2.5 py-1 bg-[#070d1a] border border-violet-500/40 rounded text-amber-300 font-bold outline-none"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="bg-[#070d1a]/50">
+                      <td className="py-2 px-3 text-slate-400">3</td>
+                      <td className="py-2 px-3 font-sans text-white font-bold">Net weight of aggregate sample, A = (W₂ - W₁) in g</td>
+                      {aivCalc.trials.map((t, idx) => (
+                        <td key={idx} className="py-2 px-3 text-cyan-300 font-black">
+                          {t.a > 0 ? t.a : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-3 text-slate-400">4</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Fraction passing 2.36 mm IS sieve after 15 blows (B) in g</td>
+                      {([0, 1, 2] as const).map((idx) => (
+                        <td key={idx} className="py-2 px-3">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0"
+                            value={aivForm.trials[idx].b}
+                            onChange={(e) => updateAivTrial(idx, 'b', e.target.value)}
+                            className="w-24 px-2.5 py-1 bg-[#070d1a] border border-violet-500/40 rounded text-amber-300 font-bold outline-none"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-3 text-slate-400">5</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Fraction retained on 2.36 mm IS sieve (C) in g</td>
+                      {([0, 1, 2] as const).map((idx) => (
+                        <td key={idx} className="py-2 px-3">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0"
+                            value={aivForm.trials[idx].c}
+                            onChange={(e) => updateAivTrial(idx, 'c', e.target.value)}
+                            className="w-24 px-2.5 py-1 bg-[#070d1a] border border-violet-500/40 rounded text-amber-300 font-bold outline-none"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="bg-[#070d1a]/50">
+                      <td className="py-2 px-3 text-slate-400">6</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Weight loss check = [(A - (B+C)) / A] × 100 (Max 1%)</td>
+                      {aivCalc.trials.map((t, idx) => (
+                        <td
+                          key={idx}
+                          className={`py-2 px-3 font-bold ${
+                            t.lossPct !== null && Math.abs(t.lossPct) > 1
+                              ? 'text-rose-400'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          {t.lossPct !== null ? `${t.lossPct}%` : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="bg-[#070d1a]/50">
+                      <td className="py-2 px-3 text-slate-400">7</td>
+                      <td className="py-2 px-3 font-sans text-white font-bold">Aggregate Impact Value (%) = (B / A) × 100</td>
+                      {aivCalc.trials.map((t, idx) => (
+                        <td key={idx} className="py-2 px-3 text-violet-300 font-black">
+                          {t.aivPct !== null ? `${t.aivPct}%` : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr className="bg-[#070d1a] font-black text-xs">
+                      <td colSpan={2} className="py-3 px-3 text-right text-white">
+                        Mean Aggregate Impact Value (Max {aivCalc.maxLimit}%)
+                      </td>
+                      <td colSpan={2} className="py-3 px-3 text-violet-300 text-sm">
+                        {aivCalc.meanAiv !== null ? `${aivCalc.meanAiv}%` : 'Enter trial values'}
+                      </td>
+                      <td className="py-3 px-3">
+                        {aivCalc.conforms !== null && (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] border ${
+                              aivCalc.conforms
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                            }`}
+                          >
+                            {aivCalc.conforms ? 'CONFORMING' : 'NON-CONFORMING'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Observations & Test Remarks</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Mean AIV satisfies IS: 383:2016 Clause 5.4 limit"
+                  value={aivForm.observations}
+                  onChange={(e) => setAivForm({ ...aivForm, observations: e.target.value })}
+                  className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-violet-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Tested By</label>
+                  <input
+                    type="text"
+                    value={aivForm.testedBy}
+                    onChange={(e) => setAivForm({ ...aivForm, testedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Checked By</label>
+                  <input
+                    type="text"
+                    value={aivForm.checkedBy}
+                    onChange={(e) => setAivForm({ ...aivForm, checkedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Approved By</label>
+                  <input
+                    type="text"
+                    value={aivForm.approvedBy}
+                    onChange={(e) => setAivForm({ ...aivForm, approvedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
+                <button
+                  type="button"
+                  onClick={() => setIsAivModalOpen(false)}
+                  className="px-5 py-2.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {canCreate && (
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl shadow-lg shadow-violet-600/30 transition cursor-pointer"
+                  >
+                    {editingAivId ? 'Update AIV Report' : 'Save AIV Report'}
                   </button>
                 )}
               </div>
