@@ -11,8 +11,8 @@ import {
   Printer, 
   RotateCcw,
   ShieldCheck,
-  Building2,
-  Check
+  Check,
+  Camera
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -20,20 +20,36 @@ import { cloudStorage } from '../../services/cloudStorage';
 
 export interface ConcreteSiteTest {
   id: string;
-  testDate: string;
-  siteKey: string;
-  mixGrade: string;
-  batchVehicleNo: string;
-  slumpMm: number;
-  concreteTempC: number;
-  cube7DayMpa?: number;
-  cube28DayMpa?: number;
+  reportRef: string;
+  testDate: string; // Date of Testing
+  castingDate: string; // Date of Casting
+  siteKey: string; // Client / Project
+  structureElement: string;
+  mixDesignBatch: string;
+  cubeSizeArea: string;
+  cubeMark: string; // Cube ID / Mark
+  mixGrade: string; // Grade (M)
+  ageDays: number;
+  cubeWeightKg?: number;
+  failureLoadKn?: number;
+  compStrengthMpa?: number;
+  photoBefore?: string; // base64 Data URL
+  photoAfter?: string; // base64 Data URL
   testStatus: 'PASSED' | 'PENDING' | 'FAILED';
   testedBy: string;
+  checkedBy?: string;
+  approvedBy?: string;
   remarks?: string;
+  // Optional legacy fields for backward compatibility
+  batchVehicleNo?: string;
+  slumpMm?: number;
+  concreteTempC?: number;
+  cube7DayMpa?: number;
+  cube28DayMpa?: number;
 }
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
+const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 interface CubeTestAlertItem {
   alertKey: string;
@@ -232,7 +248,6 @@ const computeAllSitesCubeAlerts = (checkedSet: Set<string>): CubeTestAlertItem[]
     if (daysSince < 7) return;
 
     milestones.forEach((age) => {
-      // Show alert for 2 days: exact due day (age) and next day (age + 1)
       if (daysSince === age || daysSince === age + 1) {
         const alertKey = `${grp.siteName}|${grp.siteLocation.toLowerCase()}|${grp.billDate}|${grp.mixGrade}|${age}D`;
         if (!checkedSet.has(alertKey)) {
@@ -323,7 +338,6 @@ export const AtSiteTestsPage: React.FC = () => {
         if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-
     return [];
   };
 
@@ -334,7 +348,6 @@ export const AtSiteTestsPage: React.FC = () => {
   const [cubeAlerts, setCubeAlerts] = useState<CubeTestAlertItem[]>(() =>
     computeAllSitesCubeAlerts(readCheckedCubeAlerts())
   );
-  // Starts closed (no auto pop-up); shows red dot alert button instead
   const [isAlertPopupOpen, setIsAlertPopupOpen] = useState<boolean>(false);
 
   const monthBounds = getCurrentMonthBounds();
@@ -344,31 +357,44 @@ export const AtSiteTestsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
 
-  const [formData, setFormData] = useState({
-    testDate: new Date().toISOString().split('T')[0],
-    siteName: activeSiteInfo.siteName,
-    mixGrade: activeSiteInfo.mixGrade,
-    batchVehicleNo: '',
-    slumpMm: 120,
-    concreteTempC: 28,
-    cube7DayMpa: '',
-    cube28DayMpa: '',
-    testedBy: 'QC Engineer',
-    remarks: ''
-  });
+  const createDefaultForm = (siteName: string, mixGrade: string) => {
+    const today = getTodayLocalIso();
+    return {
+      reportRef: `CS-${Math.floor(100 + Math.random() * 900)}`,
+      siteName,
+      structureElement: '',
+      mixDesignBatch: '',
+      cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
+      cubeMark: 'C-1',
+      mixGrade,
+      castingDate: today,
+      testDate: today,
+      cubeWeightKg: '',
+      failureLoadKn: '',
+      photoBefore: '',
+      photoAfter: '',
+      testedBy: 'Lab Technician / QC Officer',
+      checkedBy: 'Quality Control Engineer',
+      approvedBy: 'Quality Head / Client Rep.',
+      remarks: ''
+    };
+  };
 
-  const availableMixers = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(`concrete360_transit_mixers_${currentSiteKey}`) || localStorage.getItem('concrete360_transit_mixers');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((m: any) => String(m.vehicleNo || m.vehicleNumber).trim()).filter(Boolean);
-        }
-      }
-    } catch {}
-    return ['7196', '8797', 'KA-01-TM-1234'];
-  }, [currentSiteKey]);
+  const [formData, setFormData] = useState(() =>
+    createDefaultForm(activeSiteInfo.siteName, activeSiteInfo.mixGrade)
+  );
+
+  // Auto-calculated Age (Days) & Compressive Strength (N/mm²)
+  const calculatedAgeDays = useMemo(() => {
+    const diff = getDiffDaysFromIso(formData.castingDate, formData.testDate);
+    return diff >= 0 ? diff : 0;
+  }, [formData.castingDate, formData.testDate]);
+
+  const calculatedStrengthMpa = useMemo(() => {
+    const loadKn = parseFloat(formData.failureLoadKn);
+    if (!Number.isFinite(loadKn) || loadKn <= 0) return null;
+    return Number(((loadKn * 1000) / CUBE_AREA_MM2).toFixed(2));
+  }, [formData.failureLoadKn]);
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
@@ -427,9 +453,11 @@ export const AtSiteTestsPage: React.FC = () => {
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase().trim();
       return (
-        t.batchVehicleNo.toLowerCase().includes(q) ||
-        t.mixGrade.toLowerCase().includes(q) ||
-        t.id.toLowerCase().includes(q) ||
+        (t.cubeMark || '').toLowerCase().includes(q) ||
+        (t.reportRef || '').toLowerCase().includes(q) ||
+        (t.mixGrade || '').toLowerCase().includes(q) ||
+        (t.id || '').toLowerCase().includes(q) ||
+        (t.siteKey || '').toLowerCase().includes(q) ||
         (t.remarks && t.remarks.toLowerCase().includes(q))
       );
     });
@@ -454,26 +482,37 @@ export const AtSiteTestsPage: React.FC = () => {
     const total = filteredTests.length;
     const passed = filteredTests.filter((t) => t.testStatus === 'PASSED').length;
     const pending = filteredTests.filter((t) => t.testStatus === 'PENDING').length;
-    const avgSlump = total > 0 ? Math.round(filteredTests.reduce((s, t) => s + (Number(t.slumpMm) || 0), 0) / total) : 0;
-    return { total, passed, pending, avgSlump };
+    const strengthItems = filteredTests.filter((t) => Number(t.compStrengthMpa) > 0);
+    const avgStrength =
+      strengthItems.length > 0
+        ? (
+            strengthItems.reduce((s, t) => s + (Number(t.compStrengthMpa) || 0), 0) /
+            strengthItems.length
+          ).toFixed(2)
+        : '0.00';
+    return { total, passed, pending, avgStrength };
   }, [filteredTests]);
+
+  const handlePhotoUpload = (
+    field: 'photoBefore' | 'photoAfter',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setFormData((prev) => ({ ...prev, [field]: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleOpenAdd = () => {
     if (!canCreate) return;
     const currentSite = getOngoingSiteDetails();
     setEditingTestId(null);
-    setFormData({
-      testDate: new Date().toISOString().split('T')[0],
-      siteName: currentSite.siteName,
-      mixGrade: currentSite.mixGrade,
-      batchVehicleNo: availableMixers[0] || '7196',
-      slumpMm: 120,
-      concreteTempC: 28,
-      cube7DayMpa: '',
-      cube28DayMpa: '',
-      testedBy: 'QC Engineer',
-      remarks: ''
-    });
+    setFormData(createDefaultForm(currentSite.siteName, currentSite.mixGrade));
     setIsModalOpen(true);
   };
 
@@ -481,15 +520,22 @@ export const AtSiteTestsPage: React.FC = () => {
     if (!canEditOrDelete) return;
     setEditingTestId(item.id);
     setFormData({
+      reportRef: item.reportRef || item.id,
+      siteName: item.siteKey || currentSiteKey,
+      structureElement: item.structureElement || '',
+      mixDesignBatch: item.mixDesignBatch || '',
+      cubeSizeArea: item.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)',
+      cubeMark: item.cubeMark || 'C-1',
+      mixGrade: item.mixGrade || 'M25',
+      castingDate: item.castingDate || item.testDate,
       testDate: item.testDate,
-      siteName: item.siteKey,
-      mixGrade: item.mixGrade,
-      batchVehicleNo: item.batchVehicleNo,
-      slumpMm: item.slumpMm,
-      concreteTempC: item.concreteTempC,
-      cube7DayMpa: item.cube7DayMpa !== undefined ? String(item.cube7DayMpa) : '',
-      cube28DayMpa: item.cube28DayMpa !== undefined ? String(item.cube28DayMpa) : '',
-      testedBy: item.testedBy || 'QC Engineer',
+      cubeWeightKg: item.cubeWeightKg !== undefined ? String(item.cubeWeightKg) : '',
+      failureLoadKn: item.failureLoadKn !== undefined ? String(item.failureLoadKn) : '',
+      photoBefore: item.photoBefore || '',
+      photoAfter: item.photoAfter || '',
+      testedBy: item.testedBy || 'Lab Technician / QC Officer',
+      checkedBy: item.checkedBy || 'Quality Control Engineer',
+      approvedBy: item.approvedBy || 'Quality Head / Client Rep.',
       remarks: item.remarks || ''
     });
     setIsModalOpen(true);
@@ -497,7 +543,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (!canEditOrDelete) return;
-    if (!window.confirm('Delete this quality test record?')) return;
+    if (!window.confirm('Delete this cube compressive strength test record?')) return;
     const updated = tests.filter((t) => String(t.id).trim() !== String(id).trim());
     cloudStorage.runWithoutCloudQueue(() => {
       void saveToStorage(updated);
@@ -513,28 +559,33 @@ export const AtSiteTestsPage: React.FC = () => {
     e.preventDefault();
     if (!canCreate || (editingTestId && !canEditOrDelete)) return;
 
-    let computedStatus: 'PASSED' | 'PENDING' | 'FAILED' = 'PENDING';
-    const c28 = formData.cube28DayMpa !== '' ? Number(formData.cube28DayMpa) : null;
     const targetGradeNum = parseInt(formData.mixGrade.replace(/\D/g, ''), 10) || 25;
-
-    if (c28 !== null) {
-      computedStatus = c28 >= targetGradeNum ? 'PASSED' : 'FAILED';
-    } else {
-      computedStatus = 'PENDING';
+    let computedStatus: 'PASSED' | 'PENDING' | 'FAILED' = 'PENDING';
+    if (calculatedStrengthMpa !== null) {
+      computedStatus = calculatedStrengthMpa >= targetGradeNum ? 'PASSED' : 'FAILED';
     }
 
     const payload: ConcreteSiteTest = {
-      id: editingTestId || `TEST-${Math.floor(100 + Math.random() * 900)}`,
-      testDate: formData.testDate,
-      siteKey: formData.siteName || currentSiteKey,
+      id: editingTestId || `TEST-${Date.now()}`,
+      reportRef: formData.reportRef.trim() || `CS-${Math.floor(100 + Math.random() * 900)}`,
+      siteKey: formData.siteName.trim() || currentSiteKey,
+      structureElement: formData.structureElement.trim(),
+      mixDesignBatch: formData.mixDesignBatch.trim(),
+      cubeSizeArea: formData.cubeSizeArea.trim() || '150 x 150 x 150 mm (22,500 mm²)',
+      cubeMark: formData.cubeMark.trim() || 'C-1',
       mixGrade: formData.mixGrade,
-      batchVehicleNo: formData.batchVehicleNo.trim().toUpperCase(),
-      slumpMm: Number(formData.slumpMm) || 0,
-      concreteTempC: Number(formData.concreteTempC) || 28,
-      cube7DayMpa: formData.cube7DayMpa !== '' ? Number(formData.cube7DayMpa) : undefined,
-      cube28DayMpa: c28 !== null ? c28 : undefined,
+      castingDate: formData.castingDate,
+      testDate: formData.testDate,
+      ageDays: calculatedAgeDays,
+      cubeWeightKg: formData.cubeWeightKg !== '' ? Number(formData.cubeWeightKg) : undefined,
+      failureLoadKn: formData.failureLoadKn !== '' ? Number(formData.failureLoadKn) : undefined,
+      compStrengthMpa: calculatedStrengthMpa !== null ? calculatedStrengthMpa : undefined,
+      photoBefore: formData.photoBefore || undefined,
+      photoAfter: formData.photoAfter || undefined,
       testStatus: computedStatus,
-      testedBy: formData.testedBy.trim() || 'QC Engineer',
+      testedBy: formData.testedBy.trim() || 'Lab Technician / QC Officer',
+      checkedBy: formData.checkedBy.trim() || 'Quality Control Engineer',
+      approvedBy: formData.approvedBy.trim() || 'Quality Head / Client Rep.',
       remarks: formData.remarks.trim()
     };
 
@@ -546,29 +597,170 @@ export const AtSiteTestsPage: React.FC = () => {
     }
 
     if (supabase) {
-      await (supabase as any).from('site_tests').upsert({
-        id: payload.id,
-        site_name: currentSiteKey,
-        test_date: payload.testDate,
-        mix_grade: payload.mixGrade,
-        batch_vehicle_no: payload.batchVehicleNo,
-        slump_mm: payload.slumpMm,
-        concrete_temp_c: payload.concreteTempC,
-        cube_7day_mpa: payload.cube7DayMpa || null,
-        cube_28day_mpa: payload.cube28DayMpa || null,
-        test_status: payload.testStatus,
-        tested_by: payload.testedBy,
-        remarks: payload.remarks || '',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'id' });
+      await (supabase as any).from('site_tests').upsert(
+        {
+          id: payload.id,
+          site_name: currentSiteKey,
+          test_date: payload.testDate,
+          mix_grade: payload.mixGrade,
+          batch_vehicle_no: payload.cubeMark,
+          slump_mm: 0,
+          concrete_temp_c: 28,
+          cube_7day_mpa: payload.ageDays <= 14 ? payload.compStrengthMpa || null : null,
+          cube_28day_mpa: payload.ageDays > 14 ? payload.compStrengthMpa || null : null,
+          test_status: payload.testStatus,
+          tested_by: payload.testedBy,
+          remarks: payload.remarks || '',
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'id' }
+      );
       await cloudStorage.pullFromCloud();
     }
 
     setIsModalOpen(false);
   };
 
-  const handlePrintReport = () => {
-    window.print();
+  const handlePrintSingleTest = (test: ConcreteSiteTest) => {
+    const win = window.open('', '_blank');
+    if (!win) return;
+
+    win.document.write(`
+      <html>
+        <head>
+          <title>Concrete Compressive Strength Test Sheet - ${test.reportRef || test.id}</title>
+          <style>
+            @page { size: A4; margin: 12mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
+            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
+            .meta-right { text-align: right; font-size: 10px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
+            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
+            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
+            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 20%; }
+            .reading-table td { text-align: center; font-weight: 600; }
+            .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
+            .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
+            .photo-grid { display: flex; gap: 12px; margin-bottom: 14px; }
+            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 220px; display: flex; flex-direction: column; justify-content: space-between; }
+            .photo-box h4 { margin: 0 0 6px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
+            .photo-box img { max-width: 100%; max-height: 190px; object-fit: contain; margin: auto; }
+            .photo-placeholder { margin: auto; color: #94a3b8; font-size: 10px; }
+            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
+            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
+            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
+            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>BILGI BUILDCON RMC</h1>
+              <p>Quality Control & Testing Laboratory • Concrete Cube Compressive Strength Register (IS: 516 & IS: 456:2000)</p>
+            </div>
+            <div class="meta-right">
+              <div><strong>Report Ref:</strong> ${test.reportRef || test.id}</div>
+              <div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>
+            </div>
+          </div>
+
+          <table class="info-grid">
+            <tr>
+              <td class="label">Client / Project</td>
+              <td style="width:30%;">${test.siteKey || ''}</td>
+              <td class="label">Structure / Element</td>
+              <td style="width:30%;">${test.structureElement || ''}</td>
+            </tr>
+            <tr>
+              <td class="label">Mix Design / Batch</td>
+              <td>${test.mixDesignBatch || ''}</td>
+              <td class="label">Cube Size / Area</td>
+              <td>${test.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)'}</td>
+            </tr>
+          </table>
+
+          <div class="section-title">Compressive Strength Test Reading - Single Cube (IS: 516)</div>
+          <table class="reading-table">
+            <thead>
+              <tr>
+                <th>Cube ID / Mark</th>
+                <th>Grade (M)</th>
+                <th>Date of Casting</th>
+                <th>Date of Testing</th>
+                <th>Age (Days)</th>
+                <th>Cube Wt. (kg)</th>
+                <th>Failure Load (kN)</th>
+                <th>Comp. Strength (N/mm²)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>${test.cubeMark || '—'}</td>
+                <td>${test.mixGrade}</td>
+                <td>${formatDateDDMMYYYY(test.castingDate || '')}</td>
+                <td>${formatDateDDMMYYYY(test.testDate)}</td>
+                <td>${test.ageDays ?? '—'}</td>
+                <td>${test.cubeWeightKg !== undefined ? test.cubeWeightKg : '—'}</td>
+                <td>${test.failureLoadKn !== undefined ? test.failureLoadKn : '—'}</td>
+                <td><strong>${test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="notes-grid">
+            <div class="note-box">
+              <strong>Calculation Formula:</strong><br/>
+              Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / Cross-Sectional Area in mm² (22,500 mm²)
+            </div>
+            <div class="note-box">
+              <strong>Reference Standard:</strong><br/>
+              Tested in accordance with IS: 516 (Methods of Tests for Strength of Concrete) & IS: 456:2000.
+            </div>
+          </div>
+
+          <div class="section-title">Photographic Evidence - Cube 1 (Ref / Mark: ${test.cubeMark || '—'})</div>
+          <div class="photo-grid">
+            <div class="photo-box">
+              <h4>Photo 1: Before Testing / CTM Placement</h4>
+              ${test.photoBefore ? `<img src="${test.photoBefore}" alt="Before Testing" />` : `<div class="photo-placeholder">[Attach / Paste Cube 1 Photo - Before Test]</div>`}
+            </div>
+            <div class="photo-box">
+              <h4>Photo 2: After Failure / Fracture Pattern</h4>
+              ${test.photoAfter ? `<img src="${test.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube 1 Photo - After Failure]</div>`}
+            </div>
+          </div>
+
+          <div class="remarks-box">
+            <strong>Remarks / Curing & Fracture Observations:</strong><br/>
+            ${test.remarks || ''}
+          </div>
+
+          <div class="signatures">
+            <div class="sig-col">
+              <strong>Tested By</strong><br/>${test.testedBy || 'Lab Technician / QC Officer'}
+            </div>
+            <div class="sig-col">
+              <strong>Checked By</strong><br/>${test.checkedBy || 'Quality Control Engineer'}
+            </div>
+            <div class="sig-col">
+              <strong>Approved By</strong><br/>${test.approvedBy || 'Quality Head / Client Rep.'}
+            </div>
+          </div>
+
+          <div class="footer">
+            <span>BILGI BUILDCON RMC • Concrete Compressive Strength Test Sheet</span>
+            <span>IS: 516 / IS: 456:2000 • Page 1 of 1</span>
+          </div>
+
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
   };
 
   return (
@@ -582,12 +774,12 @@ export const AtSiteTestsPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
-                CONCRETE QA & QC TELEMETRY ({currentSiteKey})
+                BILGI BUILDCON RMC ({currentSiteKey})
               </span>
-              <span className="text-xs font-mono text-slate-400">IS 456 / IS 1199 Standard</span>
+              <span className="text-xs font-mono text-slate-400">IS: 516 & IS: 456:2000</span>
             </div>
             <h2 className="text-xl font-black text-white mt-1 tracking-tight">
-              At-Site Concrete & Slump Testing Laboratory
+              Concrete Cube Compressive Strength Register
             </h2>
           </div>
         </div>
@@ -609,21 +801,13 @@ export const AtSiteTestsPage: React.FC = () => {
             </button>
           )}
 
-          <button
-            onClick={handlePrintReport}
-            className="px-4 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
-          >
-            <Printer className="w-4 h-4 text-cyan-400" />
-            <span>Print QA Report</span>
-          </button>
-
           {canCreate && (
             <button
               onClick={handleOpenAdd}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 transition cursor-pointer active:scale-95"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
-              <span>+ Log Concrete Test</span>
+              <span>+ New Cube Test Sheet</span>
             </button>
           )}
         </div>
@@ -636,8 +820,8 @@ export const AtSiteTestsPage: React.FC = () => {
             <FlaskConical className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold block">Samples Tested</span>
-            <strong className="text-white text-lg">{stats.total} Tests</strong>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Cubes Tested</span>
+            <strong className="text-white text-lg">{stats.total} Reports</strong>
           </div>
         </div>
 
@@ -647,7 +831,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
           <div>
             <span className="text-slate-400 text-[10px] uppercase font-bold block">Quality Passed</span>
-            <strong className="text-emerald-400 text-lg">{stats.passed} Batches</strong>
+            <strong className="text-emerald-400 text-lg">{stats.passed} Cubes</strong>
           </div>
         </div>
 
@@ -656,7 +840,7 @@ export const AtSiteTestsPage: React.FC = () => {
             <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold block">28-Day Curing Pending</span>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Results Pending</span>
             <strong className="text-amber-400 text-lg">{stats.pending} Cubes</strong>
           </div>
         </div>
@@ -666,8 +850,8 @@ export const AtSiteTestsPage: React.FC = () => {
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold block">Avg Site Slump</span>
-            <strong className="text-cyan-300 text-lg">{stats.avgSlump} mm</strong>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Avg Comp. Strength</span>
+            <strong className="text-cyan-300 text-lg">{stats.avgStrength} N/mm²</strong>
           </div>
         </div>
       </div>
@@ -679,7 +863,7 @@ export const AtSiteTestsPage: React.FC = () => {
             <Search className="absolute left-3.5 top-2.5 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search site, TM vehicle, grade, test ID..."
+              placeholder="Search site, cube mark, report ref, grade..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-10 pr-4 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 placeholder-slate-500 font-sans"
@@ -724,7 +908,7 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
 
         <div className="text-slate-400 text-right">
-          Showing <strong className="text-white">{filteredTests.length}</strong> of {tests.length} records
+          Showing <strong className="text-white">{filteredTests.length}</strong> of {tests.length} reports
         </div>
       </div>
 
@@ -830,70 +1014,70 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Tests Table */}
+      {/* Single-Cube IS: 516 Test Reports Table */}
       <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
         <div className="overflow-x-auto w-full">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
-                <th className="py-4 px-6">Test Date</th>
-                <th className="py-4 px-6">Site Name</th>
-                <th className="py-4 px-6">Grade</th>
-                <th className="py-4 px-6">TM Truck</th>
-                <th className="py-4 px-6">Workability (Slump)</th>
-                <th className="py-4 px-6">Temp (°C)</th>
-                <th className="py-4 px-6">Strength (7d / 28d)</th>
-                <th className="py-4 px-6">Result Status</th>
-                <th className="py-4 px-6 text-right no-print">Actions</th>
+                <th className="py-4 px-5">Report Ref / Mark</th>
+                <th className="py-4 px-5">Client / Project</th>
+                <th className="py-4 px-5">Grade</th>
+                <th className="py-4 px-5">Cast / Test Date</th>
+                <th className="py-4 px-5">Age</th>
+                <th className="py-4 px-5">Wt. / Load</th>
+                <th className="py-4 px-5">Comp. Strength</th>
+                <th className="py-4 px-5">Status</th>
+                <th className="py-4 px-5 text-right no-print">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#121c2d] text-slate-200">
               {filteredTests.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-16 text-center text-slate-500 font-sans">
-                    {"No concrete quality tests recorded for this date range. Click '+ Log Concrete Test' to add."}
+                    {"No compressive strength test sheets recorded yet. Click '+ New Cube Test Sheet' to add."}
                   </td>
                 </tr>
               ) : (
                 filteredTests.map((test) => (
                   <tr key={test.id} className="hover:bg-[#0e1728] transition-colors">
-                    <td className="py-4 px-6 font-bold text-slate-300 whitespace-nowrap">
-                      {formatDateDDMMYYYY(test.testDate)}
+                    <td className="py-4 px-5 whitespace-nowrap">
+                      <strong className="text-white block">{test.reportRef || test.id}</strong>
+                      <span className="text-[10px] text-amber-400 block">Cube: {test.cubeMark || 'C-1'}</span>
                     </td>
 
-                    <td className="py-4 px-6 font-sans">
-                      <strong className="text-emerald-400 block text-sm font-bold uppercase">{test.siteKey}</strong>
-                      <span className="text-[10px] text-slate-500 font-mono block mt-0.5">{test.id} • Tested by {test.testedBy}</span>
+                    <td className="py-4 px-5 font-sans">
+                      <strong className="text-emerald-400 block font-bold uppercase">{test.siteKey}</strong>
+                      {test.structureElement && (
+                        <span className="text-[10px] text-slate-400 font-mono block">{test.structureElement}</span>
+                      )}
                     </td>
 
-                    <td className="py-4 px-6">
+                    <td className="py-4 px-5">
                       <span className="px-2.5 py-1 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-bold">
                         {test.mixGrade}
                       </span>
                     </td>
 
-                    <td className="py-4 px-6 text-amber-400 font-black text-sm">
-                      {test.batchVehicleNo}
+                    <td className="py-4 px-5 whitespace-nowrap">
+                      <span className="text-slate-300 block">Cast: {formatDateDDMMYYYY(test.castingDate || '')}</span>
+                      <span className="text-cyan-300 text-[10px] block">Test: {formatDateDDMMYYYY(test.testDate)}</span>
                     </td>
 
-                    <td className="py-4 px-6 font-bold text-cyan-300">
-                      {test.slumpMm} mm
+                    <td className="py-4 px-5 font-bold text-slate-200 whitespace-nowrap">
+                      {test.ageDays ?? '—'} Days
                     </td>
 
-                    <td className="py-4 px-6 text-slate-300">
-                      {test.concreteTempC}°C
+                    <td className="py-4 px-5 whitespace-nowrap">
+                      <span className="text-slate-300 block">Wt: {test.cubeWeightKg !== undefined ? `${test.cubeWeightKg} kg` : '—'}</span>
+                      <span className="text-amber-300 text-[10px] block">Load: {test.failureLoadKn !== undefined ? `${test.failureLoadKn} kN` : '—'}</span>
                     </td>
 
-                    <td className="py-4 px-6">
-                      <span className="text-emerald-400 font-bold block">
-                        7d: {test.cube7DayMpa ? `${test.cube7DayMpa} MPa` : '—'}
-                      </span>
-                      <span className="text-slate-400 text-[10px] block">
-                        28d: {test.cube28DayMpa ? `${test.cube28DayMpa} MPa` : 'Pending'}
-                      </span>
+                    <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
+                      {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
                     </td>
 
-                    <td className="py-4 px-6">
+                    <td className="py-4 px-5">
                       <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                         test.testStatus === 'PASSED'
                           ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
@@ -901,28 +1085,42 @@ export const AtSiteTestsPage: React.FC = () => {
                             ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
                             : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
                       }`}>
-                        <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-current" />
                         {test.testStatus}
                       </span>
                     </td>
 
-                    <td className="py-4 px-6 text-right no-print">
-                      {canEditOrDelete && <div className="inline-flex items-center justify-end gap-1.5">
+                    <td className="py-4 px-5 text-right no-print">
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => handleOpenEdit(test)}
-                          title="Edit Test Record"
-                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                          type="button"
+                          onClick={() => handlePrintSingleTest(test)}
+                          title="Print Test Sheet PDF"
+                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
                         >
-                          <Edit2 className="w-3.5 h-3.5" />
+                          <Printer className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleDelete(test.id)}
-                          title="Delete Test Record"
-                          className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>}
+                        {canEditOrDelete && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(test)}
+                              title="Edit Test Sheet"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(test.id)}
+                              title="Delete Test Sheet"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1022,10 +1220,10 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Log / Edit Concrete Test */}
+      {/* Modal: IS: 516 Concrete Cube Compressive Strength Test Sheet (matches PDF) */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-3xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
             <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
@@ -1033,9 +1231,11 @@ export const AtSiteTestsPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
-                    {editingTestId ? 'Edit Concrete Quality Sample' : 'Log At-Site Concrete Test'}
+                    {editingTestId ? 'Edit Concrete Cube Test Sheet' : 'Concrete Cube Compressive Strength Test Sheet'}
                   </h3>
-                  <p className="text-[11px] text-slate-400">IS 456 Sampling & Curing Verification</p>
+                  <p className="text-[11px] text-slate-400">
+                    BILGI BUILDCON RMC • Quality Control & Testing Laboratory (IS: 516 & IS: 456:2000)
+                  </p>
                 </div>
               </div>
               <button
@@ -1047,24 +1247,108 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-              {/* Site Name & Test Date */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Report Ref & Client / Project */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Ongoing Site *</label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      readOnly
-                      value={formData.siteName}
-                      className="w-full px-3 py-2 bg-[#070d1a]/80 border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none cursor-not-allowed"
-                      title="Bound to currently active site"
-                    />
-                    <Building2 className="w-4 h-4 text-emerald-500/60 absolute right-3 top-2.5 pointer-events-none" />
-                  </div>
+                  <label className="block text-slate-300 font-bold mb-1">Report Ref *</label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.reportRef}
+                    onChange={(e) => setFormData({ ...formData, reportRef: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-bold outline-none focus:border-blue-500"
+                  />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-300 font-bold mb-1">Client / Project *</label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.siteName}
+                    onChange={(e) => setFormData({ ...formData, siteName: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
 
+              {/* Structure / Element, Mix Design / Batch, Cube Size / Area */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
+                  <label className="block text-slate-300 font-bold mb-1">Structure / Element</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Slab / Footing / Column"
+                    value={formData.structureElement}
+                    onChange={(e) => setFormData({ ...formData, structureElement: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Mix Design / Batch</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. M25 / Batch #14"
+                    value={formData.mixDesignBatch}
+                    onChange={(e) => setFormData({ ...formData, mixDesignBatch: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              {/* Cube ID / Mark, Grade (M), Cube Size */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Cube ID / Mark *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. C-1"
+                    value={formData.cubeMark}
+                    onChange={(e) => setFormData({ ...formData, cubeMark: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-400 font-bold outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Grade (M) *</label>
+                  <select
+                    value={formData.mixGrade}
+                    onChange={(e) => setFormData({ ...formData, mixGrade: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-300 font-bold outline-none cursor-pointer"
+                  >
+                    <option value="M15">M15</option>
+                    <option value="M20">M20</option>
+                    <option value="M25">M25</option>
+                    <option value="M30">M30</option>
+                    <option value="M35">M35</option>
+                    <option value="M40">M40</option>
+                    <option value="M50">M50</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Cube Size / Area</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={formData.cubeSizeArea}
+                    className="w-full px-3 py-2 bg-[#070d1a]/70 border border-[#1b273d] rounded-xl text-slate-300 outline-none cursor-not-allowed text-[10px]"
+                  />
+                </div>
+              </div>
+
+              {/* Date of Casting, Date of Testing, Auto Age */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Date of Casting *</label>
+                  <input
+                    type="date"
+                    required
+                    value={formData.castingDate}
+                    onChange={(e) => setFormData({ ...formData, castingDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Date of Testing *</label>
                   <input
                     type="date"
                     required
@@ -1073,108 +1357,145 @@ export const AtSiteTestsPage: React.FC = () => {
                     className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
                   />
                 </div>
-              </div>
-
-              {/* Autoselected Mix Grade & Transit Mixer */}
-              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Mix Grade (Autoselected) *</label>
-                  <select
-                    value={formData.mixGrade}
-                    onChange={(e) => setFormData({ ...formData, mixGrade: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-300 font-bold outline-none cursor-pointer"
-                  >
-                    <option value="M15">M15 Grade</option>
-                    <option value="M20">M20 Grade</option>
-                    <option value="M25">M25 Grade</option>
-                    <option value="M30">M30 Grade</option>
-                    <option value="M35">M35 Grade</option>
-                    <option value="M40">M40 Grade</option>
-                    <option value="M50">M50 Grade</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Transit Mixer No *</label>
-                  <input
-                    type="text"
-                    required
-                    list="mixerSuggestions"
-                    placeholder="e.g. 7196"
-                    value={formData.batchVehicleNo}
-                    onChange={(e) => setFormData({ ...formData, batchVehicleNo: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-400 font-bold uppercase outline-none focus:border-blue-500"
-                  />
-                  <datalist id="mixerSuggestions">
-                    {availableMixers.map((m, idx) => <option key={idx} value={m} />)}
-                  </datalist>
+                  <label className="block text-slate-300 font-bold mb-1">Age (Days) — Auto</label>
+                  <div className="w-full px-3 py-2 bg-[#070d1a]/70 border border-[#1b273d] rounded-xl text-cyan-300 font-black">
+                    {calculatedAgeDays} Days
+                  </div>
                 </div>
               </div>
 
-              {/* Slump & Temp */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Cube Wt, Failure Load, Auto Compressive Strength */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Slump (mm) *</label>
+                  <label className="block text-slate-300 font-bold mb-1">Cube Wt. (kg)</label>
                   <input
                     type="number"
-                    required
-                    min="0"
-                    max="250"
-                    value={formData.slumpMm}
-                    onChange={(e) => setFormData({ ...formData, slumpMm: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-cyan-300 font-bold outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Temp (°C) *</label>
-                  <input
-                    type="number"
-                    required
-                    value={formData.concreteTempC}
-                    onChange={(e) => setFormData({ ...formData, concreteTempC: Number(e.target.value) })}
+                    step="any"
+                    placeholder="e.g. 8.35"
+                    value={formData.cubeWeightKg}
+                    onChange={(e) => setFormData({ ...formData, cubeWeightKg: e.target.value })}
                     className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500"
                   />
                 </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Failure Load (kN)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="e.g. 576.0"
+                    value={formData.failureLoadKn}
+                    onChange={(e) => setFormData({ ...formData, failureLoadKn: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-amber-300 font-bold outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Comp. Strength (N/mm²)</label>
+                  <div className="w-full px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 font-black">
+                    {calculatedStrengthMpa !== null ? `${calculatedStrengthMpa} N/mm²` : 'Enter Load (kN)'}
+                  </div>
+                </div>
               </div>
 
-              {/* 7-Day & 28-Day Strength */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">7-Day Strength (MPa)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 19.5"
-                    value={formData.cube7DayMpa}
-                    onChange={(e) => setFormData({ ...formData, cube7DayMpa: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-blue-500"
-                  />
-                </div>
+              {/* Calculation Formula Info */}
+              <div className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 text-[10px] text-slate-400">
+                <strong className="text-slate-200">Formula (IS: 516):</strong> Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²
+              </div>
 
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">28-Day Strength (MPa)</label>
+              {/* Photographic Evidence Upload */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#070d1a] rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition min-h-[120px]">
+                  <span className="text-[10px] font-bold uppercase text-cyan-300">
+                    Photo 1: Before Testing / CTM Placement
+                  </span>
+                  {formData.photoBefore ? (
+                    <img
+                      src={formData.photoBefore}
+                      alt="Before test preview"
+                      className="max-h-24 rounded-lg object-contain"
+                    />
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+                      <Camera className="w-4 h-4" />
+                      <span>Click to attach photo</span>
+                    </div>
+                  )}
                   <input
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 28.5"
-                    value={formData.cube28DayMpa}
-                    onChange={(e) => setFormData({ ...formData, cube28DayMpa: e.target.value })}
-                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-emerald-400 font-bold outline-none focus:border-blue-500"
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handlePhotoUpload('photoBefore', e)}
                   />
-                </div>
+                </label>
+
+                <label className="border border-dashed border-[#2a3b5c] hover:border-cyan-500/60 bg-[#070d1a] rounded-2xl p-3 flex flex-col items-center justify-center gap-2 cursor-pointer transition min-h-[120px]">
+                  <span className="text-[10px] font-bold uppercase text-cyan-300">
+                    Photo 2: After Failure / Fracture Pattern
+                  </span>
+                  {formData.photoAfter ? (
+                    <img
+                      src={formData.photoAfter}
+                      alt="After failure preview"
+                      className="max-h-24 rounded-lg object-contain"
+                    />
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+                      <Camera className="w-4 h-4" />
+                      <span>Click to attach photo</span>
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => handlePhotoUpload('photoAfter', e)}
+                  />
+                </label>
               </div>
 
               {/* Remarks */}
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Remarks & Observations</label>
+                <label className="block text-slate-300 font-bold mb-1">
+                  Remarks / Curing & Fracture Observations
+                </label>
                 <input
                   type="text"
-                  placeholder="e.g. Slump tested at point of discharge from TM, true shear observed"
+                  placeholder="e.g. Satisfactory cone failure observed after 28-day water curing"
                   value={formData.remarks}
                   onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-slate-300 font-sans text-xs outline-none focus:border-blue-500"
                 />
+              </div>
+
+              {/* Signatures */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Tested By</label>
+                  <input
+                    type="text"
+                    value={formData.testedBy}
+                    onChange={(e) => setFormData({ ...formData, testedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Checked By</label>
+                  <input
+                    type="text"
+                    value={formData.checkedBy}
+                    onChange={(e) => setFormData({ ...formData, checkedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Approved By</label>
+                  <input
+                    type="text"
+                    value={formData.approvedBy}
+                    onChange={(e) => setFormData({ ...formData, approvedBy: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-blue-500 font-sans"
+                  />
+                </div>
               </div>
 
               {/* Form Buttons */}
@@ -1191,7 +1512,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     type="submit"
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 transition cursor-pointer"
                   >
-                    {editingTestId ? 'Update Test' : 'Record Test'}
+                    {editingTestId ? 'Update Test Sheet' : 'Save Test Sheet'}
                   </button>
                 )}
               </div>
