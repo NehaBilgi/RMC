@@ -119,6 +119,26 @@ const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
 const CUBE_VIDEO_BUCKET = 'cube-test-videos';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
+// Company print header details (no GST or bank account details)
+const COMPANY_PRINT_INFO = {
+  name: 'BILGI BUILDCON RMC',
+  address: 'Burnapur Road, Ainapur Gram, Vijayapura, Karnataka',
+  phone: '' // Add confirmed phone number here when ready
+};
+
+const buildPrintCompanyBlock = (subtitle: string, rightMetaHtml: string) => `
+  <div class="header">
+    <div>
+      <h1>${COMPANY_PRINT_INFO.name}</h1>
+      <p class="company-addr">${COMPANY_PRINT_INFO.address}${COMPANY_PRINT_INFO.phone ? ` &bull; Phone: ${COMPANY_PRINT_INFO.phone}` : ''}</p>
+      <p>${subtitle}</p>
+    </div>
+    <div class="meta-right">
+      ${rightMetaHtml}
+    </div>
+  </div>
+`;
+
 const MODAL_SCROLL_CLASS =
   'space-y-4 px-6 pb-6 pt-4 overflow-y-auto flex-1 min-h-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-track]:my-3 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400/50 hover:[&::-webkit-scrollbar-thumb]:bg-slate-400/80';
 
@@ -724,6 +744,27 @@ const createEmptyAivForm = (): Omit<AivTestReport, 'id'> => ({
   approvedBy: 'Quality Head / Plant Incharge'
 });
 
+const PRINT_BASE_STYLES = `
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+  .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
+  .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
+  .header p.company-addr { font-weight: 600; color: #0f172a; }
+  .meta-right { text-align: right; font-size: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
+  th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
+  .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; page-break-after: avoid; }
+  .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
+  .reading-table td { text-align: center; font-weight: 600; }
+  .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; page-break-inside: avoid; }
+  .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; page-break-inside: avoid; }
+  .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
+  .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+`;
+
 export const AtSiteTestsPage: React.FC = () => {
   const sessionUser = getSessionUser();
   const canCreate = canCreateRecords(sessionUser);
@@ -867,41 +908,18 @@ export const AtSiteTestsPage: React.FC = () => {
       <html>
         <head>
           <title>Aggregate Sieve Analysis Report - ${formatDateDDMMYYYY(report.testDate)}</title>
-          <style>
-            @page { size: A4; margin: 12mm; }
-            * { box-sizing: border-box; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
-            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
-            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
-            .meta-right { text-align: right; font-size: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
-            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
-            .section-title { font-size: 11px; font-weight: 800; margin: 14px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
-            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
-            .reading-table td { text-align: center; font-weight: 600; }
-            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
-            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
-            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
-            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
-          </style>
+          <style>${PRINT_BASE_STYLES}</style>
         </head>
         <body>
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC</h1>
-              <p>Quality Control & Testing Laboratory • Sieve Analysis of Coarse Aggregates (IS: 2386 Part I & IS: 383:2016)</p>
-            </div>
-            <div class="meta-right">
-              <div><strong>Date:</strong> ${formatDateDDMMYYYY(report.testDate)}</div>
-            </div>
-          </div>
+          ${buildPrintCompanyBlock(
+            'Quality Control &amp; Testing Laboratory &bull; Sieve Analysis of Coarse Aggregates (IS: 2386 Part I &amp; IS: 383:2016)',
+            `<div><strong>Date:</strong> ${formatDateDDMMYYYY(report.testDate)}</div>`
+          )}
 
           <table class="info-grid">
             <tr>
               <td class="label">Sample Tested</td>
-              <td style="width:28%;">20 mm & 10 mm Coarse Aggregates</td>
+              <td style="width:28%;">20 mm &amp; 10 mm Coarse Aggregates</td>
               <td class="label">Source / Quarry</td>
               <td style="width:28%;">${report.sourceQuarry || ''}</td>
             </tr>
@@ -915,7 +933,7 @@ export const AtSiteTestsPage: React.FC = () => {
           ${buildSieveTable('2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate', s10)}
 
           <div class="remarks-box">
-            <strong>Observations & Test Verdict:</strong><br/>
+            <strong>Observations &amp; Test Verdict:</strong><br/>
             ${report.observations || ''}
           </div>
 
@@ -926,8 +944,8 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>BILGI BUILDCON RMC • Aggregate Sieve Analysis Report</span>
-            <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
+            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
           <script>window.print();</script>
@@ -1036,37 +1054,20 @@ export const AtSiteTestsPage: React.FC = () => {
         <head>
           <title>M-Sand Sieve Analysis Report - ${formatDateDDMMYYYY(rep.testDate)}</title>
           <style>
-            @page { size: A4; margin: 12mm; }
-            * { box-sizing: border-box; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
-            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
-            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
-            .meta-right { text-align: right; font-size: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #334155; padding: 5px 6px; text-align: center; font-size: 9.5px; }
-            th { background: #0f172a; color: #ffffff; font-size: 8.5px; text-transform: uppercase; }
+            ${PRINT_BASE_STYLES}
+            th, td { padding: 5px 6px; font-size: 9.5px; }
+            th { font-size: 8.5px; }
+            .reading-table td, table td { text-align: center; }
             .info-grid td { text-align: left; }
-            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
-            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
             .summary-grid { display: flex; gap: 10px; margin-bottom: 12px; }
             .summary-box { flex: 1; border: 1px solid #334155; background: #f8fafc; padding: 8px; font-size: 10px; }
-            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 50px; margin-bottom: 36px; font-size: 10px; }
-            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
-            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
-            .footer { margin-top: 20px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC</h1>
-              <p>Quality Control & Testing Laboratory • Sieve Analysis of M-Sand / Fine Aggregate (IS: 2386 Part I & IS: 383:2016)</p>
-            </div>
-            <div class="meta-right">
-              <div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>
-            </div>
-          </div>
+          ${buildPrintCompanyBlock(
+            'Quality Control &amp; Testing Laboratory &bull; Sieve Analysis of M-Sand / Fine Aggregate (IS: 2386 Part I &amp; IS: 383:2016)',
+            `<div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>`
+          )}
 
           <table class="info-grid">
             <tr>
@@ -1081,7 +1082,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </tr>
           </table>
 
-          <div class="section-title">Gradation Test & IS 383:2016 Zone Grading Limits for Fine Aggregates</div>
+          <div class="section-title">Gradation Test &amp; IS 383:2016 Zone Grading Limits for Fine Aggregates</div>
           <table>
             <thead>
               <tr>
@@ -1116,7 +1117,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="remarks-box">
-            <strong>Observations & Test Remarks:</strong><br/>
+            <strong>Observations &amp; Test Remarks:</strong><br/>
             ${rep.observations || ''}
           </div>
 
@@ -1127,8 +1128,8 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>BILGI BUILDCON RMC • M-Sand Sieve Analysis Test Report</span>
-            <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
+            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
           <script>window.print();</script>
@@ -1254,36 +1255,15 @@ export const AtSiteTestsPage: React.FC = () => {
         <head>
           <title>Aggregate Impact Value (AIV) Test Report - ${formatDateDDMMYYYY(rep.testDate)}</title>
           <style>
-            @page { size: A4; margin: 12mm; }
-            * { box-sizing: border-box; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
-            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
-            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
-            .meta-right { text-align: right; font-size: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
-            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
-            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
+            ${PRINT_BASE_STYLES}
             .center { text-align: center; }
-            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
-            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
-            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
-            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
-            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC</h1>
-              <p>Quality Control & Testing Laboratory • Aggregate Impact Value (AIV) Test (IS: 2386 Part IV & IS: 383:2016)</p>
-            </div>
-            <div class="meta-right">
-              <div><strong>Report Ref:</strong> ${rep.reportRef || '—'}</div>
-              <div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>
-            </div>
-          </div>
+          ${buildPrintCompanyBlock(
+            'Quality Control &amp; Testing Laboratory &bull; Aggregate Impact Value (AIV) Test (IS: 2386 Part IV &amp; IS: 383:2016)',
+            `<div><strong>Report Ref:</strong> ${rep.reportRef || '—'}</div><div><strong>Date:</strong> ${formatDateDDMMYYYY(rep.testDate)}</div>`
+          )}
 
           <table class="info-grid">
             <tr>
@@ -1294,7 +1274,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </tr>
             <tr>
               <td class="label">Test Fraction</td>
-              <td>${rep.testFraction || 'Passing 22.5 mm & Retained on 20 mm'}</td>
+              <td>${rep.testFraction || 'Passing 22.5 mm &amp; Retained on 20 mm'}</td>
               <td class="label">Sample Condition</td>
               <td>${rep.sampleCondition || 'Oven Dried (100-110°C for 4 hrs)'}</td>
             </tr>
@@ -1304,7 +1284,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </tr>
           </table>
 
-          <div class="section-title">Aggregate Impact Value (AIV) Test Observations & Calculations</div>
+          <div class="section-title">Aggregate Impact Value (AIV) Test Observations &amp; Calculations</div>
           <table>
             <thead>
               <tr>
@@ -1372,7 +1352,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </tbody>
           </table>
 
-          <div class="section-title">IS: 383:2016 Specification Limits & Compliance Status</div>
+          <div class="section-title">IS: 383:2016 Specification Limits &amp; Compliance Status</div>
           <table>
             <thead>
               <tr>
@@ -1393,7 +1373,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 <td class="center">${rep.appType === 'general' ? '☑ Applicable' : '☐ Applicable'}</td>
               </tr>
               <tr style="background:#f1f5f9;font-weight:800;">
-                <td colspan="2">Overall Test Result & Conformance Status</td>
+                <td colspan="2">Overall Test Result &amp; Conformance Status</td>
                 <td class="center">
                   ${calc.conforms === null ? '☐ Conforming  ☐ Non-Conforming' : calc.conforms ? '☑ Conforming  ☐ Non-Conforming' : '☐ Conforming  ☑ Non-Conforming'}
                 </td>
@@ -1402,7 +1382,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </table>
 
           <div class="remarks-box">
-            <strong>Observations & Test Remarks:</strong><br/>
+            <strong>Observations &amp; Test Remarks:</strong><br/>
             ${rep.observations || ''}
           </div>
 
@@ -1413,8 +1393,8 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>BILGI BUILDCON RMC • Aggregate Impact Value (AIV) Test Report</span>
-            <span>IS: 2386 Part IV / IS: 383:2016 • Page 1 of 1</span>
+            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
+            <span>IS: 2386 Part IV / IS: 383:2016 &bull; Page 1 of 1</span>
           </div>
 
           <script>window.print();</script>
@@ -1925,19 +1905,7 @@ export const AtSiteTestsPage: React.FC = () => {
         <head>
           <title>Concrete Compressive Strength Test Sheet - ${test.siteKey || test.id}</title>
           <style>
-            @page { size: A4; margin: 12mm; }
-            * { box-sizing: border-box; }
-            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
-            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
-            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
-            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
-            .meta-right { text-align: right; font-size: 10px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
-            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
-            .section-title { font-size: 11px; font-weight: 800; margin: 12px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; page-break-after: avoid; }
-            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 20%; }
-            .reading-table td { text-align: center; font-weight: 600; }
+            ${PRINT_BASE_STYLES}
             .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
             .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
             .photo-grid { display: flex; gap: 12px; margin-bottom: 8px; page-break-inside: avoid; }
@@ -1946,22 +1914,13 @@ export const AtSiteTestsPage: React.FC = () => {
             .photo-box img { max-width: 100%; max-height: 175px; object-fit: contain; margin: auto; }
             .photo-placeholder { margin: auto; color: #94a3b8; font-size: 10px; }
             .video-link-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 8px; margin-bottom: 14px; font-size: 9.5px; word-break: break-all; page-break-inside: avoid; }
-            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; page-break-inside: avoid; }
-            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; page-break-inside: avoid; }
-            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
-            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
           </style>
         </head>
         <body>
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC</h1>
-              <p>Quality Control & Testing Laboratory • Concrete Cube Compressive Strength Register (IS: 516 & IS: 456:2000)</p>
-            </div>
-            <div class="meta-right">
-              <div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>
-            </div>
-          </div>
+          ${buildPrintCompanyBlock(
+            'Quality Control &amp; Testing Laboratory &bull; Concrete Cube Compressive Strength Register (IS: 516 &amp; IS: 456:2000)',
+            `<div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>`
+          )}
 
           <table class="info-grid">
             <tr>
@@ -2005,14 +1964,14 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
             <div class="note-box">
               <strong>Reference Standard:</strong><br/>
-              Tested in accordance with IS: 516 (Methods of Tests for Strength of Concrete) & IS: 456:2000.
+              Tested in accordance with IS: 516 (Methods of Tests for Strength of Concrete) &amp; IS: 456:2000.
             </div>
           </div>
 
           ${photosSectionsHtml}
 
           <div class="remarks-box">
-            <strong>Remarks / Curing & Fracture Observations:</strong><br/>
+            <strong>Remarks / Curing &amp; Fracture Observations:</strong><br/>
             ${test.remarks || ''}
           </div>
 
@@ -2029,7 +1988,7 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
 
           <div class="footer">
-            <span>BILGI BUILDCON RMC • Concrete Compressive Strength Test Sheet</span>
+            <span>${COMPANY_PRINT_INFO.name} &bull; ${COMPANY_PRINT_INFO.address}</span>
             <span>IS: 516 / IS: 456:2000</span>
           </div>
 
@@ -2053,7 +2012,7 @@ export const AtSiteTestsPage: React.FC = () => {
               <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
                 BILGI BUILDCON RMC ({currentSiteKey})
               </span>
-              <span className="text-xs font-mono text-slate-400">IS: 516 & IS: 456:2000</span>
+              <span className="text-xs font-mono text-slate-400">IS: 516 &amp; IS: 456:2000</span>
             </div>
             <h2 className="text-xl font-black text-white mt-1 tracking-tight">
               Concrete Cube Compressive Strength Register
@@ -2959,7 +2918,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     Cube Testing Alert ({cubeAlerts.length} Due)
                   </h3>
                   <p className="text-[11px] text-slate-400 font-sans">
-                    All sites 7 / 14 / 28-day cast & billing schedule • 3 cubes per set (2-day alert window)
+                    All sites 7 / 14 / 28-day cast &amp; billing schedule • 3 cubes per set (2-day alert window)
                   </p>
                 </div>
               </div>
@@ -3043,7 +3002,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingTestId ? 'Edit Concrete Cube Test Sheet' : 'Concrete Cube Compressive Strength Test Sheet'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • Quality Control & Testing Laboratory (IS: 516 & IS: 456:2000)
+                    BILGI BUILDCON RMC • Quality Control &amp; Testing Laboratory (IS: 516 &amp; IS: 456:2000)
                   </p>
                 </div>
               </div>
@@ -3186,7 +3145,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="text-xs font-black uppercase text-amber-300">
-                      Cube Readings & Photographic Evidence ({formData.cubes.length} Cube{formData.cubes.length === 1 ? '' : 's'})
+                      Cube Readings &amp; Photographic Evidence ({formData.cubes.length} Cube{formData.cubes.length === 1 ? '' : 's'})
                     </span>
                     {averageStrengthMpa !== null && (
                       <span className="ml-3 text-[11px] text-emerald-400 font-bold">
@@ -3387,7 +3346,7 @@ export const AtSiteTestsPage: React.FC = () => {
               {/* Remarks */}
               <div>
                 <label className="block text-slate-300 font-bold mb-1">
-                  Remarks / Curing & Fracture Observations
+                  Remarks / Curing &amp; Fracture Observations
                 </label>
                 <input
                   type="text"
@@ -3466,7 +3425,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingAggId ? 'Edit Aggregate Sieve Analysis' : 'Coarse Aggregate Sieve Analysis Test'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
+                    BILGI BUILDCON RMC • IS: 2386 Part I &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
@@ -3628,7 +3587,7 @@ export const AtSiteTestsPage: React.FC = () => {
               ))}
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Observations & Test Verdict</label>
+                <label className="block text-slate-300 font-bold mb-1">Observations &amp; Test Verdict</label>
                 <input
                   type="text"
                   placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
@@ -3704,7 +3663,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingMsandId ? 'Edit M-Sand Sieve Analysis' : 'M-Sand / Fine Aggregate Sieve Analysis'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
+                    BILGI BUILDCON RMC • IS: 2386 Part I &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
@@ -3779,7 +3738,7 @@ export const AtSiteTestsPage: React.FC = () => {
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-black text-emerald-300 uppercase">
-                    Gradation Test & IS 383:2016 Zone Grading Limits
+                    Gradation Test &amp; IS 383:2016 Zone Grading Limits
                   </span>
                   {msandCalc.conforms !== null && (
                     <span
@@ -3865,7 +3824,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   <strong className="text-base text-white">{msandCalc.zone}</strong>
                 </div>
                 <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines ({'<'} 150 µm)</span>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines ({'<' } 150 µm)</span>
                   <strong className={`text-base ${msandCalc.siltPct !== null && msandCalc.siltPct > 15 ? 'text-rose-400' : 'text-amber-300'}`}>
                     {msandCalc.siltPct !== null ? `${msandCalc.siltPct}%` : '—'}
                   </strong>
@@ -3879,7 +3838,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Observations & Test Remarks</label>
+                <label className="block text-slate-300 font-bold mb-1">Observations &amp; Test Remarks</label>
                 <input
                   type="text"
                   placeholder="e.g. M-Sand sample conforms to Zone II grading limits per IS 383:2016"
@@ -3955,7 +3914,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     {editingAivId ? 'Edit Aggregate Impact Value (AIV) Test' : 'Aggregate Impact Value (AIV) Test'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    BILGI BUILDCON RMC • IS: 2386 Part IV & IS: 383:2016
+                    BILGI BUILDCON RMC • IS: 2386 Part IV &amp; IS: 383:2016
                   </p>
                 </div>
               </div>
@@ -4251,7 +4210,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Observations & Test Remarks</label>
+                <label className="block text-slate-300 font-bold mb-1">Observations &amp; Test Remarks</label>
                 <input
                   type="text"
                   placeholder="e.g. Mean AIV satisfies IS: 383:2016 Clause 5.4 limit"
