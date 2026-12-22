@@ -12,7 +12,9 @@ import {
   RotateCcw,
   ShieldCheck,
   Check,
-  Camera
+  Camera,
+  Layers,
+  ArrowLeft
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
@@ -26,15 +28,6 @@ export interface CubeReadingEntry {
   compStrengthMpa?: number;
   photoBefore?: string;
   photoAfter?: string;
-}
-
-export interface CoarseSieveData {
-  enabled: boolean;
-  sourceQuarry?: string;
-  condition?: string;
-  weights20: Record<string, string>;
-  weights10: Record<string, string>;
-  observations?: string;
 }
 
 export interface ConcreteSiteTest {
@@ -60,10 +53,23 @@ export interface ConcreteSiteTest {
   checkedBy?: string;
   approvedBy?: string;
   remarks?: string;
-  sieveAnalysis?: CoarseSieveData;
+}
+
+export interface AggregateSieveReport {
+  id: string;
+  testDate: string;
+  sourceQuarry: string;
+  condition: string;
+  weights20: Record<string, string>;
+  weights10: Record<string, string>;
+  observations: string;
+  testedBy: string;
+  checkedBy: string;
+  approvedBy: string;
 }
 
 const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
+const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 interface CubeTestAlertItem {
@@ -481,13 +487,27 @@ const computeAllSitesCubeSchedule = (): CubeScheduleRow[] => {
   return Array.from(grouped.values()).sort((a, b) => b.castDate.localeCompare(a.castDate));
 };
 
-const createEmptySieveData = (): CoarseSieveData => ({
-  enabled: false,
+const loadAggregateReports = (): AggregateSieveReport[] => {
+  try {
+    const raw = localStorage.getItem(AGGREGATE_SIEVE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+};
+
+const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
+  testDate: getTodayLocalIso(),
   sourceQuarry: '',
   condition: 'Oven Dried / Dry',
   weights20: {},
   weights10: {},
-  observations: ''
+  observations: '',
+  testedBy: 'Lab Technician / QC Officer',
+  checkedBy: 'Quality Control Engineer',
+  approvedBy: 'Resident Engineer / QA Head'
 });
 
 export const AtSiteTestsPage: React.FC = () => {
@@ -497,6 +517,209 @@ export const AtSiteTestsPage: React.FC = () => {
   const [activeSiteInfo, setActiveSiteInfo] = useState(getOngoingSiteDetails());
   const currentSiteKey = activeSiteInfo.siteName;
 
+  // Separate Page View Switcher: 'cube' vs 'aggregate'
+  const [activePage, setActivePage] = useState<'cube' | 'aggregate'>('cube');
+
+  // ==================== AGGREGATE SIEVE TEST PAGE STATE ====================
+  const [aggReports, setAggReports] = useState<AggregateSieveReport[]>(() => loadAggregateReports());
+  const [isAggModalOpen, setIsAggModalOpen] = useState(false);
+  const [editingAggId, setEditingAggId] = useState<string | null>(null);
+  const [aggForm, setAggForm] = useState<Omit<AggregateSieveReport, 'id'>>(() => createEmptyAggregateForm());
+
+  const aggSieve20 = useMemo(
+    () => computeSieveRows(COARSE_20MM_SIEVES, aggForm.weights20),
+    [aggForm.weights20]
+  );
+
+  const aggSieve10 = useMemo(
+    () => computeSieveRows(COARSE_10MM_SIEVES, aggForm.weights10),
+    [aggForm.weights10]
+  );
+
+  const saveAggReports = (updated: AggregateSieveReport[]) => {
+    setAggReports(updated);
+    try {
+      localStorage.setItem(AGGREGATE_SIEVE_STORAGE_KEY, JSON.stringify(updated));
+    } catch (e) {
+      console.error('Failed to save aggregate sieve reports', e);
+    }
+  };
+
+  const handleOpenAddAgg = () => {
+    if (!canCreate) return;
+    setEditingAggId(null);
+    setAggForm(createEmptyAggregateForm());
+    setIsAggModalOpen(true);
+  };
+
+  const handleOpenEditAgg = (report: AggregateSieveReport) => {
+    if (!canEditOrDelete) return;
+    setEditingAggId(report.id);
+    setAggForm({
+      testDate: report.testDate,
+      sourceQuarry: report.sourceQuarry || '',
+      condition: report.condition || 'Oven Dried / Dry',
+      weights20: { ...(report.weights20 || {}) },
+      weights10: { ...(report.weights10 || {}) },
+      observations: report.observations || '',
+      testedBy: report.testedBy || 'Lab Technician / QC Officer',
+      checkedBy: report.checkedBy || 'Quality Control Engineer',
+      approvedBy: report.approvedBy || 'Resident Engineer / QA Head'
+    });
+    setIsAggModalOpen(true);
+  };
+
+  const handleDeleteAgg = (id: string) => {
+    if (!canEditOrDelete) return;
+    if (!window.confirm('Delete this Aggregate Sieve Analysis report?')) return;
+    saveAggReports(aggReports.filter((r) => r.id !== id));
+  };
+
+  const handleSubmitAgg = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCreate || (editingAggId && !canEditOrDelete)) return;
+
+    const payload: AggregateSieveReport = {
+      id: editingAggId || `AGG-${Date.now()}`,
+      testDate: aggForm.testDate,
+      sourceQuarry: aggForm.sourceQuarry.trim(),
+      condition: aggForm.condition.trim() || 'Oven Dried / Dry',
+      weights20: { ...aggForm.weights20 },
+      weights10: { ...aggForm.weights10 },
+      observations: aggForm.observations.trim(),
+      testedBy: aggForm.testedBy.trim() || 'Lab Technician / QC Officer',
+      checkedBy: aggForm.checkedBy.trim() || 'Quality Control Engineer',
+      approvedBy: aggForm.approvedBy.trim() || 'Resident Engineer / QA Head'
+    };
+
+    if (editingAggId) {
+      saveAggReports(aggReports.map((r) => (r.id === editingAggId ? payload : r)));
+    } else {
+      saveAggReports([payload, ...aggReports]);
+    }
+    setIsAggModalOpen(false);
+  };
+
+  const handlePrintAggregateReport = (report: AggregateSieveReport) => {
+    const win = window.open('', '_blank');
+    if (!win) return;
+
+    const s20 = computeSieveRows(COARSE_20MM_SIEVES, report.weights20 || {});
+    const s10 = computeSieveRows(COARSE_10MM_SIEVES, report.weights10 || {});
+
+    const buildSieveTable = (title: string, calc: ReturnType<typeof computeSieveRows>) => `
+      <div class="section-title">${title}</div>
+      <table class="reading-table">
+        <thead>
+          <tr>
+            <th>IS Sieve Size</th>
+            <th>Retained Weight (g)</th>
+            <th>Cumulative Retained (g)</th>
+            <th>% Cum. Retained</th>
+            <th>% Passing</th>
+            <th>IS 383 Limit (%)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${calc.rows
+            .map(
+              (r) => `
+            <tr>
+              <td>${r.label}</td>
+              <td>${r.ret || ''}</td>
+              <td>${calc.totalWeight > 0 ? r.cumRetained : ''}</td>
+              <td>${calc.totalWeight > 0 ? `${r.pctCumRet}%` : ''}</td>
+              <td><strong>${calc.totalWeight > 0 ? `${r.pctPassing}%` : ''}</strong></td>
+              <td>${r.limitLabel}</td>
+            </tr>
+          `
+            )
+            .join('')}
+          <tr style="background:#f1f5f9;font-weight:800;">
+            <td>Total Sample Weight</td>
+            <td>${calc.totalWeight} g</td>
+            <td colspan="2" style="text-align:right;">Test Conformance:</td>
+            <td colspan="2">${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
+    win.document.write(`
+      <html>
+        <head>
+          <title>Aggregate Sieve Analysis Report - ${formatDateDDMMYYYY(report.testDate)}</title>
+          <style>
+            @page { size: A4; margin: 12mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; font-size: 11px; line-height: 1.4; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+            .header h1 { margin: 0; font-size: 18px; font-weight: 900; letter-spacing: 0.4px; }
+            .header p { margin: 2px 0 0 0; font-size: 10px; color: #334155; }
+            .meta-right { text-align: right; font-size: 10px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+            th, td { border: 1px solid #334155; padding: 6px 8px; text-align: left; font-size: 10px; }
+            th { background: #0f172a; color: #ffffff; font-size: 9px; text-transform: uppercase; text-align: center; }
+            .section-title { font-size: 11px; font-weight: 800; margin: 14px 0 6px 0; text-transform: uppercase; border-left: 3px solid #0f172a; padding-left: 6px; }
+            .info-grid td.label { font-weight: 700; background: #f1f5f9; width: 22%; }
+            .reading-table td { text-align: center; font-weight: 600; }
+            .remarks-box { border: 1px solid #334155; padding: 8px; min-height: 55px; margin-bottom: 36px; font-size: 10px; }
+            .signatures { display: flex; justify-content: space-between; text-align: center; margin-top: 24px; font-size: 10px; }
+            .sig-col { width: 30%; border-top: 1px solid #334155; padding-top: 5px; }
+            .footer { margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>BILGI BUILDCON RMC</h1>
+              <p>Quality Control & Testing Laboratory • Sieve Analysis of Coarse Aggregates (IS: 2386 Part I & IS: 383:2016)</p>
+            </div>
+            <div class="meta-right">
+              <div><strong>Date:</strong> ${formatDateDDMMYYYY(report.testDate)}</div>
+            </div>
+          </div>
+
+          <table class="info-grid">
+            <tr>
+              <td class="label">Sample Tested</td>
+              <td style="width:28%;">20 mm & 10 mm Coarse Aggregates</td>
+              <td class="label">Source / Quarry</td>
+              <td style="width:28%;">${report.sourceQuarry || ''}</td>
+            </tr>
+            <tr>
+              <td class="label">Condition</td>
+              <td colspan="3">${report.condition || 'Oven Dried / Dry'}</td>
+            </tr>
+          </table>
+
+          ${buildSieveTable('1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate', s20)}
+          ${buildSieveTable('2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate', s10)}
+
+          <div class="remarks-box">
+            <strong>Observations & Test Verdict:</strong><br/>
+            ${report.observations || ''}
+          </div>
+
+          <div class="signatures">
+            <div class="sig-col"><strong>Tested By</strong><br/>${report.testedBy || 'Lab Technician / QC Officer'}</div>
+            <div class="sig-col"><strong>Checked By</strong><br/>${report.checkedBy || 'Quality Control Engineer'}</div>
+            <div class="sig-col"><strong>Approved By</strong><br/>${report.approvedBy || 'Resident Engineer / QA Head'}</div>
+          </div>
+
+          <div class="footer">
+            <span>BILGI BUILDCON RMC • Aggregate Sieve Analysis Report</span>
+            <span>IS 383:2016 / IS 2386 Part I • Page 1 of 1</span>
+          </div>
+
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
+  // ==================== CUBE COMPRESSIVE STRENGTH STATE ====================
   const loadSiteTests = (siteKey: string): ConcreteSiteTest[] => {
     try {
       const saved = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
@@ -548,8 +771,7 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: 'Lab Technician / QC Officer',
       checkedBy: 'Quality Control Engineer',
       approvedBy: 'Quality Head / Client Rep.',
-      remarks: '',
-      sieveAnalysis: createEmptySieveData()
+      remarks: ''
     };
   };
 
@@ -583,16 +805,6 @@ export const AtSiteTestsPage: React.FC = () => {
     const avg = valid.reduce((sum, v) => sum + v, 0) / valid.length;
     return Number(avg.toFixed(2));
   }, [formData.cubes]);
-
-  const modalSieve20 = useMemo(
-    () => computeSieveRows(COARSE_20MM_SIEVES, formData.sieveAnalysis?.weights20 || {}),
-    [formData.sieveAnalysis?.weights20]
-  );
-
-  const modalSieve10 = useMemo(
-    () => computeSieveRows(COARSE_10MM_SIEVES, formData.sieveAnalysis?.weights10 || {}),
-    [formData.sieveAnalysis?.weights10]
-  );
 
   useEffect(() => {
     void cloudStorage.pullFromCloud();
@@ -768,17 +980,7 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: item.testedBy || 'Lab Technician / QC Officer',
       checkedBy: item.checkedBy || 'Quality Control Engineer',
       approvedBy: item.approvedBy || 'Quality Head / Client Rep.',
-      remarks: item.remarks || '',
-      sieveAnalysis: item.sieveAnalysis
-        ? {
-            enabled: Boolean(item.sieveAnalysis.enabled),
-            sourceQuarry: item.sieveAnalysis.sourceQuarry || '',
-            condition: item.sieveAnalysis.condition || 'Oven Dried / Dry',
-            weights20: { ...(item.sieveAnalysis.weights20 || {}) },
-            weights10: { ...(item.sieveAnalysis.weights10 || {}) },
-            observations: item.sieveAnalysis.observations || ''
-          }
-        : createEmptySieveData()
+      remarks: item.remarks || ''
     });
     setIsModalOpen(true);
   };
@@ -843,8 +1045,7 @@ export const AtSiteTestsPage: React.FC = () => {
       testedBy: formData.testedBy.trim() || 'Lab Technician / QC Officer',
       checkedBy: formData.checkedBy.trim() || 'Quality Control Engineer',
       approvedBy: formData.approvedBy.trim() || 'Quality Head / Client Rep.',
-      remarks: formData.remarks.trim(),
-      sieveAnalysis: formData.sieveAnalysis?.enabled ? formData.sieveAnalysis : undefined
+      remarks: formData.remarks.trim()
     };
 
     if (editingTestId) {
@@ -937,98 +1138,6 @@ export const AtSiteTestsPage: React.FC = () => {
         `
       )
       .join('');
-
-    let sievePageHtml = '';
-    if (test.sieveAnalysis?.enabled) {
-      const s20 = computeSieveRows(COARSE_20MM_SIEVES, test.sieveAnalysis.weights20 || {});
-      const s10 = computeSieveRows(COARSE_10MM_SIEVES, test.sieveAnalysis.weights10 || {});
-
-      const buildSieveTable = (title: string, calc: ReturnType<typeof computeSieveRows>) => `
-        <div class="section-title">${title}</div>
-        <table class="reading-table">
-          <thead>
-            <tr>
-              <th>IS Sieve Size</th>
-              <th>Retained Weight (g)</th>
-              <th>Cumulative Retained (g)</th>
-              <th>% Cum. Retained</th>
-              <th>% Passing</th>
-              <th>IS 383 Limit (%)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${calc.rows
-              .map(
-                (r) => `
-              <tr>
-                <td>${r.label}</td>
-                <td>${r.ret || ''}</td>
-                <td>${calc.totalWeight > 0 ? r.cumRetained : ''}</td>
-                <td>${calc.totalWeight > 0 ? `${r.pctCumRet}%` : ''}</td>
-                <td><strong>${calc.totalWeight > 0 ? `${r.pctPassing}%` : ''}</strong></td>
-                <td>${r.limitLabel}</td>
-              </tr>
-            `
-              )
-              .join('')}
-            <tr style="background:#f1f5f9;font-weight:800;">
-              <td>Total Sample Weight</td>
-              <td>${calc.totalWeight} g</td>
-              <td colspan="2" style="text-align:right;">Test Conformance:</td>
-              <td colspan="2">${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</td>
-            </tr>
-          </tbody>
-        </table>
-      `;
-
-      sievePageHtml = `
-        <div style="page-break-before: always;">
-          <div class="header">
-            <div>
-              <h1>BILGI BUILDCON RMC</h1>
-              <p>Quality Control & Testing Laboratory • Sieve Analysis of Coarse Aggregates (IS: 2386 Part I & IS: 383:2016)</p>
-            </div>
-            <div class="meta-right">
-              <div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>
-            </div>
-          </div>
-
-          <table class="info-grid">
-            <tr>
-              <td class="label">Project</td>
-              <td style="width:30%;">${test.siteKey || ''}</td>
-              <td class="label">Source / Quarry</td>
-              <td style="width:30%;">${test.sieveAnalysis.sourceQuarry || ''}</td>
-            </tr>
-            <tr>
-              <td class="label">Sample Tested</td>
-              <td>20 mm & 10 mm Coarse Aggregates</td>
-              <td class="label">Condition</td>
-              <td>${test.sieveAnalysis.condition || 'Oven Dried / Dry'}</td>
-            </tr>
-          </table>
-
-          ${buildSieveTable('1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate', s20)}
-          ${buildSieveTable('2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate', s10)}
-
-          <div class="remarks-box">
-            <strong>Observations & Test Verdict:</strong><br/>
-            ${test.sieveAnalysis.observations || test.remarks || ''}
-          </div>
-
-          <div class="signatures">
-            <div class="sig-col"><strong>Tested By</strong><br/>${test.testedBy || 'Lab Technician / QC Officer'}</div>
-            <div class="sig-col"><strong>Checked By</strong><br/>${test.checkedBy || 'Quality Control Engineer'}</div>
-            <div class="sig-col"><strong>Approved By</strong><br/>${test.approvedBy || 'Resident Engineer / QA Head'}</div>
-          </div>
-
-          <div class="footer">
-            <span>BILGI BUILDCON RMC • Aggregate Sieve Analysis Report</span>
-            <span>IS 383:2016 / IS 2386 Part I</span>
-          </div>
-        </div>
-      `;
-    }
 
     win.document.write(`
       <html>
@@ -1142,8 +1251,6 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS: 516 / IS: 456:2000</span>
           </div>
 
-          ${sievePageHtml}
-
           <script>window.print();</script>
         </body>
       </html>
@@ -1151,6 +1258,366 @@ export const AtSiteTestsPage: React.FC = () => {
     win.document.close();
   };
 
+  // ==================== SEPARATE AGGREGATE SIEVE TEST PAGE ====================
+  if (activePage === 'aggregate') {
+    return (
+      <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
+        {/* Aggregate Page Header */}
+        <div className="bg-[#0b1322] border border-[#1b273d] p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl no-print">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+              <Layers className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
+                  BILGI BUILDCON RMC • QC LAB
+                </span>
+                <span className="text-xs font-mono text-slate-400">IS: 2386 Part I & IS: 383:2016</span>
+              </div>
+              <h2 className="text-xl font-black text-white mt-1 tracking-tight">
+                Coarse Aggregate Sieve Analysis Register (20 mm & 10 mm)
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setActivePage('cube')}
+              className="px-4 py-2.5 bg-[#121d2f] hover:bg-[#1a2847] border border-[#1b273d] text-slate-200 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-cyan-400" />
+              <span>Back to Cube Tests</span>
+            </button>
+
+            {canCreate && (
+              <button
+                type="button"
+                onClick={handleOpenAddAgg}
+                className="px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-cyan-600/30 transition cursor-pointer active:scale-95"
+              >
+                <Plus className="w-4 h-4 stroke-[3]" />
+                <span>+ New Aggregate Sieve Test</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Saved Aggregate Sieve Analysis Table */}
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-2xl w-full font-mono">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-[#1b273d] text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#070d1a]">
+                  <th className="py-4 px-5">Test Date</th>
+                  <th className="py-4 px-5">Source / Quarry</th>
+                  <th className="py-4 px-5">Condition</th>
+                  <th className="py-4 px-5">20 mm Status</th>
+                  <th className="py-4 px-5">10 mm Status</th>
+                  <th className="py-4 px-5">Observations</th>
+                  <th className="py-4 px-5 text-right no-print">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#121c2d] text-slate-200">
+                {aggReports.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-16 text-center text-slate-500 font-sans">
+                      {"No Aggregate Sieve Analysis reports saved yet. Click '+ New Aggregate Sieve Test' to add."}
+                    </td>
+                  </tr>
+                ) : (
+                  aggReports.map((rep) => {
+                    const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
+                    const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
+                    return (
+                      <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
+                          {formatDateDDMMYYYY(rep.testDate)}
+                        </td>
+                        <td className="py-4 px-5 font-sans font-bold text-cyan-300">
+                          {rep.sourceQuarry || '—'}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300">
+                          {rep.condition || 'Oven Dried / Dry'}
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {s20.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : s20.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming ({s20.totalWeight} g)
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 px-5 whitespace-nowrap">
+                          {s10.conforms === null ? (
+                            <span className="text-slate-500">—</span>
+                          ) : s10.conforms ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                              Conforming ({s10.totalWeight} g)
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                              Non-Conforming
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 px-5 font-sans text-slate-300 max-w-xs truncate">
+                          {rep.observations || '—'}
+                        </td>
+                        <td className="py-4 px-5 text-right no-print">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintAggregateReport(rep)}
+                              title="Print Aggregate Sieve Report PDF"
+                              className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                            {canEditOrDelete && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditAgg(rep)}
+                                  title="Edit Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-blue-600/20 text-blue-400 transition cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAgg(rep.id)}
+                                  title="Delete Report"
+                                  className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Aggregate Sieve Analysis Modal (No Site Field) */}
+        {isAggModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
+            <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
+              <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                    <Layers className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-white uppercase tracking-wider font-sans">
+                      {editingAggId ? 'Edit Aggregate Sieve Analysis' : 'Coarse Aggregate Sieve Analysis Test'}
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      BILGI BUILDCON RMC • IS: 2386 Part I & IS: 383:2016
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAggModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-white rounded-lg bg-[#121c2d] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitAgg} className="space-y-4 pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={aggForm.testDate}
+                      onChange={(e) => setAggForm({ ...aggForm, testDate: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. M B Bilgi Crusher"
+                      value={aggForm.sourceQuarry}
+                      onChange={(e) => setAggForm({ ...aggForm, sourceQuarry: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Condition</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Oven Dried / Dry"
+                      value={aggForm.condition}
+                      onChange={(e) => setAggForm({ ...aggForm, condition: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-cyan-500 font-sans"
+                    />
+                  </div>
+                </div>
+
+                {[
+                  {
+                    title: '1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate',
+                    field: 'weights20' as const,
+                    calc: aggSieve20
+                  },
+                  {
+                    title: '2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate',
+                    field: 'weights10' as const,
+                    calc: aggSieve10
+                  }
+                ].map((grp) => (
+                  <div key={grp.field} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
+                      {grp.calc.conforms !== null && (
+                        <span
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                            grp.calc.conforms
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {grp.calc.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
+                      <table className="w-full text-left text-[11px] border-collapse">
+                        <thead>
+                          <tr className="bg-[#070d1a] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
+                            <th className="py-2.5 px-3">IS Sieve Size</th>
+                            <th className="py-2.5 px-3">Retained Wt. (g)</th>
+                            <th className="py-2.5 px-3">Cum. Retained (g)</th>
+                            <th className="py-2.5 px-3">% Cum. Retained</th>
+                            <th className="py-2.5 px-3">% Passing</th>
+                            <th className="py-2.5 px-3">IS 383 Limit (%)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#121c2d]">
+                          {grp.calc.rows.map((r) => (
+                            <tr key={r.key}>
+                              <td className="py-2 px-3 font-bold text-white">{r.label}</td>
+                              <td className="py-2 px-3">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0"
+                                  value={aggForm[grp.field][r.key] || ''}
+                                  onChange={(e) =>
+                                    setAggForm((prev) => ({
+                                      ...prev,
+                                      [grp.field]: {
+                                        ...prev[grp.field],
+                                        [r.key]: e.target.value
+                                      }
+                                    }))
+                                  }
+                                  className="w-24 px-2.5 py-1 bg-[#070d1a] border border-cyan-500/40 rounded text-amber-300 font-bold outline-none"
+                                />
+                              </td>
+                              <td className="py-2 px-3 text-slate-300">{r.cumRetained}</td>
+                              <td className="py-2 px-3 text-slate-300">{r.pctCumRet}%</td>
+                              <td className="py-2 px-3 font-black text-cyan-300">{r.pctPassing}%</td>
+                              <td className="py-2 px-3 text-slate-400">{r.limitLabel}</td>
+                            </tr>
+                          ))}
+                          <tr className="bg-[#070d1a] font-bold">
+                            <td className="py-2.5 px-3 text-white">Total Sample Weight</td>
+                            <td className="py-2.5 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
+                            <td colSpan={4} />
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Observations & Test Verdict</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
+                    value={aggForm.observations}
+                    onChange={(e) => setAggForm({ ...aggForm, observations: e.target.value })}
+                    className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Tested By</label>
+                    <input
+                      type="text"
+                      value={aggForm.testedBy}
+                      onChange={(e) => setAggForm({ ...aggForm, testedBy: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Checked By</label>
+                    <input
+                      type="text"
+                      value={aggForm.checkedBy}
+                      onChange={(e) => setAggForm({ ...aggForm, checkedBy: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Approved By</label>
+                    <input
+                      type="text"
+                      value={aggForm.approvedBy}
+                      onChange={(e) => setAggForm({ ...aggForm, approvedBy: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#1e2d46]">
+                  <button
+                    type="button"
+                    onClick={() => setIsAggModalOpen(false)}
+                    className="px-5 py-2.5 bg-[#070d1a] hover:bg-[#121c2d] text-slate-300 font-bold rounded-xl cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  {canCreate && (
+                    <button
+                      type="submit"
+                      className="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition cursor-pointer"
+                    >
+                      {editingAggId ? 'Update Aggregate Report' : 'Save Aggregate Report'}
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==================== CONCRETE CUBE COMPRESSIVE STRENGTH PAGE ====================
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
       {/* Top Banner Header */}
@@ -1173,6 +1640,15 @@ export const AtSiteTestsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setActivePage('aggregate')}
+            className="px-4 py-2.5 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
+          >
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <span>Aggregate Sieve Test</span>
+          </button>
+
           {cubeAlerts.length > 0 && (
             <button
               type="button"
@@ -1440,11 +1916,6 @@ export const AtSiteTestsPage: React.FC = () => {
                         <span className="text-[10px] text-slate-400 block">
                           {cubeList.map((c) => c.cubeMark).join(', ')}
                         </span>
-                        {test.sieveAnalysis?.enabled && (
-                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 text-[9px] font-bold">
-                            + Sieve Sheet
-                          </span>
-                        )}
                       </td>
 
                       <td className="py-4 px-5 font-sans">
@@ -1897,166 +2368,6 @@ export const AtSiteTestsPage: React.FC = () => {
               {/* Calculation Formula Info */}
               <div className="bg-[#070d1a] border border-[#1b273d] rounded-xl p-3 text-[10px] text-slate-400">
                 <strong className="text-slate-200">Formula (IS: 516):</strong> Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²
-              </div>
-
-              {/* Optional Coarse Aggregate Sieve Analysis (20 mm & 10 mm — IS: 2386 Part I / IS: 383:2016) */}
-              <div className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-4 space-y-4">
-                <label className="flex items-center justify-between cursor-pointer">
-                  <div className="flex items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(formData.sieveAnalysis?.enabled)}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          sieveAnalysis: { ...prev.sieveAnalysis, enabled: e.target.checked }
-                        }))
-                      }
-                      className="w-4 h-4 accent-cyan-500 cursor-pointer"
-                    />
-                    <span className="text-xs font-black uppercase text-cyan-300">
-                      Attach Coarse Aggregate Sieve Analysis (20 mm & 10 mm — IS: 383:2016)
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-400">Prints as Page 2</span>
-                </label>
-
-                {formData.sieveAnalysis?.enabled && (
-                  <div className="space-y-4 pt-2 border-t border-[#1b273d]">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-slate-300 font-bold mb-1">Source / Quarry</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. M B Bilgi Crusher"
-                          value={formData.sieveAnalysis.sourceQuarry || ''}
-                          onChange={(e) =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              sieveAnalysis: { ...prev.sieveAnalysis, sourceQuarry: e.target.value }
-                            }))
-                          }
-                          className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-slate-300 font-bold mb-1">Sample Condition</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Oven Dried / Dry"
-                          value={formData.sieveAnalysis.condition || ''}
-                          onChange={(e) =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              sieveAnalysis: { ...prev.sieveAnalysis, condition: e.target.value }
-                            }))
-                          }
-                          className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                        />
-                      </div>
-                    </div>
-
-                    {[
-                      {
-                        title: '1. 20 mm Nominal Size Coarse Aggregate',
-                        field: 'weights20' as const,
-                        calc: modalSieve20
-                      },
-                      {
-                        title: '2. 10 mm Nominal Size Coarse Aggregate',
-                        field: 'weights10' as const,
-                        calc: modalSieve10
-                      }
-                    ].map((grp) => (
-                      <div key={grp.field} className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
-                          {grp.calc.conforms !== null && (
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                grp.calc.conforms
-                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                  : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                              }`}
-                            >
-                              {grp.calc.conforms ? 'Conforming' : 'Non-Conforming'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
-                          <table className="w-full text-left text-[11px] border-collapse">
-                            <thead>
-                              <tr className="bg-[#0b1322] text-[10px] text-slate-400 uppercase border-b border-[#1b273d]">
-                                <th className="py-2 px-3">IS Sieve</th>
-                                <th className="py-2 px-3">Ret. Wt (g)</th>
-                                <th className="py-2 px-3">Cum. Ret (g)</th>
-                                <th className="py-2 px-3">% Cum.</th>
-                                <th className="py-2 px-3">% Pass</th>
-                                <th className="py-2 px-3">IS 383 Limit</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#121c2d]">
-                              {grp.calc.rows.map((r) => (
-                                <tr key={r.key}>
-                                  <td className="py-1.5 px-3 font-bold text-white">{r.label}</td>
-                                  <td className="py-1.5 px-3">
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      min="0"
-                                      placeholder="0"
-                                      value={formData.sieveAnalysis[grp.field][r.key] || ''}
-                                      onChange={(e) =>
-                                        setFormData((prev) => ({
-                                          ...prev,
-                                          sieveAnalysis: {
-                                            ...prev.sieveAnalysis,
-                                            [grp.field]: {
-                                              ...prev.sieveAnalysis[grp.field],
-                                              [r.key]: e.target.value
-                                            }
-                                          }
-                                        }))
-                                      }
-                                      className="w-20 px-2 py-1 bg-[#0b1322] border border-cyan-500/40 rounded text-amber-300 font-bold outline-none"
-                                    />
-                                  </td>
-                                  <td className="py-1.5 px-3 text-slate-300">{r.cumRetained}</td>
-                                  <td className="py-1.5 px-3 text-slate-300">{r.pctCumRet}%</td>
-                                  <td className="py-1.5 px-3 font-bold text-cyan-300">{r.pctPassing}%</td>
-                                  <td className="py-1.5 px-3 text-slate-400">{r.limitLabel}</td>
-                                </tr>
-                              ))}
-                              <tr className="bg-[#0b1322] font-bold">
-                                <td className="py-2 px-3 text-white">Total</td>
-                                <td className="py-2 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
-                                <td colSpan={4} />
-                              </tr>
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    ))}
-
-                    <div>
-                      <label className="block text-slate-300 font-bold mb-1">
-                        Sieve Analysis Observations & Verdict
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Both 20 mm and 10 mm aggregates conform to IS 383:2016 grading limits"
-                        value={formData.sieveAnalysis.observations || ''}
-                        onChange={(e) =>
-                          setFormData((prev) => ({
-                            ...prev,
-                            sieveAnalysis: { ...prev.sieveAnalysis, observations: e.target.value }
-                          }))
-                        }
-                        className="w-full px-3 py-2 bg-[#0b1322] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Remarks */}
