@@ -112,6 +112,9 @@ const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
 const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
+const MODAL_SCROLL_CLASS =
+  'space-y-4 px-6 pb-6 pt-4 overflow-y-auto flex-1 min-h-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-track]:my-3 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400/50 hover:[&::-webkit-scrollbar-thumb]:bg-slate-400/80';
+
 interface CubeTestAlertItem {
   alertKey: string;
   siteName: string;
@@ -1313,7 +1316,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </tr>
               <tr>
                 <td class="center">4</td>
-                <td>Weight of fraction passing 2.36 mm IS sieve after 15 blows (B) in g</td>
+                <td>Fraction passing 2.36 mm IS sieve after 15 blows (B) in g</td>
                 <td class="center">${valOrBlank(rep.trials[0].b)}</td>
                 <td class="center">${valOrBlank(rep.trials[1].b)}</td>
                 <td class="center">${valOrBlank(rep.trials[2].b)}</td>
@@ -2758,9 +2761,9 @@ export const AtSiteTestsPage: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#0b1322] border border-amber-500/40 rounded-3xl w-full max-w-2xl p-6 shadow-2xl relative max-h-[90vh] flex flex-col font-mono"
+            className="bg-[#0b1322] border border-amber-500/40 rounded-3xl w-full max-w-2xl shadow-2xl relative max-h-[90vh] overflow-hidden flex flex-col font-mono"
           >
-            <div className="flex items-center justify-between pb-4 border-b border-[#1e2d46]">
+            <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-[#1e2d46] shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
                   <AlertTriangle className="w-5 h-5" />
@@ -2784,7 +2787,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="space-y-2.5 py-4 overflow-y-auto">
+            <div className="space-y-2.5 px-6 py-4 overflow-y-auto flex-1 min-h-0">
               {cubeAlerts.map((alert) => (
                 <div
                   key={alert.alertKey}
@@ -2827,7 +2830,7 @@ export const AtSiteTestsPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="pt-3 border-t border-[#1e2d46] flex justify-end">
+            <div className="px-6 py-3 border-t border-[#1e2d46] flex justify-end shrink-0">
               <button
                 type="button"
                 onClick={() => setIsAlertPopupOpen(false)}
@@ -2843,8 +2846,8 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* Modal: Multi-Cube IS: 516 Concrete Cube Compressive Strength Test Sheet */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl shadow-2xl relative max-h-[92vh] overflow-hidden flex flex-col font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between px-6 pt-6 pb-4 border-b border-[#1e2d46] gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
                   <FlaskConical className="w-5 h-5" />
@@ -2902,7 +2905,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+            <form onSubmit={handleSubmit} className={MODAL_SCROLL_CLASS}>
               {/* Client / Project (Only Currently Present Ongoing Sites) */}
               <div>
                 <label className="block text-slate-300 font-bold mb-1">
@@ -3210,8 +3213,8 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* Modal: Coarse Aggregate Sieve Analysis (Same Page — No Site Field) */}
       {isAggModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl shadow-2xl relative max-h-[92vh] overflow-hidden flex flex-col font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between px-6 pt-6 pb-4 border-b border-[#1e2d46] gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
                   <Layers className="w-5 h-5" />
@@ -3269,7 +3272,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
             </div>
 
-            <form onSubmit={handleSubmitAgg} className="space-y-4 pt-4">
+            <form onSubmit={handleSubmitAgg} className={MODAL_SCROLL_CLASS}>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
@@ -3448,8 +3451,8 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* Modal: M-Sand Sieve Analysis (Same Page — No Site Field) */}
       {isMsandModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl shadow-2xl relative max-h-[92vh] overflow-hidden flex flex-col font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between px-6 pt-6 pb-4 border-b border-[#1e2d46] gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
                   <Filter className="w-5 h-5" />
@@ -3507,7 +3510,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
             </div>
 
-            <form onSubmit={handleSubmitMSand} className="space-y-4 pt-4">
+            <form onSubmit={handleSubmitMSand} className={MODAL_SCROLL_CLASS}>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
@@ -3699,8 +3702,8 @@ export const AtSiteTestsPage: React.FC = () => {
       {/* Modal: Aggregate Impact Value (AIV) Test (Same Page — No Site Field) */}
       {isAivModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto font-mono text-xs">
-            <div className="flex flex-wrap items-center justify-between pb-4 border-b border-[#1e2d46] gap-3">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl shadow-2xl relative max-h-[92vh] overflow-hidden flex flex-col font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between px-6 pt-6 pb-4 border-b border-[#1e2d46] gap-3 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
                   <Hammer className="w-5 h-5" />
@@ -3758,7 +3761,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </div>
             </div>
 
-            <form onSubmit={handleSubmitAiv} className="space-y-4 pt-4">
+            <form onSubmit={handleSubmitAiv} className={MODAL_SCROLL_CLASS}>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
