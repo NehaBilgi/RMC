@@ -71,6 +71,8 @@ export interface AggregateSieveReport {
   testDate: string;
   sourceQuarry: string;
   condition: string;
+  initialWeight20?: string;
+  initialWeight10?: string;
   weights20: Record<string, string>;
   weights10: Record<string, string>;
   observations: string;
@@ -83,6 +85,7 @@ export interface MSandSieveReport {
   id: string;
   testDate: string;
   sourceQuarry: string;
+  initialWeight?: string;
   weights: Record<string, string>;
   observations: string;
   testedBy: string;
@@ -302,19 +305,25 @@ const pct = (part: number, total: number): number => {
   return Number(((part / total) * 100).toFixed(2));
 };
 
-const computeSieveRows = (sieves: SieveDef[], weights: Record<string, string>) => {
-  const totalWeight = sieves.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+const computeSieveRows = (
+  sieves: SieveDef[],
+  weights: Record<string, string>,
+  initialWeightStr?: string
+) => {
+  const sievedTotal = sieves.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+  const initialWeight = toNum(initialWeightStr || '');
+  const denominator = initialWeight > 0 ? initialWeight : sievedTotal;
   let cumRetained = 0;
-  let allPass = totalWeight > 0;
+  let allPass = sievedTotal > 0;
 
   const rows = sieves.map((s) => {
     const ret = toNum(weights[s.key] || '');
     cumRetained += ret;
-    const pctCumRet = pct(cumRetained, totalWeight);
-    const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
+    const pctCumRet = pct(cumRetained, denominator);
+    const pctPassing = denominator > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
 
     let ok: boolean | null = null;
-    if (totalWeight > 0 && !s.isPan && s.min !== undefined && s.max !== undefined) {
+    if (sievedTotal > 0 && denominator > 0 && !s.isPan && s.min !== undefined && s.max !== undefined) {
       ok = pctPassing >= s.min && pctPassing <= s.max;
       if (!ok) allPass = false;
     }
@@ -322,32 +331,55 @@ const computeSieveRows = (sieves: SieveDef[], weights: Record<string, string>) =
     return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing, ok };
   });
 
+  const lossGrams =
+    initialWeight > 0 && sievedTotal > 0 ? Number((initialWeight - sievedTotal).toFixed(2)) : null;
+  const lossPct =
+    initialWeight > 0 && sievedTotal > 0
+      ? Number(((Math.abs(initialWeight - sievedTotal) / initialWeight) * 100).toFixed(2))
+      : null;
+  const lossOk = lossPct !== null ? lossPct <= 1 : null;
+
   return {
     rows,
-    totalWeight: Number(totalWeight.toFixed(2)),
-    conforms: totalWeight > 0 ? allPass : null
+    totalWeight: Number(sievedTotal.toFixed(2)),
+    initialWeight: Number(initialWeight.toFixed(2)),
+    lossGrams,
+    lossPct,
+    lossOk,
+    conforms: sievedTotal > 0 && denominator > 0 ? allPass : null
   };
 };
 
-const computeMSandSieve = (weights: Record<string, string>) => {
-  const totalWeight = MSAND_SIEVES.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+const computeMSandSieve = (weights: Record<string, string>, initialWeightStr?: string) => {
+  const sievedTotal = MSAND_SIEVES.reduce((sum, s) => sum + toNum(weights[s.key] || ''), 0);
+  const initialWeight = toNum(initialWeightStr || '');
+  const denominator = initialWeight > 0 ? initialWeight : sievedTotal;
   let cumRetained = 0;
   let sumPctCumRetForFM = 0;
 
   const rows = MSAND_SIEVES.map((s) => {
     const ret = toNum(weights[s.key] || '');
     cumRetained += ret;
-    const pctCumRet = pct(cumRetained, totalWeight);
-    const pctPassing = totalWeight > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
+    const pctCumRet = pct(cumRetained, denominator);
+    const pctPassing = denominator > 0 ? Number(Math.max(0, 100 - pctCumRet).toFixed(2)) : 0;
     if (!s.isPan) sumPctCumRetForFM += pctCumRet;
     return { ...s, ret, cumRetained: Number(cumRetained.toFixed(2)), pctCumRet, pctPassing };
   });
 
-  const fm = totalWeight > 0 ? Number((sumPctCumRetForFM / 100).toFixed(2)) : null;
-  const siltPct = totalWeight > 0 ? pct(toNum(weights['pan'] || ''), totalWeight) : null;
+  const fm = sievedTotal > 0 && denominator > 0 ? Number((sumPctCumRetForFM / 100).toFixed(2)) : null;
+  const siltPct =
+    sievedTotal > 0 && denominator > 0 ? pct(toNum(weights['pan'] || ''), denominator) : null;
+
+  const lossGrams =
+    initialWeight > 0 && sievedTotal > 0 ? Number((initialWeight - sievedTotal).toFixed(2)) : null;
+  const lossPct =
+    initialWeight > 0 && sievedTotal > 0
+      ? Number(((Math.abs(initialWeight - sievedTotal) / initialWeight) * 100).toFixed(2))
+      : null;
+  const lossOk = lossPct !== null ? lossPct <= 1 : null;
 
   let zone = '—';
-  if (totalWeight > 0) {
+  if (sievedTotal > 0 && denominator > 0) {
     const matchesZone = (zKey: 'zone1' | 'zone2' | 'zone3' | 'zone4') =>
       rows.every((r) => {
         if (r.isPan || !r[zKey]) return true;
@@ -362,11 +394,17 @@ const computeMSandSieve = (weights: Record<string, string>) => {
   }
 
   const conforms =
-    totalWeight > 0 ? zone !== 'Non-Conforming' && (siltPct === null || siltPct <= 15) : null;
+    sievedTotal > 0 && denominator > 0
+      ? zone !== 'Non-Conforming' && (siltPct === null || siltPct <= 15)
+      : null;
 
   return {
     rows,
-    totalWeight: Number(totalWeight.toFixed(2)),
+    totalWeight: Number(sievedTotal.toFixed(2)),
+    initialWeight: Number(initialWeight.toFixed(2)),
+    lossGrams,
+    lossPct,
+    lossOk,
     sumPctCumRetForFM: Number(sumPctCumRetForFM.toFixed(2)),
     fm,
     siltPct,
@@ -902,6 +940,8 @@ const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
   testDate: getTodayLocalIso(),
   sourceQuarry: '',
   condition: 'Oven Dried / Dry',
+  initialWeight20: '',
+  initialWeight10: '',
   weights20: {},
   weights10: {},
   observations: '',
@@ -913,6 +953,7 @@ const createEmptyAggregateForm = (): Omit<AggregateSieveReport, 'id'> => ({
 const createEmptyMSandForm = (): Omit<MSandSieveReport, 'id'> => ({
   testDate: getTodayLocalIso(),
   sourceQuarry: '',
+  initialWeight: '',
   weights: {},
   observations: '',
   testedBy: 'Lab Technician / QC Officer',
@@ -985,13 +1026,13 @@ export const AtSiteTestsPage: React.FC = () => {
   const [aggForm, setAggForm] = useState<Omit<AggregateSieveReport, 'id'>>(() => createEmptyAggregateForm());
 
   const aggSieve20 = useMemo(
-    () => computeSieveRows(COARSE_20MM_SIEVES, aggForm.weights20),
-    [aggForm.weights20]
+    () => computeSieveRows(COARSE_20MM_SIEVES, aggForm.weights20, aggForm.initialWeight20),
+    [aggForm.weights20, aggForm.initialWeight20]
   );
 
   const aggSieve10 = useMemo(
-    () => computeSieveRows(COARSE_10MM_SIEVES, aggForm.weights10),
-    [aggForm.weights10]
+    () => computeSieveRows(COARSE_10MM_SIEVES, aggForm.weights10, aggForm.initialWeight10),
+    [aggForm.weights10, aggForm.initialWeight10]
   );
 
   const saveAggReportsLocal = (updated: AggregateSieveReport[]) => {
@@ -1020,6 +1061,8 @@ export const AtSiteTestsPage: React.FC = () => {
       testDate: report.testDate,
       sourceQuarry: report.sourceQuarry || '',
       condition: report.condition || 'Oven Dried / Dry',
+      initialWeight20: report.initialWeight20 || '',
+      initialWeight10: report.initialWeight10 || '',
       weights20: { ...(report.weights20 || {}) },
       weights10: { ...(report.weights10 || {}) },
       observations: report.observations || '',
@@ -1058,6 +1101,8 @@ export const AtSiteTestsPage: React.FC = () => {
       testDate: aggForm.testDate,
       sourceQuarry: aggForm.sourceQuarry.trim(),
       condition: aggForm.condition.trim() || 'Oven Dried / Dry',
+      initialWeight20: (aggForm.initialWeight20 || '').trim(),
+      initialWeight10: (aggForm.initialWeight10 || '').trim(),
       weights20: { ...aggForm.weights20 },
       weights10: { ...aggForm.weights10 },
       observations: aggForm.observations.trim(),
@@ -1108,8 +1153,8 @@ export const AtSiteTestsPage: React.FC = () => {
     if (!win) return;
 
     const company = readCompanyPrintInfo();
-    const s20 = computeSieveRows(COARSE_20MM_SIEVES, report.weights20 || {});
-    const s10 = computeSieveRows(COARSE_10MM_SIEVES, report.weights10 || {});
+    const s20 = computeSieveRows(COARSE_20MM_SIEVES, report.weights20 || {}, report.initialWeight20);
+    const s10 = computeSieveRows(COARSE_10MM_SIEVES, report.weights10 || {}, report.initialWeight10);
 
     const buildSieveTable = (title: string, calc: ReturnType<typeof computeSieveRows>) => `
       <div class="section-title">${title}</div>
@@ -1140,9 +1185,9 @@ export const AtSiteTestsPage: React.FC = () => {
             )
             .join('')}
           <tr style="background:#f1f5f9;font-weight:800;">
-            <td>Total Sample Weight</td>
-            <td>${calc.totalWeight} g</td>
-            <td colspan="2" style="text-align:right;">Test Conformance:</td>
+            <td>Total Sieved Weight</td>
+            <td>${calc.totalWeight} g${calc.initialWeight > 0 ? ` / Initial: ${calc.initialWeight} g` : ''}</td>
+            <td colspan="2" style="text-align:right;">${calc.lossPct !== null ? `Sieving Loss: ${calc.lossPct}% (${calc.lossOk ? '≤1% OK' : '>1% Re-test'}) • ` : ''}Conformance:</td>
             <td colspan="2">${calc.conforms === null ? '—' : calc.conforms ? 'Conforming' : 'Non-Conforming'}</td>
           </tr>
         </tbody>
@@ -1248,7 +1293,10 @@ export const AtSiteTestsPage: React.FC = () => {
     createEmptyMSandForm()
   );
 
-  const msandCalc = useMemo(() => computeMSandSieve(msandForm.weights), [msandForm.weights]);
+  const msandCalc = useMemo(
+    () => computeMSandSieve(msandForm.weights, msandForm.initialWeight),
+    [msandForm.weights, msandForm.initialWeight]
+  );
 
   const saveMSandReportsLocal = (updated: MSandSieveReport[]) => {
     setMsandReports(updated);
@@ -1275,6 +1323,7 @@ export const AtSiteTestsPage: React.FC = () => {
     setMsandForm({
       testDate: rep.testDate,
       sourceQuarry: rep.sourceQuarry || '',
+      initialWeight: rep.initialWeight || '',
       weights: { ...(rep.weights || {}) },
       observations: rep.observations || '',
       testedBy: rep.testedBy || 'Lab Technician / QC Officer',
@@ -1311,6 +1360,7 @@ export const AtSiteTestsPage: React.FC = () => {
       id: editingMsandId || `MSAND-${Date.now()}`,
       testDate: msandForm.testDate,
       sourceQuarry: msandForm.sourceQuarry.trim(),
+      initialWeight: (msandForm.initialWeight || '').trim(),
       weights: { ...msandForm.weights },
       observations: msandForm.observations.trim(),
       testedBy: msandForm.testedBy.trim() || 'Lab Technician / QC Officer',
@@ -1358,7 +1408,7 @@ export const AtSiteTestsPage: React.FC = () => {
     if (!win) return;
 
     const company = readCompanyPrintInfo();
-    const calc = computeMSandSieve(rep.weights || {});
+    const calc = computeMSandSieve(rep.weights || {}, rep.initialWeight);
     const rowsHtml = calc.rows
       .map(
         (r) => `
@@ -1407,7 +1457,9 @@ export const AtSiteTestsPage: React.FC = () => {
             </tr>
             <tr>
               <td class="label">Total Sample Wt. (g)</td>
-              <td colspan="3"><strong>${calc.totalWeight} g</strong></td>
+              <td><strong>${calc.initialWeight > 0 ? `${calc.initialWeight} g` : `${calc.totalWeight} g`}</strong></td>
+              <td class="label">Sieved Wt. / Loss</td>
+              <td><strong>${calc.totalWeight} g</strong>${calc.lossPct !== null ? ` (Loss: ${calc.lossPct}% ${calc.lossOk ? '✓ ≤1%' : '⚠ >1%'})` : ''}</td>
             </tr>
           </table>
 
@@ -3016,8 +3068,8 @@ export const AtSiteTestsPage: React.FC = () => {
                   </tr>
                 ) : (
                   aggReports.map((rep) => {
-                    const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {});
-                    const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {});
+                    const s20 = computeSieveRows(COARSE_20MM_SIEVES, rep.weights20 || {}, rep.initialWeight20);
+                    const s10 = computeSieveRows(COARSE_10MM_SIEVES, rep.weights10 || {}, rep.initialWeight10);
                     return (
                       <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
                         <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
@@ -3124,7 +3176,7 @@ export const AtSiteTestsPage: React.FC = () => {
                   </tr>
                 ) : (
                   msandReports.map((rep) => {
-                    const calc = computeMSandSieve(rep.weights || {});
+                    const calc = computeMSandSieve(rep.weights || {}, rep.initialWeight);
                     return (
                       <tr key={rep.id} className="hover:bg-[#0e1728] transition-colors">
                         <td className="py-4 px-5 font-bold text-white whitespace-nowrap">
@@ -3134,7 +3186,7 @@ export const AtSiteTestsPage: React.FC = () => {
                           {rep.sourceQuarry || '—'}
                         </td>
                         <td className="py-4 px-5 text-slate-300 whitespace-nowrap">
-                          {calc.totalWeight} g
+                          {calc.initialWeight > 0 ? `${calc.initialWeight} g` : `${calc.totalWeight} g`}
                         </td>
                         <td className="py-4 px-5 font-bold text-cyan-300">
                           {calc.fm !== null ? calc.fm : '—'}
@@ -3992,28 +4044,51 @@ export const AtSiteTestsPage: React.FC = () => {
                 {
                   title: '1. Sieve Analysis of 20 mm Nominal Size Coarse Aggregate',
                   field: 'weights20' as const,
+                  initField: 'initialWeight20' as const,
+                  defaultPlaceholder: 'e.g. 5000',
                   calc: aggSieve20
                 },
                 {
                   title: '2. Sieve Analysis of 10 mm Nominal Size Coarse Aggregate',
                   field: 'weights10' as const,
+                  initField: 'initialWeight10' as const,
+                  defaultPlaceholder: 'e.g. 2000',
                   calc: aggSieve10
                 }
               ].map((grp) => (
                 <div key={grp.field} className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black text-amber-300 uppercase">{grp.title}</span>
-                    {grp.calc.conforms !== null && (
-                      <span
-                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                          grp.calc.conforms
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                            : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                        }`}
-                      >
-                        {grp.calc.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1.5 bg-[#070d1a] border border-cyan-500/40 px-2.5 py-1 rounded-lg">
+                        <span className="text-[10px] font-bold text-slate-300">Total Sample Wt. (g):</span>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder={grp.defaultPlaceholder}
+                          value={aggForm[grp.initField] || ''}
+                          onChange={(e) =>
+                            setAggForm((prev) => ({
+                              ...prev,
+                              [grp.initField]: e.target.value
+                            }))
+                          }
+                          className="w-20 bg-transparent text-amber-300 font-bold outline-none text-[11px]"
+                        />
+                      </div>
+                      {grp.calc.conforms !== null && (
+                        <span
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                            grp.calc.conforms
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {grp.calc.conforms ? 'Conforming (IS 383)' : 'Non-Conforming'}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="overflow-x-auto rounded-xl border border-[#1b273d]">
                     <table className="w-full text-left text-[11px] border-collapse">
@@ -4057,9 +4132,20 @@ export const AtSiteTestsPage: React.FC = () => {
                           </tr>
                         ))}
                         <tr className="bg-[#070d1a] font-bold">
-                          <td className="py-2.5 px-3 text-white">Total Sample Weight</td>
+                          <td className="py-2.5 px-3 text-white">Total Sieved Weight</td>
                           <td className="py-2.5 px-3 text-emerald-400">{grp.calc.totalWeight} g</td>
-                          <td colSpan={4} />
+                          <td colSpan={4} className="py-2.5 px-3 text-[10px] font-sans">
+                            {grp.calc.lossPct !== null ? (
+                              <span className={grp.calc.lossOk ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                Initial: {grp.calc.initialWeight} g • Loss: {grp.calc.lossGrams} g ({grp.calc.lossPct}%){' '}
+                                {grp.calc.lossOk ? '✓ Within IS 2386 limit (≤ 1%)' : '⚠ Exceeds 1% loss — check weighing'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-normal">
+                                Enter Total Sample Wt. (g) above to verify sieving loss ≤ 1% (IS 2386 Part I).
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       </tbody>
                     </table>
@@ -4193,7 +4279,7 @@ export const AtSiteTestsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmitMSand} className={MODAL_SCROLL_CLASS}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Test Date *</label>
                   <input
@@ -4212,6 +4298,18 @@ export const AtSiteTestsPage: React.FC = () => {
                     value={msandForm.sourceQuarry}
                     onChange={(e) => setMsandForm({ ...msandForm, sourceQuarry: e.target.value })}
                     className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none focus:border-emerald-500 font-sans"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Total Sample Weight (g)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="e.g. 1000"
+                    value={msandForm.initialWeight || ''}
+                    onChange={(e) => setMsandForm({ ...msandForm, initialWeight: e.target.value })}
+                    className="w-full px-3 py-2 bg-[#070d1a] border border-emerald-500/40 rounded-xl text-amber-300 font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
               </div>
@@ -4282,12 +4380,19 @@ export const AtSiteTestsPage: React.FC = () => {
                         </tr>
                       ))}
                       <tr className="bg-[#070d1a] font-bold">
-                        <td className="py-2.5 px-3 text-white">Total (Σ)</td>
+                        <td className="py-2.5 px-3 text-white">Total Sieved (Σ)</td>
                         <td className="py-2.5 px-3 text-emerald-400">{msandCalc.totalWeight} g</td>
                         <td className="py-2.5 px-3">—</td>
                         <td className="py-2.5 px-3 text-cyan-300">Σ = {msandCalc.sumPctCumRetForFM}</td>
                         <td colSpan={5} className="py-2.5 px-3 text-[10px] font-normal text-slate-400">
-                          *For crushed sand, up to 20% passing 150 µm is permissible per IS 383 Table 9.
+                          {msandCalc.lossPct !== null ? (
+                            <span className={msandCalc.lossOk ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                              Initial: {msandCalc.initialWeight} g • Loss: {msandCalc.lossGrams} g ({msandCalc.lossPct}%){' '}
+                              {msandCalc.lossOk ? '✓ ≤ 1% OK' : '⚠ > 1% Re-test'}
+                            </span>
+                          ) : (
+                            '*For crushed sand, up to 20% passing 150 µm is permissible per IS 383 Table 9.'
+                          )}
                         </td>
                       </tr>
                     </tbody>
@@ -4305,7 +4410,9 @@ export const AtSiteTestsPage: React.FC = () => {
                   <strong className="text-base text-white">{msandCalc.zone}</strong>
                 </div>
                 <div className="p-3 rounded-xl bg-[#070d1a] border border-[#1b273d]">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Pan / Micro-fines ({'<' } 150 µm)</span>
+                  <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                    Pan / Micro-fines (&lt; <span className="normal-case">150 µm</span>)
+                  </span>
                   <strong className={`text-base ${msandCalc.siltPct !== null && msandCalc.siltPct > 15 ? 'text-rose-400' : 'text-amber-300'}`}>
                     {msandCalc.siltPct !== null ? `${msandCalc.siltPct}%` : '—'}
                   </strong>
