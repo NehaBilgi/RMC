@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concrete360-static-v1';
+const CACHE_NAME = 'concrete360-static-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
@@ -22,7 +22,9 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const reqUrl = new URL(request.url);
+  if (request.method !== 'GET' || reqUrl.origin !== self.location.origin) return;
+  if (reqUrl.pathname === '/cube-video.html') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
