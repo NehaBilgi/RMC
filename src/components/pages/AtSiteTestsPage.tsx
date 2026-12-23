@@ -19,11 +19,13 @@ import {
   ChevronDown,
   ChevronUp,
   Video,
-  ExternalLink
+  ExternalLink,
+  FileDown
 } from 'lucide-react';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
+import { generateCubeTestPdfBlob } from '../../utils/cubeTestPdf';
 
 export interface CubeReadingEntry {
   id: string;
@@ -1917,6 +1919,7 @@ export const AtSiteTestsPage: React.FC = () => {
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
 
   const [uploadingCubeId, setUploadingCubeId] = useState<string | null>(null);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [previewVideo, setPreviewVideo] = useState<{ url: string; title: string } | null>(null);
 
   useEffect(() => {
@@ -2435,6 +2438,66 @@ export const AtSiteTestsPage: React.FC = () => {
     }
 
     setIsModalOpen(false);
+  };
+
+  const handleDownloadSingleTestPdf = async (test: ConcreteSiteTest) => {
+    setDownloadingPdfId(test.id);
+    try {
+      const company = readCompanyPrintInfo();
+      const cubeList = normalizeTestCubes(test);
+      const validStrengths = cubeList
+        .map((c) => c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn))
+        .filter((v): v is number => v !== null && v !== undefined);
+      const avgStrength =
+        validStrengths.length > 0
+          ? Number((validStrengths.reduce((s, v) => s + v, 0) / validStrengths.length).toFixed(2))
+          : null;
+
+      const blob = await generateCubeTestPdfBlob({
+        companyName: company.name,
+        companyAddress: company.address,
+        companyPhones: company.phones,
+        siteKey: test.siteKey || '',
+        structureElement: test.structureElement,
+        mixGrade: test.mixGrade,
+        cubeSizeArea: test.cubeSizeArea,
+        castingDate: test.castingDate,
+        testDate: test.testDate,
+        ageDays: test.ageDays,
+        cubes: cubeList.map((c) => ({
+          cubeMark: c.cubeMark,
+          cubeWeightKg: c.cubeWeightKg,
+          failureLoadKn: c.failureLoadKn,
+          compStrengthMpa: c.compStrengthMpa ?? (calcStrengthFromKn(c.failureLoadKn) ?? undefined),
+          photoBefore: c.photoBefore,
+          photoAfter: c.photoAfter,
+          videoUrl: c.videoUrl
+        })),
+        averageStrengthMpa: avgStrength,
+        remarks: test.remarks,
+        testedBy: test.testedBy,
+        checkedBy: test.checkedBy,
+        approvedBy: test.approvedBy
+      });
+
+      const safeSite = (test.siteKey || 'SITE').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeDate = formatDateDDMMYYYY(test.testDate || '').replace(/[^0-9-]/g, '') || 'Report';
+      const fileName = `${safeSite}_Cube_Test_${safeDate}.pdf`;
+
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch (err) {
+      console.error('Failed to build shareable PDF:', err);
+      window.alert('Could not generate the downloadable PDF. Please try Print -> Save as PDF instead.');
+    } finally {
+      setDownloadingPdfId(null);
+    }
   };
 
   const handlePrintSingleTest = (test: ConcreteSiteTest) => {
@@ -3026,8 +3089,18 @@ export const AtSiteTestsPage: React.FC = () => {
                         <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            disabled={downloadingPdfId === test.id}
+                            onClick={() => void handleDownloadSingleTestPdf(test)}
+                            title="Download Shareable PDF for WhatsApp (with Clickable Video Link & Photos)"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold transition cursor-pointer disabled:opacity-50"
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                            <span>{downloadingPdfId === test.id ? '...' : 'PDF'}</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handlePrintSingleTest(test)}
-                            title="Print Test Sheet PDF"
+                            title="Print Test Sheet"
                             className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
                           >
                             <Printer className="w-3.5 h-3.5" />
