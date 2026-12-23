@@ -579,9 +579,9 @@ const uploadCubeVideoToCloud = async (
 const buildPrintVideoLinkHtml = (
   cubeMark: string,
   rawUrl?: string,
-  siteKey?: string,
-  mixGrade?: string,
-  testDate?: string
+  _siteKey?: string,
+  _mixGrade?: string,
+  _testDate?: string
 ): string => {
   const url = String(rawUrl || '').trim();
   if (!url) return '';
@@ -590,21 +590,10 @@ const buildPrintVideoLinkHtml = (
     return `<div class="video-link-box"><strong>Testing Video (${escapeHtmlAttr(cubeMark)}):</strong> Saved locally only — re-upload or click Update Test Sheet to generate a shareable <code>https://</code> link for PDF &amp; browser playback.</div>`;
   }
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const isPublicOrigin =
-    /^https:\/\//i.test(origin) &&
-    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-
-  const playerUrl = isPublicOrigin
-    ? `${origin}/cube-video.html?title=${encodeURIComponent(`${cubeMark} Testing Video`)}&site=${encodeURIComponent(siteKey || '')}&grade=${encodeURIComponent(mixGrade || '')}&date=${encodeURIComponent(testDate || '')}&src=${encodeURIComponent(url)}`
-    : url;
-
-  const safePlayerHref = escapeHtmlAttr(playerUrl);
-  const safeDirectHref = escapeHtmlAttr(url);
-
+  const safeHref = escapeHtmlAttr(url);
   return `<div class="video-link-box">
-    <div><strong>Testing Video:</strong> <a href="${safePlayerHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; font-weight: 800;">&#9654; Watch Cube Testing Video Online (Chrome / Safari / Mobile)</a></div>
-    ${isPublicOrigin ? `<div style="margin-top: 3px; font-size: 8.5px; color: #475569;">Direct Link: <a href="${safeDirectHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline;">${safeDirectHref}</a></div>` : `<div style="margin-top: 2px;"><a href="${safeDirectHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline;">${safeDirectHref}</a></div>`}
+    <div><strong>Testing Video:</strong> <a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; font-weight: 800;">&#9654; Watch Cube Testing Video Online (Google / Apple / Mobile)</a></div>
+    <div style="margin-top: 3px; font-size: 8.5px; color: #475569;">Direct Link: <a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; word-break: break-all;">${safeHref}</a></div>
   </div>`;
 };
 
