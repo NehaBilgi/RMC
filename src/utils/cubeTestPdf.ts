@@ -310,3 +310,370 @@ export async function generateCubeTestPdfBlob(input: CubePdfInput): Promise<Blob
   const infoRowH = 20;
   const colWidthsInfo = [100, CONTENT_W / 2 - 100, 105, CONTENT_W / 2 - 105];
   const infoRows = [
+    ['Client / Project', input.siteKey || '-', 'Structure / Element', input.structureElement || '-'],
+    ['Grade (M)', input.mixGrade || '-', 'Cube Size / Area', input.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)']
+  ];
+  infoRows.forEach((row) => {
+    let x = MARGIN_X;
+    row.forEach((cell, idx) => {
+      const w = colWidthsInfo[idx];
+      const isLabel = idx === 0 || idx === 2;
+      drawRect(x, cursorTop, w, infoRowH, {
+        fill: isLabel ? '0.945 0.96 0.976' : '1 1 1',
+        stroke: '0.2 0.25 0.33',
+        lineWidth: 0.7
+      });
+      const clipped = wrapLines(cell, w - 10, 8.5, isLabel)[0] || '';
+      drawText(clipped, x + 5, cursorTop + 13, 8.5, { bold: isLabel });
+      x += w;
+    });
+    cursorTop += infoRowH;
+  });
+  cursorTop += 14;
+
+  // Section Title: Readings
+  drawRect(MARGIN_X, cursorTop, 3, 12, { fill: '0.06 0.09 0.16' });
+  drawText(
+    `COMPRESSIVE STRENGTH TEST READING - ${cubes.length > 1 ? `${cubes.length} CUBES` : 'SINGLE CUBE'} (IS: 516)`,
+    MARGIN_X + 8,
+    cursorTop + 9.5,
+    9.5,
+    { bold: true }
+  );
+  cursorTop += 18;
+
+  const rCols = [58, 44, 68, 68, 42, 62, 74, CONTENT_W - (58 + 44 + 68 + 68 + 42 + 62 + 74)];
+  const rHeaders = ['CUBE ID', 'GRADE', 'CASTING DATE', 'TEST DATE', 'AGE (D)', 'WT (KG)', 'LOAD (KN)', 'STRENGTH'];
+  let rx = MARGIN_X;
+  rHeaders.forEach((hdr, i) => {
+    drawRect(rx, cursorTop, rCols[i], 22, { fill: '0.06 0.09 0.16', stroke: '0.2 0.25 0.33', lineWidth: 0.7 });
+    drawText(hdr, rx + 2, cursorTop + 13.5, 7.2, { bold: true, color: '1 1 1', align: 'center', width: rCols[i] - 4 });
+    rx += rCols[i];
+  });
+  cursorTop += 22;
+
+  cubes.forEach((c, idx) => {
+    const strText =
+      c.compStrengthMpa !== undefined && c.compStrengthMpa !== null
+        ? `${c.compStrengthMpa} N/mm²`
+        : 'Pending';
+    const vals = [
+      c.cubeMark || `C-${idx + 1}`,
+      input.mixGrade || '-',
+      fmtDate(input.castingDate) || '-',
+      fmtDate(input.testDate) || '-',
+      String(input.ageDays ?? '-'),
+      c.cubeWeightKg !== undefined ? String(c.cubeWeightKg) : '-',
+      c.failureLoadKn !== undefined ? String(c.failureLoadKn) : '-',
+      strText
+    ];
+    let cx = MARGIN_X;
+    vals.forEach((v, i) => {
+      drawRect(cx, cursorTop, rCols[i], 20, { fill: '1 1 1', stroke: '0.2 0.25 0.33', lineWidth: 0.7 });
+      drawText(v, cx + 2, cursorTop + 13, 8.2, { bold: i === vals.length - 1, align: 'center', width: rCols[i] - 4 });
+      cx += rCols[i];
+    });
+    cursorTop += 20;
+  });
+
+  if (cubes.length > 1) {
+    const leftW = CONTENT_W - rCols[rCols.length - 1];
+    drawRect(MARGIN_X, cursorTop, leftW, 20, { fill: '0.945 0.96 0.976', stroke: '0.2 0.25 0.33', lineWidth: 0.7 });
+    drawText(`Average Compressive Strength (${cubes.length} Cubes):`, MARGIN_X + 6, cursorTop + 13, 8.5, {
+      bold: true,
+      align: 'right',
+      width: leftW - 12
+    });
+    drawRect(MARGIN_X + leftW, cursorTop, rCols[rCols.length - 1], 20, {
+      fill: '0.945 0.96 0.976',
+      stroke: '0.2 0.25 0.33',
+      lineWidth: 0.7
+    });
+    drawText(
+      input.averageStrengthMpa !== null && input.averageStrengthMpa !== undefined
+        ? `${input.averageStrengthMpa} N/mm²`
+        : 'Pending',
+      MARGIN_X + leftW + 2,
+      cursorTop + 13,
+      8.5,
+      { bold: true, align: 'center', width: rCols[rCols.length - 1] - 4 }
+    );
+    cursorTop += 20;
+  }
+  cursorTop += 12;
+
+  // Formula & Standard boxes
+  const noteW = (CONTENT_W - 10) / 2;
+  drawRect(MARGIN_X, cursorTop, noteW, 38, { fill: '0.972 0.98 0.988', stroke: '0.796 0.835 0.882', lineWidth: 0.7 });
+  drawText('Calculation Formula:', MARGIN_X + 8, cursorTop + 12, 8, { bold: true });
+  drawText('Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / 22,500 mm²', MARGIN_X + 8, cursorTop + 23, 7.6);
+
+  drawRect(MARGIN_X + noteW + 10, cursorTop, noteW, 38, { fill: '0.972 0.98 0.988', stroke: '0.796 0.835 0.882', lineWidth: 0.7 });
+  drawText('Reference Standard:', MARGIN_X + noteW + 18, cursorTop + 12, 8, { bold: true });
+  drawText('Tested in accordance with IS: 516 (Methods of Tests for Strength of', MARGIN_X + noteW + 18, cursorTop + 23, 7.6);
+  drawText('Concrete) & IS: 456:2000.', MARGIN_X + noteW + 18, cursorTop + 32, 7.6);
+  cursorTop += 50;
+
+  // Per-Cube Photos + Native PDF Clickable Video Link
+  cubes.forEach((c, idx) => {
+    const rawUrl = String(c.videoUrl || '').trim();
+    const isHttpVideo = /^https?:\/\//i.test(rawUrl);
+    const wrappedUriLines = isHttpVideo ? wrapLines(rawUrl, CONTENT_W - 16, 7.5, false, true) : [];
+    const videoBoxH = rawUrl ? (isHttpVideo ? 36 + wrappedUriLines.length * 10 : 26) : 0;
+    const blockNeeded = 20 + 185 + (videoBoxH > 0 ? videoBoxH + 10 : 10);
+
+    ensureSpace(blockNeeded);
+
+    drawRect(MARGIN_X, cursorTop, 3, 12, { fill: '0.06 0.09 0.16' });
+    drawText(
+      `PHOTOGRAPHIC EVIDENCE - CUBE ${idx + 1} (REF / MARK: ${c.cubeMark || `C-${idx + 1}`})`,
+      MARGIN_X + 8,
+      cursorTop + 9.5,
+      9.5,
+      { bold: true }
+    );
+    cursorTop += 18;
+
+    const photoBoxW = (CONTENT_W - 10) / 2;
+    const photoBoxH = 180;
+    const media = cubeMedia[idx] || { before: null, after: null };
+
+    const drawPhotoSlot = (
+      x: number,
+      title: string,
+      asset: JpegAsset | null,
+      placeholder: string
+    ) => {
+      drawRect(x, cursorTop, photoBoxW, photoBoxH, { fill: '1 1 1', stroke: '0.39 0.45 0.55', lineWidth: 0.8, dashed: true });
+      drawText(title, x + 4, cursorTop + 14, 8, { bold: true, color: '0.2 0.25 0.33', align: 'center', width: photoBoxW - 8 });
+
+      if (asset) {
+        const imgName = `/Im${pages.length}_${page.images.length + 1}`;
+        page.images.push({ name: imgName, asset });
+        const maxImgW = photoBoxW - 16;
+        const maxImgH = photoBoxH - 28;
+        const scale = Math.min(maxImgW / asset.width, maxImgH / asset.height);
+        const drawW = asset.width * scale;
+        const drawH = asset.height * scale;
+        const imgX = x + (photoBoxW - drawW) / 2;
+        const imgTop = cursorTop + 21 + (maxImgH - drawH) / 2;
+        page.ops.push(
+          `q ${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${imgX.toFixed(2)} ${yPdf(imgTop + drawH).toFixed(2)} cm ${imgName} Do Q`
+        );
+      } else {
+        drawText(placeholder, x + 6, cursorTop + 96, 8, { color: '0.58 0.64 0.72', align: 'center', width: photoBoxW - 12 });
+      }
+    };
+
+    drawPhotoSlot(
+      MARGIN_X,
+      'PHOTO 1: BEFORE TESTING / CTM PLACEMENT',
+      media.before,
+      `[Attach Cube ${idx + 1} Photo - Before Test]`
+    );
+    drawPhotoSlot(
+      MARGIN_X + photoBoxW + 10,
+      'PHOTO 2: AFTER FAILURE / FRACTURE PATTERN',
+      media.after,
+      `[Attach Cube ${idx + 1} Photo - After Failure]`
+    );
+    cursorTop += photoBoxH + 8;
+
+    if (rawUrl) {
+      drawRect(MARGIN_X, cursorTop, CONTENT_W, videoBoxH, {
+        fill: '0.972 0.98 0.988',
+        stroke: '0.796 0.835 0.882',
+        lineWidth: 0.7
+      });
+
+      if (isHttpVideo) {
+        drawText('Testing Video Evidence:', MARGIN_X + 8, cursorTop + 14, 8.5, { bold: true });
+        const btnX = MARGIN_X + 114;
+        const btnW = 248;
+        const btnH = 16;
+        const btnTop = cursorTop + 4;
+        drawRect(btnX, btnTop, btnW, btnH, {
+          fill: '0.01 0.41 0.63',
+          stroke: '0.01 0.32 0.50',
+          lineWidth: 0.8
+        });
+        drawText('CLICK HERE TO WATCH TESTING VIDEO ->', btnX + 8, btnTop + 11, 8, {
+          bold: true,
+          color: '1 1 1',
+          align: 'center',
+          width: btnW - 16
+        });
+
+        let lineTop = cursorTop + 31;
+        wrappedUriLines.forEach((uLine, li) => {
+          const linePrefix = li === 0 ? 'Video Link: ' : '';
+          const startX = MARGIN_X + 8;
+          if (linePrefix) {
+            drawText(linePrefix, startX, lineTop, 7.5, { color: '0.28 0.33 0.41' });
+          }
+          const urlX = startX + (linePrefix ? estimateTextWidth(linePrefix, 7.5) : 0);
+          const urlW = estimateTextWidth(uLine, 7.5);
+          drawText(uLine, urlX, lineTop, 7.5, { color: '0.01 0.41 0.63' });
+          drawLine(urlX, lineTop + 1.5, urlX + urlW, lineTop + 1.5, '0.01 0.41 0.63', 0.45);
+          lineTop += 10;
+        });
+
+        // Make the entire video card & button a clickable PDF URI target (shows hand/click cursor everywhere on it)
+        page.links.push({
+          x1: MARGIN_X,
+          y1: yPdf(cursorTop + videoBoxH),
+          x2: MARGIN_X + CONTENT_W,
+          y2: yPdf(cursorTop),
+          uri: rawUrl
+        });
+      } else {
+        drawText(
+          'Testing Video: Stored locally only — update test sheet after cloud upload to embed shareable PDF link.',
+          MARGIN_X + 8,
+          cursorTop + 16,
+          8,
+          { color: '0.45 0.3 0.05' }
+        );
+      }
+      cursorTop += videoBoxH + 10;
+    } else {
+      cursorTop += 6;
+    }
+  });
+
+  // Remarks + Signatures
+  ensureSpace(125);
+  const remarkLines = wrapLines(input.remarks || '', CONTENT_W - 16, 8.5);
+  const remarksH = Math.max(44, 22 + remarkLines.length * 11);
+  drawRect(MARGIN_X, cursorTop, CONTENT_W, remarksH, { fill: '1 1 1', stroke: '0.2 0.25 0.33', lineWidth: 0.7 });
+  drawText('Remarks / Curing & Fracture Observations:', MARGIN_X + 8, cursorTop + 13, 8.5, { bold: true });
+  remarkLines.forEach((line, i) => {
+    drawText(line, MARGIN_X + 8, cursorTop + 25 + i * 11, 8.5);
+  });
+  cursorTop += remarksH + 34;
+
+  const sigW = CONTENT_W * 0.29;
+  const sigGap = (CONTENT_W - sigW * 3) / 2;
+  const sigs = [
+    ['Tested By', input.testedBy || 'Lab Technician / QC Officer'],
+    ['Checked By', input.checkedBy || 'Quality Control Engineer'],
+    ['Approved By', input.approvedBy || 'Quality Head / Client Rep.']
+  ];
+  sigs.forEach(([role, person], i) => {
+    const sx = MARGIN_X + i * (sigW + sigGap);
+    drawLine(sx, cursorTop, sx + sigW, cursorTop, '0.2 0.25 0.33', 0.8);
+    drawText(role, sx, cursorTop + 12, 8.5, { bold: true, align: 'center', width: sigW });
+    drawText(person, sx, cursorTop + 23, 8, { align: 'center', width: sigW });
+  });
+
+  // Footers across all pages
+  pages.forEach((pg, idx) => {
+    const fTop = PAGE_H - 30;
+    pg.ops.push(`q 0.6 w 0.8 0.84 0.88 RG ${MARGIN_X} ${yPdf(fTop).toFixed(2)} m ${(MARGIN_X + CONTENT_W).toFixed(2)} ${yPdf(fTop).toFixed(2)} l S Q`);
+    const leftFooter = `${input.companyName || 'BILGI BUILDCON RMC'} • ${input.companyAddress || ''}`;
+    const rightFooter = `IS: 516 / IS: 456:2000 • Page ${idx + 1} of ${pages.length}`;
+    pg.ops.push(`BT /F1 7.5 Tf 0.39 0.45 0.55 rg ${MARGIN_X} ${yPdf(fTop + 11).toFixed(2)} Td ${pdfLiteralString(leftFooter)} Tj ET`);
+    const rw = estimateTextWidth(rightFooter, 7.5);
+    pg.ops.push(`BT /F1 7.5 Tf 0.39 0.45 0.55 rg ${(MARGIN_X + CONTENT_W - rw).toFixed(2)} ${yPdf(fTop + 11).toFixed(2)} Td ${pdfLiteralString(rightFooter)} Tj ET`);
+  });
+
+  // Assemble PDF binary
+  const encoder = new TextEncoder();
+  const objects: Uint8Array[] = [];
+  const addObj = (parts: (string | Uint8Array)[]) => {
+    const idx = objects.length + 1;
+    const rawParts = parts.map((p) => (typeof p === 'string' ? encoder.encode(p) : p));
+    const total = rawParts.reduce((s, u) => s + u.length, 0);
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const u of rawParts) {
+      merged.set(u, offset);
+      offset += u.length;
+    }
+    objects.push(merged);
+    return idx;
+  };
+
+  const catalogObjId = 1;
+  const pagesObjId = 2;
+  const fontRegularId = 3;
+  const fontBoldId = 4;
+  // Reserve 1..4 first
+  objects.push(new Uint8Array(0), new Uint8Array(0), new Uint8Array(0), new Uint8Array(0));
+
+  const pageObjIds: number[] = [];
+  for (const pg of pages) {
+    const xObjectEntries: string[] = [];
+    for (const img of pg.images) {
+      const imgObjId = addObj([
+        `<< /Type /XObject /Subtype /Image /Width ${img.asset.width} /Height ${img.asset.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.asset.bytes.length} >>\nstream\n`,
+        img.asset.bytes,
+        `\nendstream`
+      ]);
+      xObjectEntries.push(`${img.name} ${imgObjId} 0 R`);
+    }
+
+    const annotIds: number[] = [];
+    for (const lnk of pg.links) {
+      const annotId = addObj([
+        `<< /Type /Annot /Subtype /Link /Rect [${lnk.x1.toFixed(2)} ${lnk.y1.toFixed(2)} ${lnk.x2.toFixed(2)} ${lnk.y2.toFixed(2)}] /Border [0 0 0] /A << /Type /Action /S /URI /URI ${pdfAsciiUri(lnk.uri)} >> >>`
+      ]);
+      annotIds.push(annotId);
+    }
+
+    const contentStream = pg.ops.join('\n');
+    const contentBytes = encoder.encode(contentStream);
+    const contentObjId = addObj([
+      `<< /Length ${contentBytes.length} >>\nstream\n`,
+      contentBytes,
+      `\nendstream`
+    ]);
+
+    const xObjDict = xObjectEntries.length > 0 ? ` /XObject << ${xObjectEntries.join(' ')} >>` : '';
+    const annotsDict = annotIds.length > 0 ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
+
+    const pageId = addObj([
+      `<< /Type /Page /Parent ${pagesObjId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >>${xObjDict} >>${annotsDict} /Contents ${contentObjId} 0 R >>`
+    ]);
+    pageObjIds.push(pageId);
+  }
+
+  objects[catalogObjId - 1] = encoder.encode(`<< /Type /Catalog /Pages ${pagesObjId} 0 R >>`);
+  objects[pagesObjId - 1] = encoder.encode(
+    `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageObjIds.length} >>`
+  );
+  objects[fontRegularId - 1] = encoder.encode(
+    `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`
+  );
+  objects[fontBoldId - 1] = encoder.encode(
+    `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`
+  );
+
+  const fileParts: Uint8Array[] = [];
+  let byteLen = 0;
+  const pushBytes = (u: Uint8Array) => {
+    fileParts.push(u);
+    byteLen += u.length;
+  };
+
+  // Binary PDF header with high-bit bytes comment
+  pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+
+  const offsets: number[] = [];
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(byteLen);
+    pushBytes(encoder.encode(`${i + 1} 0 obj\n`));
+    pushBytes(objects[i]);
+    pushBytes(encoder.encode('\nendobj\n'));
+  }
+
+  const xrefOffset = byteLen;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    xref += `${String(off).padStart(10, '0')} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogObjId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  pushBytes(encoder.encode(xref));
+
+  return new Blob(fileParts, { type: 'application/pdf' });
+}
