@@ -576,7 +576,13 @@ const uploadCubeVideoToCloud = async (
   return { publicUrl, storagePath };
 };
 
-const buildPrintVideoLinkHtml = (cubeMark: string, rawUrl?: string): string => {
+const buildPrintVideoLinkHtml = (
+  cubeMark: string,
+  rawUrl?: string,
+  siteKey?: string,
+  mixGrade?: string,
+  testDate?: string
+): string => {
   const url = String(rawUrl || '').trim();
   if (!url) return '';
 
@@ -584,8 +590,22 @@ const buildPrintVideoLinkHtml = (cubeMark: string, rawUrl?: string): string => {
     return `<div class="video-link-box"><strong>Testing Video (${escapeHtmlAttr(cubeMark)}):</strong> Saved locally only — re-upload or click Update Test Sheet to generate a shareable <code>https://</code> link for PDF &amp; browser playback.</div>`;
   }
 
-  const safeHref = escapeHtmlAttr(url);
-  return `<div class="video-link-box"><strong>Testing Video (Click Link to Watch Online in Any Browser):</strong><br/><a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; font-weight: 700; word-break: break-all;">${safeHref}</a></div>`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isPublicOrigin =
+    /^https:\/\//i.test(origin) &&
+    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+
+  const playerUrl = isPublicOrigin
+    ? `${origin}/cube-video.html?title=${encodeURIComponent(`${cubeMark} Testing Video`)}&site=${encodeURIComponent(siteKey || '')}&grade=${encodeURIComponent(mixGrade || '')}&date=${encodeURIComponent(testDate || '')}&src=${encodeURIComponent(url)}`
+    : url;
+
+  const safePlayerHref = escapeHtmlAttr(playerUrl);
+  const safeDirectHref = escapeHtmlAttr(url);
+
+  return `<div class="video-link-box">
+    <div><strong>Testing Video:</strong> <a href="${safePlayerHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; font-weight: 800;">&#9654; Watch Cube Testing Video Online (Chrome / Safari / Mobile)</a></div>
+    ${isPublicOrigin ? `<div style="margin-top: 3px; font-size: 8.5px; color: #475569;">Direct Link: <a href="${safeDirectHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline;">${safeDirectHref}</a></div>` : `<div style="margin-top: 2px;"><a href="${safeDirectHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline;">${safeDirectHref}</a></div>`}
+  </div>`;
 };
 
 const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
@@ -2367,7 +2387,13 @@ export const AtSiteTestsPage: React.FC = () => {
               ${c.photoAfter ? `<img src="${c.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - After Failure]</div>`}
             </div>
           </div>
-          ${buildPrintVideoLinkHtml(c.cubeMark || `Cube ${idx + 1}`, c.videoUrl)}
+          ${buildPrintVideoLinkHtml(
+            c.cubeMark || `Cube ${idx + 1}`,
+            c.videoUrl,
+            test.siteKey,
+            test.mixGrade,
+            formatDateDDMMYYYY(test.testDate)
+          )}
         `
       )
       .join('');
