@@ -860,13 +860,16 @@ export const AtSiteTestsPage: React.FC = () => {
     [aggForm.weights10]
   );
 
-  const saveAggReports = (updated: AggregateSieveReport[]) => {
+  const saveAggReportsLocal = (updated: AggregateSieveReport[]) => {
     setAggReports(updated);
-    try {
-      localStorage.setItem(AGGREGATE_SIEVE_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to save aggregate sieve reports', e);
-    }
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(AGGREGATE_SIEVE_STORAGE_KEY, JSON.stringify(updated));
+      } catch (e) {
+        console.error('Failed to save aggregate sieve reports', e);
+      }
+    });
+    cloudStorage.markLocalWrite();
   };
 
   const handleOpenAddAgg = () => {
@@ -893,13 +896,26 @@ export const AtSiteTestsPage: React.FC = () => {
     setIsAggModalOpen(true);
   };
 
-  const handleDeleteAgg = (id: string) => {
+  const handleDeleteAgg = async (id: string) => {
     if (!canEditOrDelete) return;
     if (!window.confirm('Delete this Aggregate Sieve Analysis report?')) return;
-    saveAggReports(aggReports.filter((r) => r.id !== id));
+    const updated = aggReports.filter((r) => r.id !== id);
+    saveAggReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('aggregate_sieve_reports').delete().eq('id', id);
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: AGGREGATE_SIEVE_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
+    }
   };
 
-  const handleSubmitAgg = (e: React.FormEvent) => {
+  const handleSubmitAgg = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreate || (editingAggId && !canEditOrDelete)) return;
 
@@ -916,11 +932,39 @@ export const AtSiteTestsPage: React.FC = () => {
       approvedBy: aggForm.approvedBy.trim() || 'Resident Engineer / QA Head'
     };
 
-    if (editingAggId) {
-      saveAggReports(aggReports.map((r) => (r.id === editingAggId ? payload : r)));
-    } else {
-      saveAggReports([payload, ...aggReports]);
+    const updated = editingAggId
+      ? aggReports.map((r) => (r.id === editingAggId ? payload : r))
+      : [payload, ...aggReports];
+    saveAggReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('aggregate_sieve_reports').upsert(
+        {
+          id: payload.id,
+          test_date: payload.testDate,
+          source_quarry: payload.sourceQuarry,
+          condition: payload.condition,
+          weights_20: payload.weights20,
+          weights_10: payload.weights10,
+          observations: payload.observations,
+          tested_by: payload.testedBy,
+          checked_by: payload.checkedBy,
+          approved_by: payload.approvedBy,
+          raw_data: payload,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'id' }
+      );
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: AGGREGATE_SIEVE_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
     }
+
     setOpenLabPanel('aggregate');
     setIsAggModalOpen(false);
   };
@@ -1033,13 +1077,16 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const msandCalc = useMemo(() => computeMSandSieve(msandForm.weights), [msandForm.weights]);
 
-  const saveMSandReports = (updated: MSandSieveReport[]) => {
+  const saveMSandReportsLocal = (updated: MSandSieveReport[]) => {
     setMsandReports(updated);
-    try {
-      localStorage.setItem(MSAND_SIEVE_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to save M-Sand sieve reports', e);
-    }
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(MSAND_SIEVE_STORAGE_KEY, JSON.stringify(updated));
+      } catch (e) {
+        console.error('Failed to save M-Sand sieve reports', e);
+      }
+    });
+    cloudStorage.markLocalWrite();
   };
 
   const handleOpenAddMSand = () => {
@@ -1064,13 +1111,26 @@ export const AtSiteTestsPage: React.FC = () => {
     setIsMsandModalOpen(true);
   };
 
-  const handleDeleteMSand = (id: string) => {
+  const handleDeleteMSand = async (id: string) => {
     if (!canEditOrDelete) return;
     if (!window.confirm('Delete this M-Sand Sieve Analysis report?')) return;
-    saveMSandReports(msandReports.filter((r) => r.id !== id));
+    const updated = msandReports.filter((r) => r.id !== id);
+    saveMSandReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('msand_sieve_reports').delete().eq('id', id);
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: MSAND_SIEVE_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
+    }
   };
 
-  const handleSubmitMSand = (e: React.FormEvent) => {
+  const handleSubmitMSand = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreate || (editingMsandId && !canEditOrDelete)) return;
 
@@ -1085,11 +1145,37 @@ export const AtSiteTestsPage: React.FC = () => {
       approvedBy: msandForm.approvedBy.trim() || 'Quality Head / Plant Incharge'
     };
 
-    if (editingMsandId) {
-      saveMSandReports(msandReports.map((r) => (r.id === editingMsandId ? payload : r)));
-    } else {
-      saveMSandReports([payload, ...msandReports]);
+    const updated = editingMsandId
+      ? msandReports.map((r) => (r.id === editingMsandId ? payload : r))
+      : [payload, ...msandReports];
+    saveMSandReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('msand_sieve_reports').upsert(
+        {
+          id: payload.id,
+          test_date: payload.testDate,
+          source_quarry: payload.sourceQuarry,
+          weights: payload.weights,
+          observations: payload.observations,
+          tested_by: payload.testedBy,
+          checked_by: payload.checkedBy,
+          approved_by: payload.approvedBy,
+          raw_data: payload,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'id' }
+      );
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: MSAND_SIEVE_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
     }
+
     setOpenLabPanel('msand');
     setIsMsandModalOpen(false);
   };
@@ -1220,13 +1306,16 @@ export const AtSiteTestsPage: React.FC = () => {
     [aivForm.trials, aivForm.appType]
   );
 
-  const saveAivReports = (updated: AivTestReport[]) => {
+  const saveAivReportsLocal = (updated: AivTestReport[]) => {
     setAivReports(updated);
-    try {
-      localStorage.setItem(AIV_TEST_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {
-      console.error('Failed to save AIV test reports', e);
-    }
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(AIV_TEST_STORAGE_KEY, JSON.stringify(updated));
+      } catch (e) {
+        console.error('Failed to save AIV test reports', e);
+      }
+    });
+    cloudStorage.markLocalWrite();
   };
 
   const handleOpenAddAiv = () => {
@@ -1261,10 +1350,23 @@ export const AtSiteTestsPage: React.FC = () => {
     setIsAivModalOpen(true);
   };
 
-  const handleDeleteAiv = (id: string) => {
+  const handleDeleteAiv = async (id: string) => {
     if (!canEditOrDelete) return;
     if (!window.confirm('Delete this Aggregate Impact Value (AIV) report?')) return;
-    saveAivReports(aivReports.filter((r) => r.id !== id));
+    const updated = aivReports.filter((r) => r.id !== id);
+    saveAivReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('aiv_test_reports').delete().eq('id', id);
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: AIV_TEST_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
+    }
   };
 
   const updateAivTrial = (idx: 0 | 1 | 2, field: keyof AivTrialEntry, value: string) => {
@@ -1279,7 +1381,7 @@ export const AtSiteTestsPage: React.FC = () => {
     });
   };
 
-  const handleSubmitAiv = (e: React.FormEvent) => {
+  const handleSubmitAiv = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreate || (editingAivId && !canEditOrDelete)) return;
 
@@ -1304,11 +1406,43 @@ export const AtSiteTestsPage: React.FC = () => {
       approvedBy: aivForm.approvedBy.trim() || 'Quality Head / Plant Incharge'
     };
 
-    if (editingAivId) {
-      saveAivReports(aivReports.map((r) => (r.id === editingAivId ? payload : r)));
-    } else {
-      saveAivReports([payload, ...aivReports]);
+    const updated = editingAivId
+      ? aivReports.map((r) => (r.id === editingAivId ? payload : r))
+      : [payload, ...aivReports];
+    saveAivReportsLocal(updated);
+
+    if (supabase) {
+      const { error } = await (supabase as any).from('aiv_test_reports').upsert(
+        {
+          id: payload.id,
+          report_ref: payload.reportRef,
+          test_date: payload.testDate,
+          source_quarry: payload.sourceQuarry,
+          aggregate_type: payload.aggregateType,
+          test_fraction: payload.testFraction,
+          sample_condition: payload.sampleCondition,
+          hammer_blows: payload.hammerBlows,
+          app_type: payload.appType,
+          trials: payload.trials,
+          observations: payload.observations,
+          tested_by: payload.testedBy,
+          checked_by: payload.checkedBy,
+          approved_by: payload.approvedBy,
+          raw_data: payload,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'id' }
+      );
+      if (error) {
+        await (supabase as any).from('app_data_store').upsert(
+          { storage_key: AIV_TEST_STORAGE_KEY, data: updated, updated_at: new Date().toISOString() },
+          { onConflict: 'storage_key' }
+        );
+      } else {
+        await cloudStorage.pullFromCloud({ force: true, silent: true });
+      }
     }
+
     setOpenLabPanel('aiv');
     setIsAivModalOpen(false);
   };
@@ -1570,12 +1704,15 @@ export const AtSiteTestsPage: React.FC = () => {
   }, [formData.cubes]);
 
   useEffect(() => {
-    void cloudStorage.pullFromCloud();
+    void cloudStorage.pullFromCloud({ silent: true });
 
     const handleSync = () => {
       const details = getOngoingSiteDetails();
       setActiveSiteInfo(details);
       setTests(loadSiteTests(details.siteName));
+      setAggReports(loadAggregateReports());
+      setMsandReports(loadMSandReports());
+      setAivReports(loadAivReports());
       setCompanyPrintInfo(readCompanyPrintInfo());
       const latestChecked = readCheckedCubeAlerts();
       setCheckedCubeAlerts(latestChecked);
@@ -1584,6 +1721,8 @@ export const AtSiteTestsPage: React.FC = () => {
 
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_site_tests_updated', handleSync);
+    window.addEventListener('concrete360_lab_reports_updated', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_company_updated', handleSync);
     window.addEventListener('storage', handleSync);
@@ -1591,6 +1730,8 @@ export const AtSiteTestsPage: React.FC = () => {
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_site_tests_updated', handleSync);
+      window.removeEventListener('concrete360_lab_reports_updated', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_company_updated', handleSync);
       window.removeEventListener('storage', handleSync);
@@ -1602,6 +1743,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const nextChecked = new Set(checkedCubeAlerts);
     nextChecked.add(alertKey);
     setCheckedCubeAlerts(nextChecked);
+    cloudStorage.markLocalWrite();
     try {
       localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(nextChecked)));
     } catch {}
@@ -1819,10 +1961,11 @@ export const AtSiteTestsPage: React.FC = () => {
     cloudStorage.runWithoutCloudQueue(() => {
       void saveToStorage(updated);
     });
+    cloudStorage.markLocalWrite();
 
     if (supabase) {
       await (supabase as any).from('site_tests').delete().eq('id', id);
-      await cloudStorage.pullFromCloud();
+      await cloudStorage.pullFromCloud({ force: true, silent: true });
     }
   };
 
@@ -1854,10 +1997,11 @@ export const AtSiteTestsPage: React.FC = () => {
 
     const firstCube = normalizedCubes[0];
     const marksSummary = normalizedCubes.map((c) => c.cubeMark).join(', ');
+    const targetSiteKey = extractCleanSiteName(formData.siteName.trim() || currentSiteKey);
 
     const payload: ConcreteSiteTest = {
       id: editingTestId || `TEST-${Date.now()}`,
-      siteKey: formData.siteName.trim() || currentSiteKey,
+      siteKey: targetSiteKey,
       structureElement: formData.structureElement.trim(),
       cubeSizeArea: formData.cubeSizeArea.trim() || '150 x 150 x 150 mm (22,500 mm²)',
       mixGrade: formData.mixGrade,
@@ -1879,33 +2023,88 @@ export const AtSiteTestsPage: React.FC = () => {
       remarks: formData.remarks.trim()
     };
 
-    if (editingTestId) {
-      const updated = tests.map((t) => (t.id === editingTestId ? payload : t));
-      saveToStorage(updated);
-    } else {
-      saveToStorage([payload, ...tests]);
-    }
+    cloudStorage.runWithoutCloudQueue(() => {
+      if (targetSiteKey === currentSiteKey) {
+        const updated = editingTestId
+          ? tests.map((t) => (t.id === editingTestId ? payload : t))
+          : [payload, ...tests];
+        void saveToStorage(updated);
+      } else {
+        if (editingTestId) {
+          const oldFiltered = tests.filter((t) => t.id !== editingTestId);
+          void saveToStorage(oldFiltered);
+        }
+        const existingTarget = loadSiteTests(targetSiteKey).filter((t) => t.id !== payload.id);
+        try {
+          localStorage.setItem(
+            `concrete360_site_tests_${targetSiteKey}`,
+            JSON.stringify([payload, ...existingTarget])
+          );
+          window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated'));
+        } catch {}
+      }
+    });
+    cloudStorage.markLocalWrite();
 
     if (supabase) {
-      await (supabase as any).from('site_tests').upsert(
-        {
-          id: payload.id,
-          site_name: currentSiteKey,
-          test_date: payload.testDate,
-          mix_grade: payload.mixGrade,
-          batch_vehicle_no: payload.cubeMark,
-          slump_mm: 0,
-          concrete_temp_c: 28,
-          cube_7day_mpa: payload.ageDays <= 14 ? payload.compStrengthMpa || null : null,
-          cube_28day_mpa: payload.ageDays > 14 ? payload.compStrengthMpa || null : null,
-          test_status: payload.testStatus,
-          tested_by: payload.testedBy,
-          remarks: payload.remarks || '',
-          updated_at: new Date().toISOString()
-        },
-        { onConflict: 'id' }
-      );
-      await cloudStorage.pullFromCloud();
+      const richRow = {
+        id: payload.id,
+        site_name: targetSiteKey,
+        report_ref: payload.reportRef || '',
+        test_date: payload.testDate,
+        casting_date: payload.castingDate || payload.testDate,
+        structure_element: payload.structureElement || '',
+        mix_design_batch: payload.mixDesignBatch || '',
+        cube_size_area: payload.cubeSizeArea,
+        mix_grade: payload.mixGrade,
+        age_days: payload.ageDays,
+        cubes: payload.cubes || [],
+        batch_vehicle_no: payload.cubeMark,
+        slump_mm: 0,
+        concrete_temp_c: 28,
+        cube_weight_kg: payload.cubeWeightKg ?? null,
+        failure_load_kn: payload.failureLoadKn ?? null,
+        comp_strength_mpa: payload.compStrengthMpa ?? null,
+        cube_7day_mpa: payload.ageDays <= 14 ? payload.compStrengthMpa ?? null : null,
+        cube_28day_mpa: payload.ageDays > 14 ? payload.compStrengthMpa ?? null : null,
+        photo_before: payload.photoBefore || null,
+        photo_after: payload.photoAfter || null,
+        video_url: payload.videoUrl || null,
+        test_status: payload.testStatus,
+        tested_by: payload.testedBy,
+        checked_by: payload.checkedBy || '',
+        approved_by: payload.approvedBy || '',
+        remarks: payload.remarks || '',
+        raw_data: payload,
+        updated_at: new Date().toISOString()
+      };
+
+      const { error: upsertErr } = await (supabase as any)
+        .from('site_tests')
+        .upsert(richRow, { onConflict: 'id' });
+
+      if (upsertErr) {
+        await (supabase as any).from('site_tests').upsert(
+          {
+            id: payload.id,
+            site_name: targetSiteKey,
+            test_date: payload.testDate,
+            mix_grade: payload.mixGrade,
+            batch_vehicle_no: payload.cubeMark,
+            slump_mm: 0,
+            concrete_temp_c: 28,
+            cube_7day_mpa: payload.ageDays <= 14 ? payload.compStrengthMpa ?? null : null,
+            cube_28day_mpa: payload.ageDays > 14 ? payload.compStrengthMpa ?? null : null,
+            test_status: payload.testStatus,
+            tested_by: payload.testedBy,
+            remarks: payload.remarks || '',
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'id' }
+        );
+      }
+
+      await cloudStorage.pullFromCloud({ force: true, silent: true });
     }
 
     setIsModalOpen(false);
@@ -4221,7 +4420,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     </tr>
                     <tr>
                       <td className="py-2 px-3 text-slate-400">5</td>
-                      <td className="py-2 px-3 font-sans text-slate-200">Fraction retained on 2.36 mm IS sieve (C) in g</td>
+                      <td className="py-2 px-3 font-sans text-slate-200">Fraction retained on 2.36 mm IS sieve after 15 blows (C) in g</td>
                       {([0, 1, 2] as const).map((idx) => (
                         <td key={idx} className="py-2 px-3">
                           <input
@@ -4238,62 +4437,65 @@ export const AtSiteTestsPage: React.FC = () => {
                     </tr>
                     <tr className="bg-[#070d1a]/50">
                       <td className="py-2 px-3 text-slate-400">6</td>
-                      <td className="py-2 px-3 font-sans text-slate-200">Weight loss check = [(A - (B+C)) / A] × 100 (Max 1%)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">Weight Loss %, ((A - (B + C)) / A) × 100</td>
                       {aivCalc.trials.map((t, idx) => (
-                        <td
-                          key={idx}
-                          className={`py-2 px-3 font-bold ${
-                            t.lossPct !== null && Math.abs(t.lossPct) > 1
-                              ? 'text-rose-400'
-                              : 'text-slate-300'
-                          }`}
-                        >
+                        <td key={idx} className="py-2 px-3 text-slate-300 font-bold">
                           {t.lossPct !== null ? `${t.lossPct}%` : '—'}
                         </td>
                       ))}
                     </tr>
-                    <tr className="bg-[#070d1a]/50">
+                    <tr className="bg-violet-500/10">
                       <td className="py-2 px-3 text-slate-400">7</td>
-                      <td className="py-2 px-3 font-sans text-white font-bold">Aggregate Impact Value (%) = (B / A) × 100</td>
+                      <td className="py-2 px-3 font-sans text-white font-bold">Aggregate Impact Value (%), (B / A) × 100</td>
                       {aivCalc.trials.map((t, idx) => (
                         <td key={idx} className="py-2 px-3 text-violet-300 font-black">
                           {t.aivPct !== null ? `${t.aivPct}%` : '—'}
                         </td>
                       ))}
                     </tr>
-                    <tr className="bg-[#070d1a] font-black text-xs">
-                      <td colSpan={2} className="py-3 px-3 text-right text-white">
-                        Mean Aggregate Impact Value (Max {aivCalc.maxLimit}%)
-                      </td>
-                      <td colSpan={2} className="py-3 px-3 text-violet-300 text-sm">
-                        {aivCalc.meanAiv !== null ? `${aivCalc.meanAiv}%` : 'Enter trial values'}
-                      </td>
-                      <td className="py-3 px-3">
-                        {aivCalc.conforms !== null && (
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] border ${
-                              aivCalc.conforms
-                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                            }`}
-                          >
-                            {aivCalc.conforms ? 'CONFORMING' : 'NON-CONFORMING'}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
                   </tbody>
                 </table>
               </div>
 
+              <div className="p-3 bg-[#070d1a] border border-[#1b273d] rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="text-slate-400">Mean AIV (%): </span>
+                  <span className="text-white font-black text-sm">
+                    {aivCalc.meanAiv !== null ? `${aivCalc.meanAiv}%` : '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400">IS 383 Max Limit: </span>
+                  <span className="text-slate-200 font-bold">&le; {aivCalc.maxLimit}%</span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Status: </span>
+                  <span
+                    className={`font-black ${
+                      aivCalc.conforms === null
+                        ? 'text-slate-400'
+                        : aivCalc.conforms
+                          ? 'text-emerald-400'
+                          : 'text-rose-400'
+                    }`}
+                  >
+                    {aivCalc.conforms === null
+                      ? 'Pending'
+                      : aivCalc.conforms
+                        ? 'CONFORMING (PASS)'
+                        : 'NON-CONFORMING (FAIL)'}
+                  </span>
+                </div>
+              </div>
+
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Observations &amp; Test Remarks</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Mean AIV satisfies IS: 383:2016 Clause 5.4 limit"
+                <label className="block text-slate-300 font-bold mb-1">Observations &amp; Test Verdict</label>
+                <textarea
+                  rows={2}
                   value={aivForm.observations}
                   onChange={(e) => setAivForm({ ...aivForm, observations: e.target.value })}
-                  className="w-full px-3.5 py-2.5 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white font-sans outline-none focus:border-violet-500"
+                  placeholder="Enter aggregate toughness/suitability notes..."
+                  className="w-full px-3 py-2 bg-[#070d1a] border border-[#1b273d] rounded-xl text-white outline-none font-sans"
                 />
               </div>
 
