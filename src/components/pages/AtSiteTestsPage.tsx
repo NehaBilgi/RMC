@@ -122,7 +122,8 @@ const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 const AGGREGATE_SIEVE_STORAGE_KEY = 'concrete360_aggregate_sieve_reports';
 const MSAND_SIEVE_STORAGE_KEY = 'concrete360_msand_sieve_reports';
 const AIV_TEST_STORAGE_KEY = 'concrete360_aiv_test_reports';
-const CUBE_VIDEO_BUCKET = 'cube-test-videos';
+const VIDEO_DB_NAME = 'concrete360_cube_videos_db';
+const VIDEO_STORE_NAME = 'videos';
 const CUBE_AREA_MM2 = 22500; // 150 x 150 mm
 
 const DEFAULT_COMPANY_PRINT_INFO: CompanyPrintInfo = {
@@ -495,6 +496,64 @@ const normalizeTestCubes = (test: ConcreteSiteTest): CubeReadingEntry[] => {
   ];
 };
 
+const openVideoDb = (): Promise<IDBDatabase> =>
+  new Promise((resolve, reject) => {
+    const req = indexedDB.open(VIDEO_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(VIDEO_STORE_NAME)) {
+        req.result.createObjectStore(VIDEO_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+const saveVideoBlobLocal = async (id: string, blob: Blob): Promise<void> => {
+  const db = await openVideoDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(VIDEO_STORE_NAME, 'readwrite');
+    tx.objectStore(VIDEO_STORE_NAME).put(blob, id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+};
+
+const readVideoBlobLocal = async (id: string): Promise<Blob | null> => {
+  const db = await openVideoDb();
+  const blob = await new Promise<Blob | null>((resolve, reject) => {
+    const tx = db.transaction(VIDEO_STORE_NAME, 'readonly');
+    const req = tx.objectStore(VIDEO_STORE_NAME).get(id);
+    req.onsuccess = () => resolve((req.result as Blob) || null);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  return blob;
+};
+
+const inspectVideoResolution = (file: File): Promise<{ width: number; height: number }> =>
+  new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const vid = document.createElement('video');
+    vid.preload = 'metadata';
+    vid.onloadedmetadata = () => {
+      const dims = { width: vid.videoWidth || 0, height: vid.videoHeight || 0 };
+      URL.revokeObjectURL(url);
+      resolve(dims);
+    };
+    vid.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve({ width: 0, height: 0 });
+    };
+    vid.src = url;
+  });
+
+const parseLocalVideoId = (url: string): string | null => {
+  if (!url.startsWith('local-video://')) return null;
+  const id = url.replace('local-video://', '').trim();
+  return id || null;
+};
+
 const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -556,6 +615,7 @@ const mergeSiteTestsPreservingMedia = (
 const isDirectVideoFileUrl = (url: string): boolean => {
   const clean = url.split('?')[0].toLowerCase();
   return (
+    url.startsWith('blob:') ||
     clean.endsWith('.mp4') ||
     clean.endsWith('.webm') ||
     clean.endsWith('.mov') ||
@@ -1579,7 +1639,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 <td>Net weight of aggregate sample taken, A = (W₂ - W₁) in g</td>
                 <td class="center">${calc.trials[0].a > 0 ? calc.trials[0].a : ''}</td>
                 <td class="center">${calc.trials[1].a > 0 ? calc.trials[1].a : ''}</td>
-                <td className="center">${calc.trials[2].a > 0 ? calc.trials[2].a : ''}</td>
+                <td class="center">${calc.trials[2].a > 0 ? calc.trials[2].a : ''}</td>
               </tr>
               <tr>
                 <td class="center">4</td>
@@ -1698,6 +1758,35 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const [uploadingCubeId, setUploadingCubeId] = useState<string | null>(null);
   const [previewVideo, setPreviewVideo] = useState<{ url: string; title: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewVideo?.url.startsWith('blob:')) {
+        URL.revokeObjectURL(previewVideo.url);
+      }
+    };
+  }, [previewVideo]);
+
+  const handleOpenVideoPreview = async (rawUrl: string, title: string) => {
+    const localId = parseLocalVideoId(rawUrl);
+    if (!localId) {
+      setPreviewVideo({ url: rawUrl, title });
+      return;
+    }
+
+    try {
+      const blob = await readVideoBlobLocal(localId);
+      if (!blob) {
+        window.alert('Local video file was not found in this browser. Paste a hosted video link instead.');
+        return;
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      setPreviewVideo({ url: objectUrl, title });
+    } catch (err) {
+      console.error('Failed to read local video:', err);
+      window.alert('Could not open local video preview.');
+    }
+  };
 
   const makeEmptyCubeRow = (index: number): CubeFormRow => ({
     id: `CUBE-${Date.now()}-${index}-${Math.floor(Math.random() * 1000)}`,
@@ -1928,51 +2017,38 @@ export const AtSiteTestsPage: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
-    if (!supabase) {
-      window.alert('Cloud storage is not configured. Paste a shareable video URL in the link field.');
-      return;
-    }
-
     setUploadingCubeId(cubeId);
     try {
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const siteFolder = (formData.siteName || currentSiteKey || 'GENERAL').replace(/[^a-zA-Z0-9_-]/g, '_');
-      const storagePath = `${siteFolder}/${Date.now()}-${cubeId}-${safeName}`;
+      const { width, height } = await inspectVideoResolution(file);
+      const isHighRes = Math.max(width, height) > 1280;
 
-      const { error: uploadError } = await (supabase as any).storage
-        .from(CUBE_VIDEO_BUCKET)
-        .upload(storagePath, file, {
-          contentType: file.type || 'video/mp4',
-          upsert: false
-        });
-
-      if (uploadError) {
-        throw uploadError;
-      }
-
-      const { data: pubData } = (supabase as any).storage
-        .from(CUBE_VIDEO_BUCKET)
-        .getPublicUrl(storagePath);
-
-      const publicUrl = String(pubData?.publicUrl || '').trim();
-      if (!publicUrl) {
-        throw new Error('Could not generate a public video link.');
-      }
+      // Save locally in IndexedDB so no Supabase bucket is required and link stays on report.
+      const videoId = `vid_${cubeId}_${Date.now()}`;
+      await saveVideoBlobLocal(videoId, file);
+      const sessionUrl = URL.createObjectURL(file);
 
       setFormData((prev) => ({
         ...prev,
         cubes: prev.cubes.map((c) =>
           c.id === cubeId
-            ? { ...c, videoUrl: publicUrl, videoName: file.name, videoStoragePath: storagePath }
+            ? {
+                ...c,
+                videoUrl: `local-video://${videoId}`,
+                videoName: file.name,
+                videoStoragePath: sessionUrl
+              }
             : c
         )
       }));
-    } catch (err: any) {
-      console.error('Cube video upload failed:', err);
-      window.alert(
-        err?.message ||
-          `Video upload failed. Ensure the "${CUBE_VIDEO_BUCKET}" bucket exists and is public in Supabase Storage, or paste a video link.`
-      );
+
+      if (isHighRes) {
+        window.alert(
+          `Video is ${width}×${height} (high resolution). Saved locally for online preview in this browser without Supabase; for cross-device client links or automatic downscaling, paste a hosted URL or add an encoder.`
+        );
+      }
+    } catch (err) {
+      console.error('Local video link creation failed:', err);
+      window.alert('Could not attach this video. Paste a shareable link instead.');
     } finally {
       setUploadingCubeId(null);
     }
@@ -2235,7 +2311,11 @@ export const AtSiteTestsPage: React.FC = () => {
           </div>
           ${
             c.videoUrl
-              ? `<div class="video-link-box"><strong>Testing Video Link:</strong> <a href="${c.videoUrl}" target="_blank" rel="noopener noreferrer">${c.videoUrl}</a></div>`
+              ? `<div class="video-link-box"><strong>Testing Video Link:</strong> ${
+                  c.videoUrl.startsWith('local-video://')
+                    ? `${c.videoUrl} (Local browser video)`
+                    : `<a href="${c.videoUrl}" target="_blank" rel="noopener noreferrer">${c.videoUrl}</a>`
+                }</div>`
               : ''
           }
         `
@@ -2706,10 +2786,10 @@ export const AtSiteTestsPage: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      setPreviewVideo({
-                                        url: c.videoUrl!,
-                                        title: `${test.siteKey} • ${c.cubeMark} Testing Video`
-                                      })
+                                      void handleOpenVideoPreview(
+                                        c.videoUrl!,
+                                        `${test.siteKey} • ${c.cubeMark} Testing Video`
+                                      )
                                     }
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold cursor-pointer"
                                     title="Open cube testing video"
@@ -3209,15 +3289,17 @@ export const AtSiteTestsPage: React.FC = () => {
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={previewVideo.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open Link</span>
-                </a>
+                {!previewVideo.url.startsWith('blob:') && (
+                  <a
+                    href={previewVideo.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Link</span>
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewVideo(null)}
@@ -3662,7 +3744,7 @@ export const AtSiteTestsPage: React.FC = () => {
 
                         <input
                           type="url"
-                          placeholder="Paste video link or auto-generated link after upload..."
+                          placeholder="Paste video link or auto-generated local link after upload..."
                           value={cube.videoUrl}
                           onChange={(e) => updateCubeField(cube.id, 'videoUrl', e.target.value)}
                           className="w-full px-3 py-1.5 bg-[#070d1a] border border-[#1b273d] rounded-lg text-cyan-200 text-[11px] outline-none focus:border-cyan-500"
@@ -3673,10 +3755,10 @@ export const AtSiteTestsPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() =>
-                                setPreviewVideo({
-                                  url: cube.videoUrl,
-                                  title: `${cube.cubeMark || `Cube #${idx + 1}`} Testing Video`
-                                })
+                                void handleOpenVideoPreview(
+                                  cube.videoUrl,
+                                  `${cube.cubeMark || `Cube #${idx + 1}`} Testing Video`
+                                )
                               }
                               className="text-[11px] text-emerald-400 underline font-bold cursor-pointer truncate text-left"
                             >
