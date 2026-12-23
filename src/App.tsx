@@ -173,6 +173,72 @@ export default function App() {
     setSelectedSite(null);
   };
 
+  // 0. Public shareable cube testing video player route (no login required)
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
+  const rawPublicVideo =
+    searchParams?.get('cubeVideo') ||
+    (pathname.includes('cube-video') ? searchParams?.get('src') : null) ||
+    '';
+  const publicVideoSrc = /^https?:\/\//i.test(rawPublicVideo.trim()) ? rawPublicVideo.trim() : '';
+
+  if (publicVideoSrc) {
+    const vTitle = (searchParams?.get('title') || 'Concrete Cube Testing Video').trim();
+    const vSite = (searchParams?.get('site') || '').trim();
+    const vGrade = (searchParams?.get('grade') || '').trim();
+    const vDate = (searchParams?.get('date') || '').trim();
+    return (
+      <div className="min-h-screen bg-[#070d1a] text-slate-100 flex items-center justify-center p-4 font-sans">
+        <div className="w-full max-w-4xl bg-[#0b1322] border border-[#1e2d46] rounded-3xl overflow-hidden shadow-2xl">
+          <div className="px-6 py-4 bg-[#08101f] border-b border-[#1e2d46] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                Concrete 360 • QC Lab Video
+              </span>
+              <h1 className="text-lg font-black text-white mt-1">{vTitle}</h1>
+              {(vSite || vGrade || vDate) && (
+                <p className="text-xs text-slate-400">
+                  {[vSite && `Site: ${vSite}`, vGrade && `Grade: ${vGrade}`, vDate && `Date: ${vDate}`]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </p>
+              )}
+            </div>
+            <a
+              href={publicVideoSrc}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition"
+            >
+              Open / Download Video
+            </a>
+          </div>
+          <div className="p-4 bg-black">
+            <video
+              src={publicVideoSrc}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full max-h-[72vh] rounded-2xl bg-black"
+            />
+          </div>
+          <div className="px-6 py-3 border-t border-[#1e2d46] text-[11px] text-slate-400 break-all">
+            Source URL:{' '}
+            <a
+              href={publicVideoSrc}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-cyan-300 underline"
+            >
+              {publicVideoSrc}
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 1. Not logged in -> Show Login
   if (!user) {
     return (
