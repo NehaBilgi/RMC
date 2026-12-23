@@ -533,14 +533,6 @@ const parseLocalVideoId = (url: string): string | null => {
   return id || null;
 };
 
-const escapeHtmlAttr = (val: string): string =>
-  val
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
 const uploadCubeVideoToCloud = async (
   fileOrBlob: Blob,
   originalName: string,
@@ -576,27 +568,6 @@ const uploadCubeVideoToCloud = async (
     throw new Error('Could not generate a public video URL.');
   }
   return { publicUrl, storagePath };
-};
-
-const buildPrintVideoLinkHtml = (
-  cubeMark: string,
-  rawUrl?: string,
-  _siteKey?: string,
-  _mixGrade?: string,
-  _testDate?: string
-): string => {
-  const url = String(rawUrl || '').trim();
-  if (!url) return '';
-
-  if (url.startsWith('local-video://')) {
-    return `<div class="video-link-box"><strong>Testing Video (${escapeHtmlAttr(cubeMark)}):</strong> Saved locally only — re-upload or click Update Test Sheet to generate a shareable <code>https://</code> link for PDF &amp; browser playback.</div>`;
-  }
-
-  const safeHref = escapeHtmlAttr(url);
-  return `<div class="video-link-box">
-    <div><strong>Testing Video:</strong> <a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; font-weight: 800;">&#9654; Watch Cube Testing Video Online (Google / Apple / Mobile)</a></div>
-    <div style="margin-top: 3px; font-size: 8.5px; color: #475569;">Direct Link: <a href="${safeHref}" target="_blank" rel="noopener noreferrer" style="color: #0369a1; text-decoration: underline; word-break: break-all;">${safeHref}</a></div>
-  </div>`;
 };
 
 const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
@@ -2500,212 +2471,6 @@ export const AtSiteTestsPage: React.FC = () => {
     }
   };
 
-  const handlePrintSingleTest = (test: ConcreteSiteTest) => {
-    const win = window.open('', '_blank');
-    if (!win) return;
-
-    const company = readCompanyPrintInfo();
-    const cubeList = normalizeTestCubes(test);
-    const isMultiCube = cubeList.length > 1;
-    const validStrengths = cubeList
-      .map((c) => c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn))
-      .filter((v): v is number => v !== null && v !== undefined);
-    const avgStrength =
-      validStrengths.length > 0
-        ? (validStrengths.reduce((s, v) => s + v, 0) / validStrengths.length).toFixed(2)
-        : null;
-
-    const readingsRowsHtml = cubeList
-      .map((c) => {
-        const strVal = c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn);
-        return `
-          <tr>
-            <td>${c.cubeMark || '—'}</td>
-            <td>${test.mixGrade}</td>
-            <td>${formatDateDDMMYYYY(test.castingDate || '')}</td>
-            <td>${formatDateDDMMYYYY(test.testDate)}</td>
-            <td>${test.ageDays ?? '—'}</td>
-            <td>${c.cubeWeightKg !== undefined ? c.cubeWeightKg : '—'}</td>
-            <td>${c.failureLoadKn !== undefined ? c.failureLoadKn : '—'}</td>
-            <td><strong>${strVal !== null && strVal !== undefined ? `${strVal} N/mm²` : 'Pending'}</strong></td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    const avgRowHtml = isMultiCube
-      ? `
-        <tr style="background: #f1f5f9;">
-          <td colspan="7" style="text-align: right; font-weight: 800;">Average Compressive Strength (${cubeList.length} Cubes):</td>
-          <td style="font-weight: 900; color: #0f172a;">${avgStrength ? `${avgStrength} N/mm²` : 'Pending'}</td>
-        </tr>
-      `
-      : '';
-
-    const photosSectionsHtml = cubeList
-      .map(
-        (c, idx) => `
-          <div class="section-title">Photographic Evidence - Cube ${idx + 1} (Ref / Mark: ${c.cubeMark || `C-${idx + 1}`})</div>
-          <div class="photo-grid">
-            <div class="photo-box">
-              <h4>Photo 1: Before Testing / CTM Placement</h4>
-              ${c.photoBefore ? `<img src="${c.photoBefore}" alt="Before Testing" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - Before Test]</div>`}
-            </div>
-            <div class="photo-box">
-              <h4>Photo 2: After Failure / Fracture Pattern</h4>
-              ${c.photoAfter ? `<img src="${c.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - After Failure]</div>`}
-            </div>
-          </div>
-          ${buildPrintVideoLinkHtml(
-            c.cubeMark || `Cube ${idx + 1}`,
-            c.videoUrl,
-            test.siteKey,
-            test.mixGrade,
-            formatDateDDMMYYYY(test.testDate)
-          )}
-        `
-      )
-      .join('');
-
-    win.document.write(`
-      <html>
-        <head>
-          <title>Concrete Compressive Strength Test Sheet - ${test.siteKey || test.id}</title>
-          <style>
-            ${PRINT_BASE_STYLES}
-            .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
-            .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
-            .photo-grid { display: flex; gap: 12px; margin-bottom: 8px; page-break-inside: avoid; }
-            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 205px; display: block; }
-            .photo-box h4 { margin: 0 0 8px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
-            .photo-box img { display: block; max-width: 100%; max-height: 175px; width: auto; height: auto; object-fit: contain; margin: 0 auto; }
-            .photo-placeholder { padding-top: 68px; color: #94a3b8; font-size: 10px; }
-            .video-link-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 8px; margin-bottom: 14px; font-size: 9.5px; word-break: break-all; page-break-inside: avoid; }
-          </style>
-        </head>
-        <body>
-          ${buildPrintCompanyBlock(
-            company,
-            'Quality Control &amp; Testing Laboratory &bull; Concrete Cube Compressive Strength Register (IS: 516 &amp; IS: 456:2000)',
-            `<div><strong>Date:</strong> ${formatDateDDMMYYYY(test.testDate)}</div>`
-          )}
-
-          <table class="info-grid">
-            <tr>
-              <td class="label">Client / Project</td>
-              <td style="width:30%;">${test.siteKey || ''}</td>
-              <td class="label">Structure / Element</td>
-              <td style="width:30%;">${test.structureElement || ''}</td>
-            </tr>
-            <tr>
-              <td class="label">Grade (M)</td>
-              <td>${test.mixGrade || ''}</td>
-              <td class="label">Cube Size / Area</td>
-              <td>${test.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)'}</td>
-            </tr>
-          </table>
-
-          <div class="section-title">Compressive Strength Test Reading - ${isMultiCube ? `${cubeList.length} Cubes` : 'Single Cube'} (IS: 516)</div>
-          <table class="reading-table">
-            <thead>
-              <tr>
-                <th>Cube ID / Mark</th>
-                <th>Grade (M)</th>
-                <th>Date of Casting</th>
-                <th>Date of Testing</th>
-                <th>Age (Days)</th>
-                <th>Cube Wt. (kg)</th>
-                <th>Failure Load (kN)</th>
-                <th>Comp. Strength (N/mm²)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${readingsRowsHtml}
-              ${avgRowHtml}
-            </tbody>
-          </table>
-
-          <div class="notes-grid">
-            <div class="note-box">
-              <strong>Calculation Formula:</strong><br/>
-              Compressive Strength (N/mm²) = (Failure Load in kN × 1000) / Cross-Sectional Area in mm² (22,500 mm²)
-            </div>
-            <div class="note-box">
-              <strong>Reference Standard:</strong><br/>
-              Tested in accordance with IS: 516 (Methods of Tests for Strength of Concrete) &amp; IS: 456:2000.
-            </div>
-          </div>
-
-          ${photosSectionsHtml}
-
-          <div class="remarks-box">
-            <strong>Remarks / Curing &amp; Fracture Observations:</strong><br/>
-            ${test.remarks || ''}
-          </div>
-
-          <div class="signatures">
-            <div class="sig-col">
-              <strong>Tested By</strong><br/>${test.testedBy || 'Lab Technician / QC Officer'}
-            </div>
-            <div class="sig-col">
-              <strong>Checked By</strong><br/>${test.checkedBy || 'Quality Control Engineer'}
-            </div>
-            <div class="sig-col">
-              <strong>Approved By</strong><br/>${test.approvedBy || 'Quality Head / Client Rep.'}
-            </div>
-          </div>
-
-          <div class="footer">
-            <span>${company.name} &bull; ${company.address}</span>
-            <span>IS: 516 / IS: 456:2000</span>
-          </div>
-
-          <script>
-            (function () {
-              var printed = false;
-              function triggerPrint() {
-                if (printed) return;
-                printed = true;
-                requestAnimationFrame(function () {
-                  setTimeout(function () {
-                    window.print();
-                  }, 150);
-                });
-              }
-
-              var imgs = Array.prototype.slice.call(document.images || []);
-              if (imgs.length === 0) {
-                triggerPrint();
-                return;
-              }
-
-              var safetyTimer = setTimeout(triggerPrint, 2500);
-              Promise.all(
-                imgs.map(function (img) {
-                  var loadPromise = img.complete
-                    ? Promise.resolve()
-                    : new Promise(function (res) {
-                        img.addEventListener('load', res, { once: true });
-                        img.addEventListener('error', res, { once: true });
-                      });
-                  return loadPromise.then(function () {
-                    if (typeof img.decode === 'function') {
-                      return img.decode().catch(function () {});
-                    }
-                  });
-                })
-              ).then(function () {
-                clearTimeout(safetyTimer);
-                triggerPrint();
-              });
-            })();
-          </script>
-        </body>
-      </html>
-    `);
-    win.document.close();
-  };
-
   return (
     <div className="space-y-6 font-sans text-slate-100 w-full max-w-full">
       {/* Top Banner Header (Clean: Cube Alerts & New Cube Test Sheet only) */}
@@ -3091,19 +2856,11 @@ export const AtSiteTestsPage: React.FC = () => {
                             type="button"
                             disabled={downloadingPdfId === test.id}
                             onClick={() => void handleDownloadSingleTestPdf(test)}
-                            title="Download Shareable PDF for WhatsApp (with Clickable Video Link & Photos)"
+                            title="Download Shareable PDF (with Clickable Video Link & Photos)"
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold transition cursor-pointer disabled:opacity-50"
                           >
                             <FileDown className="w-3.5 h-3.5" />
                             <span>{downloadingPdfId === test.id ? '...' : 'PDF'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handlePrintSingleTest(test)}
-                            title="Print Test Sheet"
-                            className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-cyan-600/20 text-cyan-400 transition cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
                           </button>
                           {canEditOrDelete && (
                             <>
