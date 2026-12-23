@@ -546,7 +546,46 @@ class CloudStorageService {
         });
 
         Object.entries(testsBySite).forEach(([sName, list]) => {
-          writeIfChanged(`concrete360_site_tests_${sName}`, JSON.stringify(list), 'concrete360_site_tests_updated');
+          let mergedList = list;
+          try {
+            const localRaw = window.localStorage.getItem(`concrete360_site_tests_${sName}`);
+            if (localRaw) {
+              const localParsed = JSON.parse(localRaw);
+              if (Array.isArray(localParsed) && localParsed.length > 0) {
+                const localById = new Map(localParsed.map((item: any) => [String(item?.id || ''), item]));
+                mergedList = list.map((item: any) => {
+                  const prev = localById.get(String(item?.id || ''));
+                  if (!prev) return item;
+                  const prevCubes = Array.isArray(prev.cubes) ? prev.cubes : [];
+                  const nextCubes = Array.isArray(item.cubes)
+                    ? item.cubes.map((c: any, idx: number) => {
+                        const matched =
+                          prevCubes.find((pc: any) => pc?.id === c?.id || pc?.cubeMark === c?.cubeMark) ||
+                          prevCubes[idx];
+                        return {
+                          ...c,
+                          photoBefore: c?.photoBefore || matched?.photoBefore,
+                          photoAfter: c?.photoAfter || matched?.photoAfter,
+                          videoUrl: c?.videoUrl || matched?.videoUrl,
+                          videoName: c?.videoName || matched?.videoName,
+                          videoStoragePath: c?.videoStoragePath || matched?.videoStoragePath
+                        };
+                      })
+                    : prevCubes.length > 0
+                      ? prevCubes
+                      : undefined;
+                  return {
+                    ...item,
+                    ...(nextCubes ? { cubes: nextCubes } : {}),
+                    photoBefore: item.photoBefore || nextCubes?.[0]?.photoBefore || prev.photoBefore,
+                    photoAfter: item.photoAfter || nextCubes?.[0]?.photoAfter || prev.photoAfter,
+                    videoUrl: item.videoUrl || nextCubes?.[0]?.videoUrl || prev.videoUrl
+                  };
+                });
+              }
+            }
+          } catch {}
+          writeIfChanged(`concrete360_site_tests_${sName}`, JSON.stringify(mergedList), 'concrete360_site_tests_updated');
         });
       }
 
