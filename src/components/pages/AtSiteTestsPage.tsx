@@ -1221,7 +1221,46 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
-          <script>window.print();</script>
+          <script>
+            (function () {
+              var printed = false;
+              function triggerPrint() {
+                if (printed) return;
+                printed = true;
+                requestAnimationFrame(function () {
+                  setTimeout(function () {
+                    window.print();
+                  }, 150);
+                });
+              }
+
+              var imgs = Array.prototype.slice.call(document.images || []);
+              if (imgs.length === 0) {
+                triggerPrint();
+                return;
+              }
+
+              var safetyTimer = setTimeout(triggerPrint, 2500);
+              Promise.all(
+                imgs.map(function (img) {
+                  var loadPromise = img.complete
+                    ? Promise.resolve()
+                    : new Promise(function (res) {
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                      });
+                  return loadPromise.then(function () {
+                    if (typeof img.decode === 'function') {
+                      return img.decode().catch(function () {});
+                    }
+                  });
+                })
+              ).then(function () {
+                clearTimeout(safetyTimer);
+                triggerPrint();
+              });
+            })();
+          </script>
         </body>
       </html>
     `);
@@ -1449,7 +1488,46 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS 383:2016 / IS 2386 Part I &bull; Page 1 of 1</span>
           </div>
 
-          <script>window.print();</script>
+          <script>
+            (function () {
+              var printed = false;
+              function triggerPrint() {
+                if (printed) return;
+                printed = true;
+                requestAnimationFrame(function () {
+                  setTimeout(function () {
+                    window.print();
+                  }, 150);
+                });
+              }
+
+              var imgs = Array.prototype.slice.call(document.images || []);
+              if (imgs.length === 0) {
+                triggerPrint();
+                return;
+              }
+
+              var safetyTimer = setTimeout(triggerPrint, 2500);
+              Promise.all(
+                imgs.map(function (img) {
+                  var loadPromise = img.complete
+                    ? Promise.resolve()
+                    : new Promise(function (res) {
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                      });
+                  return loadPromise.then(function () {
+                    if (typeof img.decode === 'function') {
+                      return img.decode().catch(function () {});
+                    }
+                  });
+                })
+              ).then(function () {
+                clearTimeout(safetyTimer);
+                triggerPrint();
+              });
+            })();
+          </script>
         </body>
       </html>
     `);
@@ -1764,7 +1842,46 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS: 2386 Part IV / IS: 383:2016 &bull; Page 1 of 1</span>
           </div>
 
-          <script>window.print();</script>
+          <script>
+            (function () {
+              var printed = false;
+              function triggerPrint() {
+                if (printed) return;
+                printed = true;
+                requestAnimationFrame(function () {
+                  setTimeout(function () {
+                    window.print();
+                  }, 150);
+                });
+              }
+
+              var imgs = Array.prototype.slice.call(document.images || []);
+              if (imgs.length === 0) {
+                triggerPrint();
+                return;
+              }
+
+              var safetyTimer = setTimeout(triggerPrint, 2500);
+              Promise.all(
+                imgs.map(function (img) {
+                  var loadPromise = img.complete
+                    ? Promise.resolve()
+                    : new Promise(function (res) {
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                      });
+                  return loadPromise.then(function () {
+                    if (typeof img.decode === 'function') {
+                      return img.decode().catch(function () {});
+                    }
+                  });
+                })
+              ).then(function () {
+                clearTimeout(safetyTimer);
+                triggerPrint();
+              });
+            })();
+          </script>
         </body>
       </html>
     `);
@@ -2396,10 +2513,10 @@ export const AtSiteTestsPage: React.FC = () => {
             .notes-grid { display: flex; gap: 12px; margin-bottom: 12px; }
             .note-box { flex: 1; border: 1px solid #cbd5e1; background: #f8fafc; padding: 8px; font-size: 9.5px; }
             .photo-grid { display: flex; gap: 12px; margin-bottom: 8px; page-break-inside: avoid; }
-            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 200px; display: flex; flex-direction: column; justify-content: space-between; }
-            .photo-box h4 { margin: 0 0 6px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
-            .photo-box img { max-width: 100%; max-height: 175px; object-fit: contain; margin: auto; }
-            .photo-placeholder { margin: auto; color: #94a3b8; font-size: 10px; }
+            .photo-box { flex: 1; border: 1px dashed #64748b; padding: 8px; text-align: center; min-height: 205px; display: block; }
+            .photo-box h4 { margin: 0 0 8px 0; font-size: 10px; text-transform: uppercase; color: #334155; }
+            .photo-box img { display: block; max-width: 100%; max-height: 175px; width: auto; height: auto; object-fit: contain; margin: 0 auto; }
+            .photo-placeholder { padding-top: 68px; color: #94a3b8; font-size: 10px; }
             .video-link-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 6px 8px; margin-bottom: 14px; font-size: 9.5px; word-break: break-all; page-break-inside: avoid; }
           </style>
         </head>
@@ -2480,7 +2597,46 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS: 516 / IS: 456:2000</span>
           </div>
 
-          <script>window.print();</script>
+          <script>
+            (function () {
+              var printed = false;
+              function triggerPrint() {
+                if (printed) return;
+                printed = true;
+                requestAnimationFrame(function () {
+                  setTimeout(function () {
+                    window.print();
+                  }, 150);
+                });
+              }
+
+              var imgs = Array.prototype.slice.call(document.images || []);
+              if (imgs.length === 0) {
+                triggerPrint();
+                return;
+              }
+
+              var safetyTimer = setTimeout(triggerPrint, 2500);
+              Promise.all(
+                imgs.map(function (img) {
+                  var loadPromise = img.complete
+                    ? Promise.resolve()
+                    : new Promise(function (res) {
+                        img.addEventListener('load', res, { once: true });
+                        img.addEventListener('error', res, { once: true });
+                      });
+                  return loadPromise.then(function () {
+                    if (typeof img.decode === 'function') {
+                      return img.decode().catch(function () {});
+                    }
+                  });
+                })
+              ).then(function () {
+                clearTimeout(safetyTimer);
+                triggerPrint();
+              });
+            })();
+          </script>
         </body>
       </html>
     `);
