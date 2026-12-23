@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cube Testing Video Player • Concrete 360</title>
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/logo.png" />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #070d1a;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .card {
+        width: 100%;
+        max-width: 920px;
+        background: #0b1322;
+        border: 1px solid #1e2d46;
+        border-radius: 20px;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px 20px;
+        background: #08101f;
+        border-bottom: 1px solid #1e2d46;
+      }
+      .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        background: rgba(6, 182, 212, 0.14);
+        color: #67e8f9;
+        border: 1px solid rgba(6, 182, 212, 0.35);
+      }
+      h1 {
+        margin: 6px 0 2px 0;
+        font-size: 18px;
+        font-weight: 800;
+        color: #ffffff;
+      }
+      .meta {
+        margin: 0;
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 14px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+        border: 1px solid rgba(6, 182, 212, 0.45);
+        background: rgba(6, 182, 212, 0.16);
+        color: #a5f3fc;
+      }
+      .btn:hover { background: rgba(6, 182, 212, 0.28); }
+      .player-wrap {
+        background: #000000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      video {
+        width: 100%;
+        max-height: 72vh;
+        border-radius: 12px;
+        background: #000000;
+        outline: none;
+      }
+      .error-box {
+        padding: 36px 20px;
+        text-align: center;
+        color: #fca5a5;
+        font-size: 14px;
+      }
+      .footer {
+        padding: 12px 20px;
+        border-top: 1px solid #1e2d46;
+        font-size: 11px;
+        color: #94a3b8;
+        word-break: break-all;
+      }
+      .footer a { color: #67e8f9; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="header">
+        <div>
+          <span class="badge">Concrete 360 • QC Lab Video</span>
+          <h1 id="videoTitle">Concrete Cube Testing Video</h1>
+          <p class="meta" id="videoMeta">IS: 516 Compressive Strength Testing Evidence</p>
+        </div>
+        <div class="actions">
+          <a id="directBtn" class="btn" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">
+            Open / Download Video
+          </a>
+        </div>
+      </div>
+
+      <div class="player-wrap" id="playerWrap">
+        <video id="videoPlayer" controls playsinline webkit-playsinline preload="metadata"></video>
+      </div>
+
+      <div class="footer" id="videoFooter"></div>
+    </div>
+
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var rawSrc = (params.get('src') || '').trim();
+        var title = (params.get('title') || 'Concrete Cube Testing Video').trim();
+        var site = (params.get('site') || '').trim();
+        var grade = (params.get('grade') || '').trim();
+        var date = (params.get('date') || '').trim();
+
+        document.title = title + ' • Concrete 360';
+        document.getElementById('videoTitle').textContent = title;
+
+        var metaParts = [];
+        if (site) metaParts.push('Site: ' + site);
+        if (grade) metaParts.push('Grade: ' + grade);
+        if (date) metaParts.push('Test Date: ' + date);
+        if (metaParts.length > 0) {
+          document.getElementById('videoMeta').textContent = metaParts.join(' • ');
+        }
+
+        var isSafeHttp = /^https?:\/\//i.test(rawSrc);
+        var playerWrap = document.getElementById('playerWrap');
+        var videoEl = document.getElementById('videoPlayer');
+        var directBtn = document.getElementById('directBtn');
+        var footer = document.getElementById('videoFooter');
+
+        if (!isSafeHttp) {
+          playerWrap.innerHTML =
+            '<div class="error-box">No valid public video link was provided in this URL.</div>';
+          return;
+        }
+
+        directBtn.href = rawSrc;
+        directBtn.style.display = 'inline-flex';
+
+        var sourceEl = document.createElement('source');
+        sourceEl.src = rawSrc;
+        var cleanPath = rawSrc.split('?')[0].toLowerCase();
+        if (cleanPath.endsWith('.webm')) sourceEl.type = 'video/webm';
+        else if (cleanPath.endsWith('.mov')) sourceEl.type = 'video/quicktime';
+        else if (cleanPath.endsWith('.ogg') || cleanPath.endsWith('.ogv')) sourceEl.type = 'video/ogg';
+        else sourceEl.type = 'video/mp4';
+
+        videoEl.appendChild(sourceEl);
+        videoEl.src = rawSrc;
+
+        videoEl.addEventListener('error', function () {
+          var notice = document.createElement('p');
+          notice.style.color = '#fcd34d';
+          notice.style.fontSize = '12px';
+          notice.style.marginTop = '12px';
+          notice.innerHTML =
+            'If your browser cannot play this format inline, click <strong>Open / Download Video</strong> above.';
+          playerWrap.appendChild(notice);
+        }, { once: true });
+
+        var link = document.createElement('a');
+        link.href = rawSrc;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = rawSrc;
+        footer.appendChild(document.createTextNode('Source URL: '));
+        footer.appendChild(link);
+      })();
+    </script>
+  </body>
+</html>
