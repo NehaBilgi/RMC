@@ -19,6 +19,9 @@ const DEDICATED_STORAGE_KEYS = new Set([
   'concrete360_mix_designs',
   'concrete360_mixes_GGBS',
   'concrete360_silo_inward_entries',
+  'concrete360_aggregate_sieve_reports',
+  'concrete360_msand_sieve_reports',
+  'concrete360_aiv_test_reports',
   'CONSTRUCTION_PRO_FLEET_VEHICLES_V1'
 ]);
 
@@ -490,26 +493,153 @@ class CloudStorageService {
           const sName = (st.site_name || '').trim().toUpperCase();
           if (!sName) return;
           if (!testsBySite[sName]) testsBySite[sName] = [];
+          const raw = st.raw_data && typeof st.raw_data === 'object' ? st.raw_data : {};
+          const parsedCubes =
+            Array.isArray(raw.cubes) && raw.cubes.length > 0
+              ? raw.cubes
+              : Array.isArray(st.cubes) && st.cubes.length > 0
+                ? st.cubes
+                : undefined;
+
           testsBySite[sName].push({
+            ...raw,
             id: st.id,
+            reportRef: raw.reportRef || st.report_ref || '',
             siteName: st.site_name,
             siteKey: st.site_name,
-            testDate: st.test_date,
-            mixGrade: st.mix_grade,
-            batchVehicleNo: st.batch_vehicle_no || '',
-            slumpMm: Number(st.slump_mm || 0),
-            concreteTempC: Number(st.concrete_temp_c || 0),
-            cube7DayMpa: st.cube_7day_mpa !== null && st.cube_7day_mpa !== undefined ? Number(st.cube_7day_mpa) : undefined,
-            cube28DayMpa: st.cube_28day_mpa !== null && st.cube_28day_mpa !== undefined ? Number(st.cube_28day_mpa) : undefined,
-            testStatus: st.test_status || 'PENDING',
-            testedBy: st.tested_by || 'QC Engineer',
-            remarks: st.remarks || ''
+            testDate: raw.testDate || st.test_date,
+            castingDate: raw.castingDate || st.casting_date || raw.testDate || st.test_date,
+            structureElement: raw.structureElement || st.structure_element || '',
+            mixDesignBatch: raw.mixDesignBatch || st.mix_design_batch || '',
+            cubeSizeArea: raw.cubeSizeArea || st.cube_size_area || '150 x 150 x 150 mm (22,500 mm²)',
+            mixGrade: raw.mixGrade || st.mix_grade,
+            ageDays: Number(raw.ageDays ?? st.age_days ?? 28),
+            ...(parsedCubes ? { cubes: parsedCubes } : {}),
+            cubeMark: raw.cubeMark || st.batch_vehicle_no || 'C-1',
+            batchVehicleNo: raw.batchVehicleNo || st.batch_vehicle_no || '',
+            slumpMm: Number(raw.slumpMm ?? st.slump_mm ?? 0),
+            concreteTempC: Number(raw.concreteTempC ?? st.concrete_temp_c ?? 0),
+            cubeWeightKg:
+              raw.cubeWeightKg ??
+              (st.cube_weight_kg !== null && st.cube_weight_kg !== undefined ? Number(st.cube_weight_kg) : undefined),
+            failureLoadKn:
+              raw.failureLoadKn ??
+              (st.failure_load_kn !== null && st.failure_load_kn !== undefined ? Number(st.failure_load_kn) : undefined),
+            compStrengthMpa:
+              raw.compStrengthMpa ??
+              (st.comp_strength_mpa !== null && st.comp_strength_mpa !== undefined ? Number(st.comp_strength_mpa) : undefined),
+            cube7DayMpa:
+              raw.cube7DayMpa ??
+              (st.cube_7day_mpa !== null && st.cube_7day_mpa !== undefined ? Number(st.cube_7day_mpa) : undefined),
+            cube28DayMpa:
+              raw.cube28DayMpa ??
+              (st.cube_28day_mpa !== null && st.cube_28day_mpa !== undefined ? Number(st.cube_28day_mpa) : undefined),
+            photoBefore: raw.photoBefore ?? st.photo_before ?? undefined,
+            photoAfter: raw.photoAfter ?? st.photo_after ?? undefined,
+            videoUrl: raw.videoUrl ?? st.video_url ?? undefined,
+            testStatus: raw.testStatus || st.test_status || 'PENDING',
+            testedBy: raw.testedBy || st.tested_by || 'QC Engineer',
+            checkedBy: raw.checkedBy || st.checked_by || '',
+            approvedBy: raw.approvedBy || st.approved_by || '',
+            remarks: raw.remarks || st.remarks || ''
           });
         });
 
         Object.entries(testsBySite).forEach(([sName, list]) => {
           writeIfChanged(`concrete360_site_tests_${sName}`, JSON.stringify(list), 'concrete360_site_tests_updated');
         });
+      }
+
+      // 4b. PULL AGGREGATE SIEVE REPORTS
+      try {
+        const { data: aggData, error: aggErr } = await (client as any)
+          .from('aggregate_sieve_reports')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!aggErr && Array.isArray(aggData)) {
+          const aggList = aggData.map((r: any) => {
+            const raw = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+            return {
+              ...raw,
+              id: r.id,
+              testDate: raw.testDate || r.test_date || '',
+              sourceQuarry: raw.sourceQuarry ?? r.source_quarry ?? '',
+              condition: raw.condition ?? r.condition ?? 'Oven Dried / Dry',
+              weights20: raw.weights20 || r.weights_20 || {},
+              weights10: raw.weights10 || r.weights_10 || {},
+              observations: raw.observations ?? r.observations ?? '',
+              testedBy: raw.testedBy ?? r.tested_by ?? 'Lab Technician / QC Officer',
+              checkedBy: raw.checkedBy ?? r.checked_by ?? 'Quality Control Engineer',
+              approvedBy: raw.approvedBy ?? r.approved_by ?? 'Resident Engineer / QA Head'
+            };
+          });
+          writeIfChanged('concrete360_aggregate_sieve_reports', JSON.stringify(aggList), 'concrete360_lab_reports_updated');
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] aggregate_sieve_reports pull warning:', e);
+      }
+
+      // 4c. PULL M-SAND SIEVE REPORTS
+      try {
+        const { data: msandData, error: msandErr } = await (client as any)
+          .from('msand_sieve_reports')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!msandErr && Array.isArray(msandData)) {
+          const msandList = msandData.map((r: any) => {
+            const raw = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+            return {
+              ...raw,
+              id: r.id,
+              testDate: raw.testDate || r.test_date || '',
+              sourceQuarry: raw.sourceQuarry ?? r.source_quarry ?? '',
+              weights: raw.weights || r.weights || {},
+              observations: raw.observations ?? r.observations ?? '',
+              testedBy: raw.testedBy ?? r.tested_by ?? 'Lab Technician / QC Officer',
+              checkedBy: raw.checkedBy ?? r.checked_by ?? 'Quality Control Engineer',
+              approvedBy: raw.approvedBy ?? r.approved_by ?? 'Quality Head / Plant Incharge'
+            };
+          });
+          writeIfChanged('concrete360_msand_sieve_reports', JSON.stringify(msandList), 'concrete360_lab_reports_updated');
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] msand_sieve_reports pull warning:', e);
+      }
+
+      // 4d. PULL AIV TEST REPORTS
+      try {
+        const { data: aivData, error: aivErr } = await (client as any)
+          .from('aiv_test_reports')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!aivErr && Array.isArray(aivData)) {
+          const aivList = aivData.map((r: any) => {
+            const raw = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+            return {
+              ...raw,
+              id: r.id,
+              reportRef: raw.reportRef ?? r.report_ref ?? '',
+              testDate: raw.testDate || r.test_date || '',
+              sourceQuarry: raw.sourceQuarry ?? r.source_quarry ?? '',
+              aggregateType: raw.aggregateType ?? r.aggregate_type ?? '20 mm',
+              testFraction: raw.testFraction ?? r.test_fraction ?? 'Passing 22.5 mm & Retained on 20 mm',
+              sampleCondition: raw.sampleCondition ?? r.sample_condition ?? 'Oven Dried (100-110°C for 4 hrs)',
+              hammerBlows: raw.hammerBlows ?? r.hammer_blows ?? '15 Blows (Drop Height: 380 ± 5 mm)',
+              appType: (raw.appType || r.app_type) === 'wearing' ? 'wearing' : 'general',
+              trials: Array.isArray(raw.trials) ? raw.trials : Array.isArray(r.trials) ? r.trials : [],
+              observations: raw.observations ?? r.observations ?? '',
+              testedBy: raw.testedBy ?? r.tested_by ?? 'Lab Technician / QC Officer',
+              checkedBy: raw.checkedBy ?? r.checked_by ?? 'Quality Control Engineer',
+              approvedBy: raw.approvedBy ?? r.approved_by ?? 'Quality Head / Plant Incharge'
+            };
+          });
+          writeIfChanged('concrete360_aiv_test_reports', JSON.stringify(aivList), 'concrete360_lab_reports_updated');
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] aiv_test_reports pull warning:', e);
       }
 
       // 5. PULL DEDICATED TRANSIT MIXERS & PUMPS TABLE
@@ -1461,28 +1591,133 @@ class CloudStorageService {
 
       // SITE TESTS TABLE
       else if (key.startsWith('concrete360_site_tests_')) {
-        const siteName = key.replace('concrete360_site_tests_', '');
+        const siteName = key.replace('concrete360_site_tests_', '').trim().toUpperCase();
         if (Array.isArray(data)) {
           const testRows = data.map((st: any) => ({
             id: String(st.id || `test-${Date.now()}`),
             site_name: siteName,
+            report_ref: st.reportRef || '',
             test_date: st.testDate || new Date().toISOString().split('T')[0],
+            casting_date: st.castingDate || st.testDate || '',
+            structure_element: st.structureElement || '',
+            mix_design_batch: st.mixDesignBatch || '',
+            cube_size_area: st.cubeSizeArea || '150 x 150 x 150 mm (22,500 mm²)',
             mix_grade: st.mixGrade || 'M25',
-            batch_vehicle_no: st.batchVehicleNo || '',
+            age_days: Number(st.ageDays ?? 28),
+            cubes: Array.isArray(st.cubes) ? st.cubes : [],
+            batch_vehicle_no: st.batchVehicleNo || st.cubeMark || '',
             slump_mm: Number(st.slumpMm || 0),
             concrete_temp_c: Number(st.concreteTempC || 0),
+            cube_weight_kg: st.cubeWeightKg !== undefined && st.cubeWeightKg !== null && st.cubeWeightKg !== '' ? Number(st.cubeWeightKg) : null,
+            failure_load_kn: st.failureLoadKn !== undefined && st.failureLoadKn !== null && st.failureLoadKn !== '' ? Number(st.failureLoadKn) : null,
+            comp_strength_mpa: st.compStrengthMpa !== undefined && st.compStrengthMpa !== null && st.compStrengthMpa !== '' ? Number(st.compStrengthMpa) : null,
             cube_7day_mpa: st.cube7DayMpa !== undefined && st.cube7DayMpa !== null && st.cube7DayMpa !== '' ? Number(st.cube7DayMpa) : null,
             cube_28day_mpa: st.cube28DayMpa !== undefined && st.cube28DayMpa !== null && st.cube28DayMpa !== '' ? Number(st.cube28DayMpa) : null,
+            photo_before: st.photoBefore || null,
+            photo_after: st.photoAfter || null,
+            video_url: st.videoUrl || null,
             test_status: st.testStatus || 'PASSED',
-            tested_by: st.testedBy || 'adminbilgi',
+            tested_by: st.testedBy || 'QC Engineer',
+            checked_by: st.checkedBy || '',
+            approved_by: st.approvedBy || '',
             remarks: st.remarks || '',
+            raw_data: st,
             updated_at: new Date().toISOString()
           }));
 
           if (testRows.length > 0) {
-            await (client as any)
+            const { error: upsertErr } = await (client as any)
               .from('site_tests')
               .upsert(testRows, { onConflict: 'id' });
+            if (upsertErr) {
+              const fallbackRows = testRows.map((r: any) => ({
+                id: r.id,
+                site_name: r.site_name,
+                test_date: r.test_date,
+                mix_grade: r.mix_grade,
+                batch_vehicle_no: r.batch_vehicle_no,
+                slump_mm: r.slump_mm,
+                concrete_temp_c: r.concrete_temp_c,
+                cube_7day_mpa: r.cube_7day_mpa,
+                cube_28day_mpa: r.cube_28day_mpa,
+                test_status: r.test_status,
+                tested_by: r.tested_by,
+                remarks: r.remarks,
+                updated_at: r.updated_at
+              }));
+              await (client as any).from('site_tests').upsert(fallbackRows, { onConflict: 'id' });
+            }
+          }
+        }
+      }
+
+      // AGGREGATE SIEVE REPORTS TABLE
+      else if (key === 'concrete360_aggregate_sieve_reports') {
+        if (Array.isArray(data)) {
+          const rows = data.map((r: any) => ({
+            id: String(r.id || `AGG-${Date.now()}`),
+            test_date: r.testDate || new Date().toISOString().split('T')[0],
+            source_quarry: r.sourceQuarry || '',
+            condition: r.condition || 'Oven Dried / Dry',
+            weights_20: r.weights20 || {},
+            weights_10: r.weights10 || {},
+            observations: r.observations || '',
+            tested_by: r.testedBy || '',
+            checked_by: r.checkedBy || '',
+            approved_by: r.approvedBy || '',
+            raw_data: r,
+            updated_at: new Date().toISOString()
+          }));
+          if (rows.length > 0) {
+            await (client as any).from('aggregate_sieve_reports').upsert(rows, { onConflict: 'id' });
+          }
+        }
+      }
+
+      // M-SAND SIEVE REPORTS TABLE
+      else if (key === 'concrete360_msand_sieve_reports') {
+        if (Array.isArray(data)) {
+          const rows = data.map((r: any) => ({
+            id: String(r.id || `MSAND-${Date.now()}`),
+            test_date: r.testDate || new Date().toISOString().split('T')[0],
+            source_quarry: r.sourceQuarry || '',
+            weights: r.weights || {},
+            observations: r.observations || '',
+            tested_by: r.testedBy || '',
+            checked_by: r.checkedBy || '',
+            approved_by: r.approvedBy || '',
+            raw_data: r,
+            updated_at: new Date().toISOString()
+          }));
+          if (rows.length > 0) {
+            await (client as any).from('msand_sieve_reports').upsert(rows, { onConflict: 'id' });
+          }
+        }
+      }
+
+      // AIV TEST REPORTS TABLE
+      else if (key === 'concrete360_aiv_test_reports') {
+        if (Array.isArray(data)) {
+          const rows = data.map((r: any) => ({
+            id: String(r.id || `AIV-${Date.now()}`),
+            report_ref: r.reportRef || '',
+            test_date: r.testDate || new Date().toISOString().split('T')[0],
+            source_quarry: r.sourceQuarry || '',
+            aggregate_type: r.aggregateType || '20 mm',
+            test_fraction: r.testFraction || '',
+            sample_condition: r.sampleCondition || '',
+            hammer_blows: r.hammerBlows || '',
+            app_type: r.appType || 'general',
+            trials: Array.isArray(r.trials) ? r.trials : [],
+            observations: r.observations || '',
+            tested_by: r.testedBy || '',
+            checked_by: r.checkedBy || '',
+            approved_by: r.approvedBy || '',
+            raw_data: r,
+            updated_at: new Date().toISOString()
+          }));
+          if (rows.length > 0) {
+            await (client as any).from('aiv_test_reports').upsert(rows, { onConflict: 'id' });
           }
         }
       }
@@ -1947,6 +2182,9 @@ class CloudStorageService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'haulage_trips' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'haulage_vehicles' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'site_tests' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'aggregate_sieve_reports' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'msand_sieve_reports' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'aiv_test_reports' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'transit_mixers' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'site_measurements' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'company_profile' }, () => this.schedulePullFromCloud())
