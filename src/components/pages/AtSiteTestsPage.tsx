@@ -495,6 +495,64 @@ const normalizeTestCubes = (test: ConcreteSiteTest): CubeReadingEntry[] => {
   ];
 };
 
+const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Failed to decode image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+
+const mergeSiteTestsPreservingMedia = (
+  incoming: ConcreteSiteTest[],
+  previous: ConcreteSiteTest[]
+): ConcreteSiteTest[] => {
+  const prevById = new Map(previous.map((t) => [t.id, t]));
+  return incoming.map((t) => {
+    const prev = prevById.get(t.id);
+    if (!prev) return t;
+
+    const prevCubes = normalizeTestCubes(prev);
+    const nextCubes = normalizeTestCubes(t).map((c, idx) => {
+      const matched =
+        prevCubes.find((pc) => pc.id === c.id || pc.cubeMark === c.cubeMark) || prevCubes[idx];
+      return {
+        ...c,
+        photoBefore: c.photoBefore || matched?.photoBefore,
+        photoAfter: c.photoAfter || matched?.photoAfter,
+        videoUrl: c.videoUrl || matched?.videoUrl,
+        videoName: c.videoName || matched?.videoName,
+        videoStoragePath: c.videoStoragePath || matched?.videoStoragePath
+      };
+    });
+
+    return {
+      ...t,
+      cubes: nextCubes,
+      photoBefore: t.photoBefore || nextCubes[0]?.photoBefore || prev.photoBefore,
+      photoAfter: t.photoAfter || nextCubes[0]?.photoAfter || prev.photoAfter,
+      videoUrl: t.videoUrl || nextCubes[0]?.videoUrl || prev.videoUrl
+    };
+  });
+};
+
 const isDirectVideoFileUrl = (url: string): boolean => {
   const clean = url.split('?')[0].toLowerCase();
   return (
@@ -1521,7 +1579,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 <td>Net weight of aggregate sample taken, A = (W₂ - W₁) in g</td>
                 <td class="center">${calc.trials[0].a > 0 ? calc.trials[0].a : ''}</td>
                 <td class="center">${calc.trials[1].a > 0 ? calc.trials[1].a : ''}</td>
-                <td class="center">${calc.trials[2].a > 0 ? calc.trials[2].a : ''}</td>
+                <td className="center">${calc.trials[2].a > 0 ? calc.trials[2].a : ''}</td>
               </tr>
               <tr>
                 <td class="center">4</td>
@@ -1532,7 +1590,7 @@ export const AtSiteTestsPage: React.FC = () => {
               </tr>
               <tr>
                 <td class="center">5</td>
-                <td>Weight of fraction retained on 2.36 mm IS sieve (C) in g</td>
+                <td>Weight of fraction retained on 2.36 mm IS sieve after 15 blows (C) in g</td>
                 <td class="center">${valOrBlank(rep.trials[0].c)}</td>
                 <td class="center">${valOrBlank(rep.trials[1].c)}</td>
                 <td class="center">${valOrBlank(rep.trials[2].c)}</td>
@@ -1709,7 +1767,7 @@ export const AtSiteTestsPage: React.FC = () => {
     const handleSync = () => {
       const details = getOngoingSiteDetails();
       setActiveSiteInfo(details);
-      setTests(loadSiteTests(details.siteName));
+      setTests((prev) => mergeSiteTestsPreservingMedia(loadSiteTests(details.siteName), prev));
       setAggReports(loadAggregateReports());
       setMsandReports(loadMSandReports());
       setAivReports(loadAivReports());
@@ -1761,6 +1819,9 @@ export const AtSiteTestsPage: React.FC = () => {
       window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated', { detail: updatedList }));
     } catch (e) {
       console.error('Failed to update storage', e);
+      window.alert(
+        'Storage limit reached while saving photos locally. Try deleting old test sheets or uploading smaller photos.'
+      );
     }
   };
 
@@ -1842,20 +1903,21 @@ export const AtSiteTestsPage: React.FC = () => {
     }));
   };
 
-  const handleCubePhotoUpload = (
+  const handleCubePhotoUpload = async (
     cubeId: string,
     field: 'photoBefore' | 'photoAfter',
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateCubeField(cubeId, field, reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUrl(file, 1280, 0.72);
+      updateCubeField(cubeId, field, compressed);
+    } catch (err) {
+      console.error('Photo compression failed:', err);
+      window.alert('Could not process the selected photo. Please try a different image.');
+    }
   };
 
   const handleCubeVideoUpload = async (
@@ -2041,7 +2103,12 @@ export const AtSiteTestsPage: React.FC = () => {
             JSON.stringify([payload, ...existingTarget])
           );
           window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated'));
-        } catch {}
+        } catch (err) {
+          console.error('Failed to save site test locally', err);
+          window.alert(
+            'Storage limit reached while saving photos locally. Try deleting old test sheets or uploading smaller photos.'
+          );
+        }
       }
     });
     cloudStorage.markLocalWrite();
@@ -2268,7 +2335,27 @@ export const AtSiteTestsPage: React.FC = () => {
             <span>IS: 516 / IS: 456:2000</span>
           </div>
 
-          <script>window.print();</script>
+          <script>
+            (function () {
+              const imgs = Array.from(document.images);
+              if (imgs.length === 0) {
+                window.print();
+                return;
+              }
+              let loaded = 0;
+              const done = () => {
+                loaded += 1;
+                if (loaded >= imgs.length) window.print();
+              };
+              imgs.forEach((img) => {
+                if (img.complete) done();
+                else {
+                  img.addEventListener('load', done, { once: true });
+                  img.addEventListener('error', done, { once: true });
+                }
+              });
+            })();
+          </script>
         </body>
       </html>
     `);
@@ -3525,7 +3612,7 @@ export const AtSiteTestsPage: React.FC = () => {
                             type="file"
                             accept="image/*"
                             className="hidden"
-                            onChange={(e) => handleCubePhotoUpload(cube.id, 'photoBefore', e)}
+                            onChange={(e) => void handleCubePhotoUpload(cube.id, 'photoBefore', e)}
                           />
                         </label>
 
@@ -3549,7 +3636,7 @@ export const AtSiteTestsPage: React.FC = () => {
                             type="file"
                             accept="image/*"
                             className="hidden"
-                            onChange={(e) => handleCubePhotoUpload(cube.id, 'photoAfter', e)}
+                            onChange={(e) => void handleCubePhotoUpload(cube.id, 'photoAfter', e)}
                           />
                         </label>
                       </div>
