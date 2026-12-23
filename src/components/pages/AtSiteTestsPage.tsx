@@ -554,6 +554,35 @@ const parseLocalVideoId = (url: string): string | null => {
   return id || null;
 };
 
+const escapeHtmlAttr = (val: string): string =>
+  val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const buildPrintVideoLinkHtml = (cubeMark: string, rawUrl?: string): string => {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+
+  if (url.startsWith('local-video://')) {
+    return `<div class="video-link-box"><strong>Testing Video:</strong> Stored locally in this browser only (paste an <code>https://</code> link for external/PDF playback).</div>`;
+  }
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const viewerUrl =
+    origin && /^https?:\/\//i.test(origin)
+      ? `${origin}/cube-video.html?title=${encodeURIComponent(`${cubeMark} Testing Video`)}&src=${encodeURIComponent(url)}`
+      : url;
+
+  const safeHref = escapeHtmlAttr(viewerUrl);
+  const safeLabel = escapeHtmlAttr(url);
+  const safeTitle = escapeHtmlAttr(`${cubeMark} Testing Video`);
+
+  return `<div class="video-link-box"><strong>Testing Video Link:</strong> <a href="${safeHref}" target="_blank" rel="noopener noreferrer" onclick="if(window.opener||window.open){try{window.open(this.href,'cubeVideoPopup','width=920,height=580,resizable=yes,scrollbars=yes');return false;}catch(e){}}" data-title="${safeTitle}">${safeLabel}</a></div>`;
+};
+
 const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -2309,15 +2338,7 @@ export const AtSiteTestsPage: React.FC = () => {
               ${c.photoAfter ? `<img src="${c.photoAfter}" alt="After Failure" />` : `<div class="photo-placeholder">[Attach / Paste Cube ${idx + 1} Photo - After Failure]</div>`}
             </div>
           </div>
-          ${
-            c.videoUrl
-              ? `<div class="video-link-box"><strong>Testing Video Link:</strong> ${
-                  c.videoUrl.startsWith('local-video://')
-                    ? `${c.videoUrl} (Local browser video)`
-                    : `<a href="${c.videoUrl}" target="_blank" rel="noopener noreferrer">${c.videoUrl}</a>`
-                }</div>`
-              : ''
-          }
+          ${buildPrintVideoLinkHtml(c.cubeMark || `Cube ${idx + 1}`, c.videoUrl)}
         `
       )
       .join('');
