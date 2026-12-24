@@ -26,6 +26,18 @@ import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/acces
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 import { generateCubeTestPdfBlob } from '../../utils/cubeTestPdf';
+import {
+  CubeTestAlertItem,
+  CubeScheduleRow,
+  CUBE_ALERTS_EVENT,
+  CUBE_PREFILL_EVENT,
+  computeAllSitesCubeAlerts as computeSharedCubeAlerts,
+  computeAllSitesCubeSchedule as computeSharedCubeSchedule,
+  readCheckedCubeAlerts as readSharedCheckedCubeAlerts,
+  persistCheckedCubeAlert,
+  isCubeMilestoneChecked,
+  consumeCubeTestPrefill
+} from '../../utils/cubeSchedule';
 
 export interface CubeReadingEntry {
   id: string;
@@ -210,31 +222,6 @@ const buildPrintCompanyBlock = (
 
 const MODAL_SCROLL_CLASS =
   'space-y-4 px-6 pb-6 pt-4 overflow-y-auto flex-1 min-h-0 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-button]:hidden [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-track]:my-3 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400/50 hover:[&::-webkit-scrollbar-thumb]:bg-slate-400/80';
-
-interface CubeTestAlertItem {
-  alertKey: string;
-  siteName: string;
-  siteLocation: string;
-  billDate: string;
-  mixGrade: string;
-  ageDays: 7 | 14 | 28;
-  daysSinceBill: number;
-  cubesCount: number;
-  loadsCount: number;
-}
-
-interface CubeScheduleRow {
-  scheduleKey: string;
-  siteName: string;
-  siteLocation: string;
-  castDate: string;
-  mixGrade: string;
-  due7Date: string;
-  due14Date: string;
-  due28Date: string;
-  daysSinceCast: number;
-  loadsCount: number;
-}
 
 interface CubeFormRow {
   id: string;
@@ -770,137 +757,6 @@ const getSiteDetailsFromOngoing = (siteKey: string) => {
     }
   } catch {}
   return { clientName: cleanSite, structureElement: '', mixGrade: 'M25' };
-};
-
-const computeAllSitesCubeAlerts = (checkedSet: Set<string>): CubeTestAlertItem[] => {
-  const todayIso = getTodayLocalIso();
-  const grouped = new Map<
-    string,
-    { siteName: string; siteLocation: string; billDate: string; mixGrade: string; loadsCount: number }
-  >();
-  const seenInvoiceKeys = new Set<string>();
-
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith('concrete360_site_invoices_')) continue;
-      const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
-      if (!sKey || sKey === 'DIRECT_PARTY') continue;
-
-      const invList = JSON.parse(localStorage.getItem(key) || '[]');
-      if (!Array.isArray(invList)) continue;
-
-      invList.forEach((inv: any, idx: number) => {
-        const normDate = normalizeDateIso(inv?.date || inv?.tripDate);
-        if (!normDate) return;
-
-        const vol = Number(inv?.volumeM3) || 0;
-        const dedupKey =
-          String(inv?.id || '').trim() ||
-          `${sKey}|${String(inv?.invoiceNo || idx).trim()}|${normDate}|${vol}`;
-        if (seenInvoiceKeys.has(dedupKey)) return;
-        seenInvoiceKeys.add(dedupKey);
-
-        const siteLocation = String(inv?.siteLocation || inv?.siteAddress || '').trim();
-        const mixGrade = String(inv?.mixGrade || 'M25').toUpperCase();
-        const grpKey = `${sKey}|${siteLocation.toLowerCase()}|${normDate}|${mixGrade}`;
-        const existing = grouped.get(grpKey);
-        if (existing) {
-          existing.loadsCount += 1;
-        } else {
-          grouped.set(grpKey, {
-            siteName: sKey,
-            siteLocation,
-            billDate: normDate,
-            mixGrade,
-            loadsCount: 1
-          });
-        }
-      });
-    }
-  } catch {}
-
-  const milestones: Array<7 | 14 | 28> = [7, 14, 28];
-  const alerts: CubeTestAlertItem[] = [];
-
-  grouped.forEach((grp) => {
-    const daysSince = getDiffDaysFromIso(grp.billDate, todayIso);
-    if (daysSince < 7) return;
-
-    milestones.forEach((age) => {
-      if (daysSince === age || daysSince === age + 1) {
-        const alertKey = `${grp.siteName}|${grp.siteLocation.toLowerCase()}|${grp.billDate}|${grp.mixGrade}|${age}D`;
-        if (!checkedSet.has(alertKey)) {
-          alerts.push({
-            alertKey,
-            siteName: grp.siteName,
-            siteLocation: grp.siteLocation,
-            billDate: grp.billDate,
-            mixGrade: grp.mixGrade,
-            ageDays: age,
-            daysSinceBill: daysSince,
-            cubesCount: 3,
-            loadsCount: grp.loadsCount
-          });
-        }
-      }
-    });
-  });
-
-  return alerts.sort((a, b) => a.ageDays - b.ageDays || a.siteName.localeCompare(b.siteName));
-};
-
-const computeAllSitesCubeSchedule = (): CubeScheduleRow[] => {
-  const todayIso = getTodayLocalIso();
-  const grouped = new Map<string, CubeScheduleRow>();
-  const seenInvoiceKeys = new Set<string>();
-
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith('concrete360_site_invoices_')) continue;
-      const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
-      if (!sKey || sKey === 'DIRECT_PARTY') continue;
-
-      const invList = JSON.parse(localStorage.getItem(key) || '[]');
-      if (!Array.isArray(invList)) continue;
-
-      invList.forEach((inv: any, idx: number) => {
-        const normDate = normalizeDateIso(inv?.date || inv?.tripDate);
-        if (!normDate) return;
-
-        const vol = Number(inv?.volumeM3) || 0;
-        const dedupKey =
-          String(inv?.id || '').trim() ||
-          `${sKey}|${String(inv?.invoiceNo || idx).trim()}|${normDate}|${vol}`;
-        if (seenInvoiceKeys.has(dedupKey)) return;
-        seenInvoiceKeys.add(dedupKey);
-
-        const siteLocation = String(inv?.siteLocation || inv?.siteAddress || '').trim();
-        const mixGrade = String(inv?.mixGrade || 'M25').toUpperCase();
-        const grpKey = `${sKey}|${siteLocation.toLowerCase()}|${normDate}|${mixGrade}`;
-        const existing = grouped.get(grpKey);
-        if (existing) {
-          existing.loadsCount += 1;
-        } else {
-          grouped.set(grpKey, {
-            scheduleKey: grpKey,
-            siteName: sKey,
-            siteLocation,
-            castDate: normDate,
-            mixGrade,
-            due7Date: addDaysIso(normDate, 7),
-            due14Date: addDaysIso(normDate, 14),
-            due28Date: addDaysIso(normDate, 28),
-            daysSinceCast: getDiffDaysFromIso(normDate, todayIso),
-            loadsCount: 1
-          });
-        }
-      });
-    }
-  } catch {}
-
-  return Array.from(grouped.values()).sort((a, b) => b.castDate.localeCompare(a.castDate));
 };
 
 const loadAggregateReports = (): AggregateSieveReport[] => {
@@ -1928,9 +1784,11 @@ export const AtSiteTestsPage: React.FC = () => {
   const [tests, setTests] = useState<ConcreteSiteTest[]>(() => loadSiteTests(activeSiteInfo.siteName));
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [checkedCubeAlerts, setCheckedCubeAlerts] = useState<Set<string>>(() => readCheckedCubeAlerts());
+  const [checkedCubeAlerts, setCheckedCubeAlerts] = useState<Set<string>>(() =>
+    readSharedCheckedCubeAlerts()
+  );
   const [cubeAlerts, setCubeAlerts] = useState<CubeTestAlertItem[]>(() =>
-    computeAllSitesCubeAlerts(readCheckedCubeAlerts())
+    computeSharedCubeAlerts(readSharedCheckedCubeAlerts())
   );
   const [isAlertPopupOpen, setIsAlertPopupOpen] = useState<boolean>(false);
 
@@ -2039,6 +1897,39 @@ export const AtSiteTestsPage: React.FC = () => {
   useEffect(() => {
     void cloudStorage.pullFromCloud({ silent: true });
 
+    const handlePrefill = () => {
+      const prefill = consumeCubeTestPrefill();
+      if (!prefill || !canCreate) return;
+      const targetSite = extractCleanSiteName(prefill.siteName);
+      const ongoingInfo = getSiteDetailsFromOngoing(targetSite);
+      const safeGrade = ['M15', 'M20', 'M25', 'M30', 'M35', 'M40', 'M45', 'M50'].includes(
+        String(prefill.mixGrade || '').toUpperCase()
+      )
+        ? String(prefill.mixGrade).toUpperCase()
+        : ongoingInfo.mixGrade || 'M25';
+      const count = Math.max(1, prefill.cubesCount || 3);
+      setEditingTestId(null);
+      setFormData({
+        siteName: targetSite,
+        structureElement: prefill.siteLocation
+          ? `${ongoingInfo.structureElement || 'Structural Element'} (${prefill.siteLocation})`
+          : ongoingInfo.structureElement || '',
+        cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
+        mixGrade: safeGrade,
+        castingDate: prefill.castingDate,
+        testDate: prefill.testDate || addDaysIso(prefill.castingDate, prefill.ageDays || 7),
+        cubes: Array.from({ length: count }, (_, idx) => makeEmptyCubeRow(idx + 1)),
+        testedBy: 'Lab Technician / QC Officer',
+        checkedBy: 'Quality Control Engineer',
+        approvedBy: 'Quality Head / Client Rep.',
+        remarks: `${prefill.ageDays}-Day IS: 516 Cube Set (${count} Cubes) • Cast ${formatDateDDMMYYYY(prefill.castingDate)}`
+      });
+      setIsAlertPopupOpen(false);
+      setIsModalOpen(true);
+    };
+
+    handlePrefill();
+
     const handleSync = () => {
       const details = getOngoingSiteDetails();
       setActiveSiteInfo(details);
@@ -2047,9 +1938,9 @@ export const AtSiteTestsPage: React.FC = () => {
       setMsandReports(loadMSandReports());
       setAivReports(loadAivReports());
       setCompanyPrintInfo(readCompanyPrintInfo());
-      const latestChecked = readCheckedCubeAlerts();
+      const latestChecked = readSharedCheckedCubeAlerts();
       setCheckedCubeAlerts(latestChecked);
-      setCubeAlerts(computeAllSitesCubeAlerts(latestChecked));
+      setCubeAlerts(computeSharedCubeAlerts(latestChecked));
     };
 
     window.addEventListener('concrete360_site_switched', handleSync);
@@ -2058,6 +1949,8 @@ export const AtSiteTestsPage: React.FC = () => {
     window.addEventListener('concrete360_lab_reports_updated', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_company_updated', handleSync);
+    window.addEventListener(CUBE_ALERTS_EVENT, handleSync);
+    window.addEventListener(CUBE_PREFILL_EVENT, handlePrefill);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
@@ -2067,24 +1960,59 @@ export const AtSiteTestsPage: React.FC = () => {
       window.removeEventListener('concrete360_lab_reports_updated', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_company_updated', handleSync);
+      window.removeEventListener(CUBE_ALERTS_EVENT, handleSync);
+      window.removeEventListener(CUBE_PREFILL_EVENT, handlePrefill);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
   }, []);
 
   const handleMarkCubeAlertChecked = (alertKey: string) => {
-    const nextChecked = new Set(checkedCubeAlerts);
-    nextChecked.add(alertKey);
-    setCheckedCubeAlerts(nextChecked);
     cloudStorage.markLocalWrite();
-    try {
-      localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(nextChecked)));
-    } catch {}
-    const remaining = computeAllSitesCubeAlerts(nextChecked);
+    const nextChecked = persistCheckedCubeAlert(alertKey);
+    setCheckedCubeAlerts(nextChecked);
+    const remaining = computeSharedCubeAlerts(nextChecked);
     setCubeAlerts(remaining);
     if (remaining.length === 0) {
       setIsAlertPopupOpen(false);
     }
+  };
+
+  const handleOpenThreeCubeTestSheet = (target: {
+    siteName: string;
+    siteLocation?: string;
+    castingDate: string;
+    testDate: string;
+    mixGrade: string;
+    ageDays: 7 | 28;
+  }) => {
+    if (!canCreate) return;
+    const cleanTarget = extractCleanSiteName(target.siteName);
+    const ongoingInfo = getSiteDetailsFromOngoing(cleanTarget);
+    const safeGrade = ['M15', 'M20', 'M25', 'M30', 'M35', 'M40', 'M45', 'M50'].includes(
+      String(target.mixGrade || '').toUpperCase()
+    )
+      ? String(target.mixGrade).toUpperCase()
+      : ongoingInfo.mixGrade || 'M25';
+
+    setEditingTestId(null);
+    setFormData({
+      siteName: cleanTarget,
+      structureElement: target.siteLocation
+        ? `${ongoingInfo.structureElement || 'Structural Element'} (${target.siteLocation})`
+        : ongoingInfo.structureElement || '',
+      cubeSizeArea: '150 x 150 x 150 mm (22,500 mm²)',
+      mixGrade: safeGrade,
+      castingDate: target.castingDate,
+      testDate: target.testDate,
+      cubes: [makeEmptyCubeRow(1), makeEmptyCubeRow(2), makeEmptyCubeRow(3)],
+      testedBy: 'Lab Technician / QC Officer',
+      checkedBy: 'Quality Control Engineer',
+      approvedBy: 'Quality Head / Client Rep.',
+      remarks: `${target.ageDays}-Day IS: 516 Cube Set (3 Cubes) • Cast ${formatDateDDMMYYYY(target.castingDate)}`
+    });
+    setIsAlertPopupOpen(false);
+    setIsModalOpen(true);
   };
 
   const saveToStorage = async (updatedList: ConcreteSiteTest[]) => {
@@ -2117,7 +2045,7 @@ export const AtSiteTestsPage: React.FC = () => {
   }, [tests, fromDate, toDate, searchQuery]);
 
   const cubeScheduleRows = useMemo(() => {
-    const allRows = computeAllSitesCubeSchedule();
+    const allRows = computeSharedCubeSchedule();
     return allRows.filter((row) => {
       if (fromDate && row.castDate < fromDate) return false;
       if (toDate && row.castDate > toDate) return false;
@@ -2684,7 +2612,7 @@ export const AtSiteTestsPage: React.FC = () => {
           className="w-full px-6 py-3.5 border-b border-[#1b273d] bg-[#070d1a] hover:bg-[#0d1628] flex items-center justify-between cursor-pointer transition"
         >
           <span className="text-xs font-bold uppercase tracking-wider text-cyan-300 text-left">
-            All Sites Cube Cast Schedule (7 / 14 / 28 Days • 3 Cubes)
+            All Sites Cube Cast Schedule (7 &amp; 28 Days • 3 Cubes)
           </span>
           <div className="flex items-center gap-2 text-[11px] text-slate-400 shrink-0">
             <span>{cubeScheduleRows.length} Site Cast(s)</span>
@@ -2705,7 +2633,6 @@ export const AtSiteTestsPage: React.FC = () => {
                   <th className="py-3.5 px-6">Casted Date</th>
                   <th className="py-3.5 px-6">Grade</th>
                   <th className="py-3.5 px-6">Check To (7-Day)</th>
-                  <th className="py-3.5 px-6">Check To (14-Day)</th>
                   <th className="py-3.5 px-6">Check To (28-Day)</th>
                   <th className="py-3.5 px-6 text-right no-print">Status / Action</th>
                 </tr>
@@ -2713,28 +2640,24 @@ export const AtSiteTestsPage: React.FC = () => {
               <tbody className="divide-y divide-[#121c2d] text-slate-200">
                 {cubeScheduleRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-500 font-sans">
+                    <td colSpan={6} className="py-10 text-center text-slate-500 font-sans">
                       No casted cube schedules found for the selected date range.
                     </td>
                   </tr>
                 ) : (
                   cubeScheduleRows.map((row) => {
-                    const key7 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|7D`;
-                    const key14 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|14D`;
-                    const key28 = `${row.siteName}|${row.siteLocation.toLowerCase()}|${row.castDate}|${row.mixGrade}|28D`;
+                    const checked7 = isCubeMilestoneChecked(checkedCubeAlerts, row.key7, row.legacyKeys7);
+                    const checked28 = isCubeMilestoneChecked(checkedCubeAlerts, row.key28, row.legacyKeys28);
 
                     const is7Due = row.daysSinceCast === 7 || row.daysSinceCast === 8;
-                    const is14Due = row.daysSinceCast === 14 || row.daysSinceCast === 15;
                     const is28Due = row.daysSinceCast === 28 || row.daysSinceCast === 29;
 
                     const dueKey =
-                      is7Due && !checkedCubeAlerts.has(key7)
-                        ? key7
-                        : is14Due && !checkedCubeAlerts.has(key14)
-                          ? key14
-                          : is28Due && !checkedCubeAlerts.has(key28)
-                            ? key28
-                            : null;
+                      is7Due && !checked7
+                        ? row.key7
+                        : is28Due && !checked28
+                          ? row.key28
+                          : null;
 
                     return (
                       <tr key={row.scheduleKey} className="hover:bg-[#0e1728] transition-colors">
@@ -2752,17 +2675,49 @@ export const AtSiteTestsPage: React.FC = () => {
                             {row.mixGrade}
                           </span>
                         </td>
-                        <td className={`py-3.5 px-6 whitespace-nowrap ${is7Due && !checkedCubeAlerts.has(key7) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                          {formatDateDDMMYYYY(row.due7Date)}
-                          {checkedCubeAlerts.has(key7) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                        <td className="py-3.5 px-6 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenThreeCubeTestSheet({
+                                siteName: row.siteName,
+                                siteLocation: row.siteLocation,
+                                castingDate: row.castDate,
+                                testDate: row.due7Date,
+                                mixGrade: row.primaryGrade,
+                                ageDays: 7
+                              })
+                            }
+                            title="Open 7-Day (3-Cube) Test Sheet"
+                            className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
+                              is7Due && !checked7 ? 'text-amber-300 font-black' : 'text-slate-300 hover:text-cyan-300'
+                            }`}
+                          >
+                            <span>{formatDateDDMMYYYY(row.due7Date)}</span>
+                            {checked7 && <span className="text-[10px] text-emerald-400">✓</span>}
+                          </button>
                         </td>
-                        <td className={`py-3.5 px-6 whitespace-nowrap ${is14Due && !checkedCubeAlerts.has(key14) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                          {formatDateDDMMYYYY(row.due14Date)}
-                          {checkedCubeAlerts.has(key14) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
-                        </td>
-                        <td className={`py-3.5 px-6 whitespace-nowrap ${is28Due && !checkedCubeAlerts.has(key28) ? 'text-amber-300 font-black' : 'text-slate-300'}`}>
-                          {formatDateDDMMYYYY(row.due28Date)}
-                          {checkedCubeAlerts.has(key28) && <span className="ml-1.5 text-[10px] text-emerald-400">✓</span>}
+                        <td className="py-3.5 px-6 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenThreeCubeTestSheet({
+                                siteName: row.siteName,
+                                siteLocation: row.siteLocation,
+                                castingDate: row.castDate,
+                                testDate: row.due28Date,
+                                mixGrade: row.primaryGrade,
+                                ageDays: 28
+                              })
+                            }
+                            title="Open 28-Day (3-Cube) Test Sheet"
+                            className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
+                              is28Due && !checked28 ? 'text-amber-300 font-black' : 'text-slate-300 hover:text-cyan-300'
+                            }`}
+                          >
+                            <span>{formatDateDDMMYYYY(row.due28Date)}</span>
+                            {checked28 && <span className="text-[10px] text-emerald-400">✓</span>}
+                          </button>
                         </td>
                         <td className="py-3.5 px-6 text-right no-print">
                           {dueKey ? (
@@ -3444,7 +3399,7 @@ export const AtSiteTestsPage: React.FC = () => {
                     Cube Testing Alert ({cubeAlerts.length} Due)
                   </h3>
                   <p className="text-[11px] text-slate-400 font-sans">
-                    All sites 7 / 14 / 28-day cast &amp; billing schedule • 3 cubes per set (2-day alert window)
+                    All sites 7 &amp; 28-day schedule • 3 cubes per site date (2-day alert window)
                   </p>
                 </div>
               </div>
@@ -3462,7 +3417,7 @@ export const AtSiteTestsPage: React.FC = () => {
               {cubeAlerts.map((alert) => (
                 <div
                   key={alert.alertKey}
-                  className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex items-center justify-between gap-3"
+                  className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -3483,20 +3438,43 @@ export const AtSiteTestsPage: React.FC = () => {
                       ) : null}
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      Cast / Billed: <strong className="text-slate-200">{formatDateDDMMYYYY(alert.billDate)}</strong> • Grade:{' '}
+                      Cast: <strong className="text-slate-200">{formatDateDDMMYYYY(alert.billDate)}</strong> • Due:{' '}
+                      <strong className="text-amber-300">{formatDateDDMMYYYY(alert.dueDate)}</strong> • Grade:{' '}
                       <strong className="text-emerald-300">{alert.mixGrade}</strong>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
-                    title="Mark cube test as checked so it won't show again"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Checked</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canCreate && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenThreeCubeTestSheet({
+                            siteName: alert.siteName,
+                            siteLocation: alert.siteLocation,
+                            castingDate: alert.billDate,
+                            testDate: alert.dueDate,
+                            mixGrade: alert.primaryGrade,
+                            ageDays: alert.ageDays
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+                        title="Record 3-Cube Test Sheet for this cast date"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Record 3 Cubes</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
+                      title="Mark cube test as checked so it won't show again"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Checked</span>
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
