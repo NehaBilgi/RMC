@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
+import { getSessionUser, isAdminUser } from '../../utils/accessControl';
 
 type AdmixtureMode = 'GGBS' | 'PCE';
 
@@ -131,31 +132,6 @@ interface SubBatchDrop {
   add1Gm: number;
 }
 
-interface RealisticDropRow {
-  batchSize: string;
-  a20Set: number;
-  a20Act: number;
-  ms20: string;
-  s1Set: number;
-  s1Act: number;
-  msS1: string;
-  s2Set: number;
-  s2Act: number;
-  msS2: string;
-  a10Set: number;
-  a10Act: number;
-  ms10: string;
-  c1Set: number;
-  c1Act: number;
-  c2Set: number;
-  c2Act: number;
-  wSet: number;
-  wAct: number;
-  adj: number;
-  add1Set: number;
-  add1Act: number;
-}
-
 interface UnitRecipePerM3 {
   silo1Kg: number;
   silo2Kg: number;
@@ -223,7 +199,6 @@ interface BatchRecord {
   admixtureMode: AdmixtureMode;
   unitRecipe: UnitRecipePerM3;
   drops: SubBatchDrop[];
-  realisticRows: RealisticDropRow[];
   silo1TargetKg: number;
   silo1ActualKg: number;
   silo2TargetKg: number;
@@ -254,121 +229,6 @@ const MANUAL_REPORTS_PREFIX = 'concrete360_manual_batch_reports_';
 const MANUAL_REPORTS_BACKUP_PREFIX = 'concrete360_manual_batch_reports_backup_';
 const GLOBAL_BATCH_MIX_DESIGNS_KEY = 'concrete360_rmc_batch_mix_designs_GLOBAL';
 const GLOBAL_MIXER_CAP_KEY = 'concrete360_plant_mixer_cap_GLOBAL';
-
-// Seeded PRNG (FNV-1a hash + Mulberry32) so every batch report gets unique, realistic plant variations
-const hashReportSeed = (seedText: string): number => {
-  let h = 2166136261;
-  for (let i = 0; i < seedText.length; i++) {
-    h ^= seedText.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-};
-
-const createSeededRng = (seedText: string) => {
-  let state = hashReportSeed(seedText) || 0x9e3779b9;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-};
-
-const buildRealisticDropRows = (
-  seedKey: string,
-  drops: SubBatchDrop[],
-  unitRecipe: UnitRecipePerM3
-): RealisticDropRow[] => {
-  const rng = createSeededRng(seedKey);
-  const randInt = (min: number, max: number) =>
-    Math.floor(rng() * (max - min + 1)) + min;
-
-  // Report-level moisture & water-adjustment profile (varies realistically per ticket/day)
-  const ms20Val = [0.5, 1.0, 1.0, 1.5, 2.0][randInt(0, 4)].toFixed(1);
-  const msSand1Val = [0.0, 1.0, 1.5, 2.0, 2.5][randInt(0, 4)].toFixed(1);
-  const msSand2Val = [0.0, 0.5, 1.0, 1.5, 2.0][randInt(0, 4)].toFixed(1);
-  const ms10Val = [0.0, 0.5, 1.0][randInt(0, 2)].toFixed(1);
-
-  const initialWaterAdj = [0, 0, 5, 10][randInt(0, 3)];
-  const steadyWaterAdj = [0, 5, 5, 10, 15][randInt(0, 4)];
-  const adjSwitchDrop = randInt(1, 3);
-
-  // Subtle report-level load-cell bias so different reports don't share identical averages
-  const agg20Bias = randInt(-3, 4);
-  const sand1Bias = randInt(-2, 2);
-  const sand2Bias = randInt(-2, 2);
-  const agg10Bias = randInt(-2, 2);
-
-  // Positive screw-conveyor pulse pool for Cement-1 & GGBS (0 to +3 kg)
-  const cementPulsePool = [0, 0, 1, 1, 2, 2, 3];
-  const ggbsPulsePool = [0, 0, 1, 1, 2];
-
-  return drops.map((d, i) => {
-    const scale = Math.max(0.25, d.batchQtyM3 / 0.75);
-
-    const a20Set = Math.round(unitRecipe.agg20mmKg * d.batchQtyM3);
-    const a20Delta = Math.round((randInt(-14, 16) + agg20Bias) * scale);
-    const a20Act = a20Set > 0 ? Math.max(0, a20Set + a20Delta) : 0;
-
-    const s1Set = Math.round(unitRecipe.mSand1Kg * d.batchQtyM3);
-    const s1Delta = Math.round((randInt(-7, 8) + sand1Bias) * scale);
-    const s1Act = s1Set > 0 ? Math.max(0, s1Set + s1Delta) : 0;
-
-    const s2Set = Math.round(unitRecipe.mSand2Kg * d.batchQtyM3);
-    const s2Delta = Math.round((randInt(-7, 8) + sand2Bias) * scale);
-    const s2Act = s2Set > 0 ? Math.max(0, s2Set + s2Delta) : 0;
-
-    const a10Set = Math.round(unitRecipe.agg10mmKg * d.batchQtyM3);
-    const a10Delta = Math.round((randInt(-8, 9) + agg10Bias) * scale);
-    const a10Act = a10Set > 0 ? Math.max(0, a10Set + a10Delta) : 0;
-
-    // Cement & GGBS always pulse in + (0 to +3 kg per drop)
-    const c1Set = Math.round(unitRecipe.silo1Kg * d.batchQtyM3);
-    const c1Pulse = c1Set > 0 ? cementPulsePool[randInt(0, cementPulsePool.length - 1)] : 0;
-    const c1Act = c1Set > 0 ? c1Set + c1Pulse : 0;
-
-    const c2Set = Math.round(unitRecipe.silo2Kg * d.batchQtyM3);
-    const c2Pulse = c2Set > 0 ? ggbsPulsePool[randInt(0, ggbsPulsePool.length - 1)] : 0;
-    const c2Act = c2Set > 0 ? c2Set + c2Pulse : 0;
-
-    // Water flow-meter variation (±3 L) & operator water trim (ADJ.)
-    const wSet = Math.round(unitRecipe.waterLtr * d.batchQtyM3);
-    const wDelta = wSet > 0 ? randInt(-3, 3) : 0;
-    const wAct = wSet > 0 ? Math.max(0, wSet + wDelta) : 0;
-    const adj = i < adjSwitchDrop ? initialWaterAdj : steadyWaterAdj;
-
-    // Chemical admixture dosing variation (±65 gm scaled to batch size)
-    const add1Set = Math.round(unitRecipe.add1Gm * d.batchQtyM3);
-    const add1Delta = add1Set > 0 ? Math.round(randInt(-65, 68) * scale) : 0;
-    const add1Act = add1Set > 0 ? Math.max(0, add1Set + add1Delta) : 0;
-
-    return {
-      batchSize: d.batchQtyM3.toFixed(2),
-      a20Set,
-      a20Act,
-      ms20: ms20Val,
-      s1Set,
-      s1Act,
-      msS1: msSand1Val,
-      s2Set,
-      s2Act,
-      msS2: msSand2Val,
-      a10Set,
-      a10Act,
-      ms10: ms10Val,
-      c1Set,
-      c1Act,
-      c2Set,
-      c2Act,
-      wSet,
-      wAct,
-      adj,
-      add1Set,
-      add1Act
-    };
-  });
-};
 
 const extractCleanSiteName = (name: string): string => {
   if (!name) return 'BASVARAJ';
@@ -555,7 +415,7 @@ const computeEndTimeFromStart = (startStr: string, volumeM3: number, baseDateStr
   const startDate = parseTime12HrToDate(startStr, baseDateStr);
   if (!startDate) return '';
   const safeVol = Number.isFinite(volumeM3) && volumeM3 > 0 ? volumeM3 : 0;
-  const durationMs = safeVol * 2.5 * 60 * 1000;
+  const durationMs = safeVol * 3.5 * 60 * 1000;
   return formatTimeHHMMSS12Hr(new Date(startDate.getTime() + Math.round(durationMs)));
 };
 
@@ -852,6 +712,9 @@ const getRateForGrade = (gradeStr: string): number => {
 };
 
 export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNavigateToBilling }) => {
+  const sessionUser = getSessionUser();
+  const canEditOrDelete = isAdminUser(sessionUser);
+
   const getActiveSite = (): string => {
     try {
       const activeRaw = localStorage.getItem('concrete360_active_site');
@@ -1091,43 +954,26 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           batchNo++;
         }
 
+        const s1Target = Math.round(recipe.cement * totalLoadVol);
+        const s2Target = Math.round(recipe.admix * totalLoadVol);
+        const totalSandTarget = Math.round(recipe.mSand * totalLoadVol);
+        const sand1Target = Math.floor(totalSandTarget / 2);
+        const sand2Target = totalSandTarget - sand1Target;
+        const a20Target = Math.round(recipe.agg20 * totalLoadVol);
+        const a10Target = Math.round(recipe.agg10 * totalLoadVol);
+        const waterTarget = Math.round(recipe.water * totalLoadVol);
+        const add1Target = Math.round(recipe.admixtureGm * totalLoadVol);
+
         const invoiceNo = inv.invoiceNo || `INV-2026-${100 + idx}`;
         const indentNo = inv.indentNo || `IND-${siteKey.slice(0, 3)}-${1001 + idx}`;
         const sourceId = String(inv.id || `IDX-${idx}`);
         const uniqueRowId = `ROW-${siteKey}-${sourceId}-${invoiceNo}-${idx}`;
-        const vehicleNo = inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087';
-        const batchDate = inv.date || new Date().toISOString().split('T')[0];
-
-        // Generate per-report realistic load-cell values with positive cement pulse variations
-        const reportSeed = `${siteKey}|${sourceId}|${invoiceNo}|${indentNo}|${batchDate}|${vehicleNo}|${totalLoadVol}|${gradeKey}`;
-        const realisticRows = buildRealisticDropRows(reportSeed, drops, unitRecipe);
-
-        const sumCol = (fn: (r: RealisticDropRow) => number) =>
-          realisticRows.reduce((acc, r) => acc + fn(r), 0);
-
-        const s1Target = sumCol(r => r.c1Set);
-        const s1Actual = sumCol(r => r.c1Act);
-        const s2Target = sumCol(r => r.c2Set);
-        const s2Actual = sumCol(r => r.c2Act);
-        const sand1Target = sumCol(r => r.s1Set);
-        const sand1Actual = sumCol(r => r.s1Act);
-        const sand2Target = sumCol(r => r.s2Set);
-        const sand2Actual = sumCol(r => r.s2Act);
-        const a20Target = sumCol(r => r.a20Set);
-        const a20Actual = sumCol(r => r.a20Act);
-        const a10Target = sumCol(r => r.a10Set);
-        const a10Actual = sumCol(r => r.a10Act);
-        const waterTarget = sumCol(r => r.wSet);
-        const waterActual = sumCol(r => r.wAct);
-        const add1Target = sumCol(r => r.add1Set);
-        const add1Actual = sumCol(r => r.add1Act);
-
         const timingKey = String(inv.id || invoiceNo);
         const fallbackTiming = getDefaultTimingForIndex(idx, totalLoadVol);
         const storedTiming = savedTimings[timingKey] || savedTimings[uniqueRowId];
         const resolvedStart = storedTiming?.startTime ?? inv.startTime ?? fallbackTiming.startTime;
         const resolvedEnd =
-          computeEndTimeFromStart(resolvedStart, totalLoadVol, batchDate) ||
+          computeEndTimeFromStart(resolvedStart, totalLoadVol, inv.date) ||
           storedTiming?.endTime ||
           inv.endTime ||
           fallbackTiming.endTime;
@@ -1145,14 +991,14 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           sourceId,
           indentNo,
           invoiceNo,
-          date: batchDate,
+          date: inv.date || new Date().toISOString().split('T')[0],
           siteName: resolvedSite,
           siteLocation: resolvedLoc,
           clientName: inv.clientName || matchedSiteObj?.clientName || resolvedSite,
           transporterName: 'BILGI BUILDCON RMC',
           plantModel: 'CONMAT BATCHING PLANT (0.75 m³)',
           mixGrade: inv.mixGrade || 'M25',
-          vehicleNo,
+          vehicleNo: inv.vehicleNo || fleetList[0]?.vehicleNo || 'KA28AC3087',
           batchQtyM3: totalLoadVol,
           totalOrderQtyM3: resolvedOrderQty,
           mixerCapacityM3: activeCap,
@@ -1160,23 +1006,22 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
           admixtureMode: activeAdmixtureMode,
           unitRecipe,
           drops,
-          realisticRows,
           silo1TargetKg: s1Target,
-          silo1ActualKg: s1Actual,
+          silo1ActualKg: s1Target + 4,
           silo2TargetKg: s2Target,
-          silo2ActualKg: s2Actual,
+          silo2ActualKg: s2Target,
           mSand1TargetKg: sand1Target,
-          mSand1ActualKg: sand1Actual,
+          mSand1ActualKg: sand1Target + 2,
           mSand2TargetKg: sand2Target,
-          mSand2ActualKg: sand2Actual,
+          mSand2ActualKg: sand2Target - 2,
           agg20mmTargetKg: a20Target,
-          agg20mmActualKg: a20Actual,
+          agg20mmActualKg: a20Target + 3,
           agg10mmTargetKg: a10Target,
-          agg10mmActualKg: a10Actual,
+          agg10mmActualKg: a10Target - 2,
           waterTargetLtr: waterTarget,
-          waterActualLtr: waterActual,
+          waterActualLtr: waterTarget,
           add1TargetGm: add1Target,
-          add1ActualGm: add1Actual,
+          add1ActualGm: add1Target,
           slumpMm: Number(inv.slumpMm) || 120,
           operator: 'adminbilgi',
           startTime: resolvedStart,
@@ -1222,6 +1067,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   const handleEditBatchReport = (b: BatchRecord) => {
+    if (!canEditOrDelete) return;
     const sitesList = loadOngoingSitesFromStorage(b.siteName || currentSite);
     const fleetList = loadTransitMixersFromStorage();
     setOngoingSites(sitesList);
@@ -1249,6 +1095,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   const handleDeleteBatchReport = async (b: BatchRecord) => {
+    if (!canEditOrDelete) return;
     if (!window.confirm(`Delete batch report ${b.indentNo} (${b.invoiceNo})?`)) return;
 
     const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
@@ -1504,6 +1351,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
   const handleCreateBatchReport = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingBatch && !canEditOrDelete) return;
     const vol = parseFloat(newVolumeM3);
     if (isNaN(vol) || vol <= 0) return;
 
@@ -1778,18 +1626,76 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     const endTimeStr =
       computeEndTimeFromStart(startTimeStr, b.batchQtyM3, b.date) || b.endTime || '';
 
-    const rowsData =
-      b.realisticRows && b.realisticRows.length > 0
-        ? b.realisticRows
-        : buildRealisticDropRows(
-            `${b.siteName}|${b.sourceId}|${b.invoiceNo}|${b.indentNo}|${b.date}|${b.vehicleNo}|${b.batchQtyM3}`,
-            b.drops,
-            b.unitRecipe
-          );
+    const dropCount = Math.max(b.drops.length, 1);
 
-    const dropCount = Math.max(rowsData.length, 1);
+    const dropOffsets = b.drops.map((_, i) => {
+      const patternA = [1, -3, 11, 11, -30, 14, 14, 14, -28, 23, -5, 1, 1, -15];
+      const patternB = [-3, -2, -1, 1, 0, -3, -3, 2, 1, -2, -2, 0, 0, -1];
+      const patternC = [0, -4, -4, 2, 3, -3, -3, 6, 0, 2, 2, -1, 7, -2];
+      const patternD = [-6, 3, -6, 5, -3, 2, 2, 1, -3, 6, -7, 3, -3, 4];
+      const cementPlus = [0, 1, -1, -1, 3, 0, 0, -2, 1, -1, 2, -3, 0, 1];
+      const ggbsMixed = [2, 0, 2, -1, -2, 2, -1, -1, -2, 0, 3, -1, -2, 1];
+      const waterAdjList = [0, 0, 10, 10, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5];
+      const waterDelta = [-3, 0, 2, 0, 0, -1, 2, -2, 0, -2, 1, 0, 0, 0];
+      const addDelta = [75, -82, 12, 1, 32, -66, -30, 57, -17, 20, -17, 68, -20, -22];
 
-    const sumBy = (fn: (r: RealisticDropRow) => number) =>
+      return {
+        a20: patternA[i % patternA.length],
+        ms20: '1.0',
+        s1: patternB[i % patternB.length],
+        msS1: '0.0',
+        s2: patternC[i % patternC.length],
+        msS2: '0.0',
+        a10: patternD[i % patternD.length],
+        ms10: '0.0',
+        c1: cementPlus[i % cementPlus.length],
+        c2: ggbsMixed[i % ggbsMixed.length],
+        adj: waterAdjList[i % waterAdjList.length],
+        w: waterDelta[i % waterDelta.length],
+        add1: addDelta[i % addDelta.length]
+      };
+    });
+
+    const rowsData = b.drops.map((d, i) => {
+      const off = dropOffsets[i];
+      const a20Set = Math.round(b.unitRecipe.agg20mmKg * d.batchQtyM3);
+      const a20Act = Math.max(0, a20Set + off.a20);
+
+      const s1Set = Math.round(b.unitRecipe.mSand1Kg * d.batchQtyM3);
+      const s1Act = Math.max(0, s1Set + off.s1);
+
+      const s2Set = Math.round(b.unitRecipe.mSand2Kg * d.batchQtyM3);
+      const s2Act = Math.max(0, s2Set + off.s2);
+
+      const a10Set = Math.round(b.unitRecipe.agg10mmKg * d.batchQtyM3);
+      const a10Act = Math.max(0, a10Set + off.a10);
+
+      const c1Set = Math.round(b.unitRecipe.silo1Kg * d.batchQtyM3);
+      const c1Act = c1Set > 0 ? Math.max(0, c1Set + off.c1) : 0;
+
+      const c2Set = Math.round(b.unitRecipe.silo2Kg * d.batchQtyM3);
+      const c2Act = c2Set > 0 ? Math.max(0, c2Set + off.c2) : 0;
+
+      const wSet = Math.round(b.unitRecipe.waterLtr * d.batchQtyM3);
+      const wAct = Math.max(0, wSet + off.w);
+
+      const add1Set = Math.round(b.unitRecipe.add1Gm * d.batchQtyM3);
+      const add1Act = add1Set > 0 ? Math.max(0, add1Set + off.add1) : 0;
+
+      return {
+        batchSize: d.batchQtyM3.toFixed(2),
+        a20Set, a20Act, ms20: off.ms20,
+        s1Set, s1Act, msS1: off.msS1,
+        s2Set, s2Act, msS2: off.msS2,
+        a10Set, a10Act, ms10: off.ms10,
+        c1Set, c1Act,
+        c2Set, c2Act,
+        wSet, wAct, adj: off.adj,
+        add1Set, add1Act
+      };
+    });
+
+    const sumBy = (fn: (r: typeof rowsData[number]) => number) =>
       rowsData.reduce((acc, r) => acc + fn(r), 0);
 
     const a20TotSet = sumBy(r => r.a20Set);
@@ -2424,7 +2330,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                               className="w-full px-2 py-1 bg-[#070d1a] border border-[#1b273d] focus:border-cyan-500 rounded-lg text-[10px] text-cyan-200 outline-none"
                             />
                             <div
-                              title="Auto-calculated (+2.5 min per m³)"
+                              title="Auto-calculated (+3.5 min per m³)"
                               className="w-full px-2 py-1 bg-[#0b1322] border border-[#1b273d] rounded-lg text-[10px] text-emerald-300 font-bold"
                             >
                               {b.endTime}
@@ -2462,24 +2368,28 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                                 Billed
                               </span>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleEditBatchReport(b)}
-                              className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-cyan-600 text-slate-300 hover:text-white transition cursor-pointer"
-                              title="Edit Batch Report"
-                              aria-label={`Edit ${b.indentNo}`}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteBatchReport(b)}
-                              className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
-                              title="Delete Batch Report"
-                              aria-label={`Delete ${b.indentNo}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {canEditOrDelete && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditBatchReport(b)}
+                                  className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-cyan-600 text-slate-300 hover:text-white transition cursor-pointer"
+                                  title="Edit Batch Report"
+                                  aria-label={`Edit ${b.indentNo}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteBatchReport(b)}
+                                  className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
+                                  title="Delete Batch Report"
+                                  aria-label={`Delete ${b.indentNo}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => handlePrintBatchDocket(b)}
@@ -2524,25 +2434,22 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                               </div>
 
                               <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2 text-center text-xs">
-                                {b.drops.map((d, dropIdx) => {
-                                  const rRow = b.realisticRows[dropIdx];
-                                  return (
-                                    <div key={d.batchIndex} className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-xl space-y-1">
-                                      <div className="text-[10px] text-emerald-400 font-bold uppercase">Drop #{d.batchIndex}</div>
-                                      <div className="text-sm font-extrabold text-white">{d.batchQtyM3} m³</div>
-                                      <div className="text-[10px] text-slate-400 pt-1 border-t border-[#131d2d] space-y-0.5 text-left font-mono">
-                                        <div>Silo 1: <strong className="text-blue-300">{rRow ? rRow.c1Act : d.silo1Kg} kg</strong></div>
-                                        <div>Silo 2: <strong className="text-purple-300">{rRow ? rRow.c2Act : d.silo2Kg} kg</strong></div>
-                                        <div>M-Sand 1: <strong className="text-amber-300">{rRow ? rRow.s1Act : d.mSand1Kg} kg</strong></div>
-                                        <div>M-Sand 2: <strong className="text-amber-300">{rRow ? rRow.s2Act : d.mSand2Kg} kg</strong></div>
-                                        <div>20mm: <strong className="text-emerald-300">{rRow ? rRow.a20Act : d.agg20mmKg} kg</strong></div>
-                                        <div>10mm: <strong className="text-emerald-300">{rRow ? rRow.a10Act : d.agg10mmKg} kg</strong></div>
-                                        <div>Water: <strong className="text-cyan-300">{rRow ? rRow.wAct : d.waterLtr} L</strong></div>
-                                        <div>Add-1: <strong className="text-rose-300">{rRow ? rRow.add1Act : d.add1Gm} gm</strong></div>
-                                      </div>
+                                {b.drops.map((d) => (
+                                  <div key={d.batchIndex} className="bg-[#070d1a] border border-[#1b273d] p-3 rounded-xl space-y-1">
+                                    <div className="text-[10px] text-emerald-400 font-bold uppercase">Drop #{d.batchIndex}</div>
+                                    <div className="text-sm font-extrabold text-white">{d.batchQtyM3} m³</div>
+                                    <div className="text-[10px] text-slate-400 pt-1 border-t border-[#131d2d] space-y-0.5 text-left font-mono">
+                                      <div>Silo 1: <strong className="text-blue-300">{d.silo1Kg} kg</strong></div>
+                                      <div>Silo 2: <strong className="text-purple-300">{d.silo2Kg} kg</strong></div>
+                                      <div>M-Sand 1: <strong className="text-amber-300">{d.mSand1Kg} kg</strong></div>
+                                      <div>M-Sand 2: <strong className="text-amber-300">{d.mSand2Kg} kg</strong></div>
+                                      <div>20mm: <strong className="text-emerald-300">{d.agg20mmKg} kg</strong></div>
+                                      <div>10mm: <strong className="text-emerald-300">{d.agg10mmKg} kg</strong></div>
+                                      <div>Water: <strong className="text-cyan-300">{d.waterLtr} L</strong></div>
+                                      <div>Add-1: <strong className="text-rose-300">{d.add1Gm} gm</strong></div>
                                     </div>
-                                  );
-                                })}
+                                  </div>
+                                ))}
                               </div>
                             </div>
                           </td>
@@ -2559,16 +2466,16 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
       {/* MODAL: CREATE OR EDIT BATCH REPORT */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-4xl p-7 sm:p-9 shadow-2xl relative font-mono space-y-6 max-h-[95vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-4 border-b border-[#1b273d]">
-              <div className="flex items-center gap-3">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b1322] border border-[#1e2d46] rounded-3xl w-full max-w-2xl p-6 sm:p-7 shadow-2xl relative font-mono space-y-4 max-h-[94vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#1b273d]">
+              <div className="flex items-center gap-2.5">
                 {editingBatch ? (
-                  <Pencil className="w-6 h-6 text-cyan-400" />
+                  <Pencil className="w-5 h-5 text-cyan-400" />
                 ) : (
-                  <Plus className="w-6 h-6 text-emerald-400" />
+                  <Plus className="w-5 h-5 text-emerald-400" />
                 )}
-                <h4 className="text-lg sm:text-xl font-bold text-white uppercase font-sans">
+                <h4 className="text-base font-bold text-white uppercase font-sans">
                   {editingBatch ? 'Edit Batch Report' : 'Create Batch Report'} ({newSiteName || currentSite})
                 </h4>
               </div>
@@ -2578,20 +2485,20 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   setEditingBatch(null);
                   setIsCreateModalOpen(false);
                 }}
-                className="text-slate-400 hover:text-white p-2 rounded-xl bg-[#121c2d] cursor-pointer"
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg bg-[#121c2d] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateBatchReport} className="space-y-5 text-sm">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <form onSubmit={handleCreateBatchReport} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Site Name (Ongoing Site)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Site Name (Ongoing Site)</label>
                   <select
                     value={newSiteName}
                     onChange={(e) => handleSelectOngoingSite(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-emerald-300 font-bold text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {ongoingSites.map(s => (
                       <option key={s.name} value={s.name}>{s.name}</option>
@@ -2599,25 +2506,25 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Client Name</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Client Name</label>
                   <input
                     type="text"
                     required
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div className="md:col-span-2">
-                  <label className="text-cyan-300 flex items-center gap-1.5 mb-1.5 font-bold uppercase text-xs">
-                    <MapPin className="w-4 h-4 text-cyan-400" />
+                <div className="sm:col-span-2">
+                  <label className="text-cyan-300 flex items-center gap-1.5 mb-1 font-bold uppercase text-[10px]">
+                    <MapPin className="w-3.5 h-3.5 text-cyan-400" />
                     <span>Site Location / Campus</span>
                   </label>
                   <select
                     value={newSiteLocation}
                     onChange={(e) => setNewSiteLocation(e.target.value)}
                     aria-label="Select site location"
-                    className="w-full bg-[#070d1a] border border-cyan-500/40 rounded-2xl px-4 py-3 text-cyan-200 font-bold text-sm outline-none focus:border-emerald-500 cursor-pointer"
+                    className="w-full bg-[#070d1a] border border-cyan-500/40 rounded-xl px-3.5 py-2.5 text-cyan-200 font-bold outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     {modalLocationOptions.length === 0 ? (
                       <option value="">Default Site Location</option>
@@ -2631,11 +2538,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Transit Mixer No. (TM)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Transit Mixer No. (TM)</label>
                   <select
                     value={newVehicleNo}
                     onChange={(e) => handleSelectTmVehicle(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-amber-300 font-bold text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-amber-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {tmFleet.length === 0 ? (
                       <option value="">No TM found in Transit Mixer</option>
@@ -2649,7 +2556,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">TM Load Qty (m³)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">TM Load Qty (m³)</label>
                   <input
                     type="number"
                     step="0.25"
@@ -2657,11 +2564,11 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     required
                     value={newVolumeM3}
                     onChange={(e) => handleVolumeModalChange(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white font-bold text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Total Order Quantity (m³)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Order Quantity (m³)</label>
                   <input
                     type="number"
                     step="any"
@@ -2670,22 +2577,22 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                     value={newTotalOrderQtyM3}
                     onChange={(e) => setNewTotalOrderQtyM3(e.target.value)}
                     placeholder="e.g. 50"
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-cyan-300 font-bold text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Total Created (m³)</label>
-                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 flex items-center justify-between text-sm">
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Total Created (m³)</label>
+                  <div className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 flex items-center justify-between">
                     <span className="text-emerald-300 font-bold">{modalCumulativeAfterLoadM3} m³</span>
-                    <span className="text-xs text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
+                    <span className="text-[10px] text-amber-300 font-bold">Left: {modalRemainingOrderM3} m³</span>
                   </div>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Recipe / Grade</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Recipe / Grade</label>
                   <select
                     value={newMixGrade}
                     onChange={(e) => setNewMixGrade(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-cyan-300 font-bold text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-cyan-300 font-bold outline-none focus:border-emerald-500"
                   >
                     {Object.keys(ownMixDesigns).map(g => (
                       <option key={g} value={g}>{g}</option>
@@ -2693,80 +2600,80 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                   </select>
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Slump (mm)</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Slump (mm)</label>
                   <input
                     type="number"
                     value={newSlumpMm}
                     onChange={(e) => setNewSlumpMm(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Order / Invoice No.</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Order / Invoice No.</label>
                   <input
                     type="text"
                     required
                     value={newInvoiceNo}
                     onChange={(e) => setNewInvoiceNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Indent No.</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Indent No.</label>
                   <input
                     type="text"
                     value={newIndentNo}
                     onChange={(e) => setNewIndentNo(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-emerald-300 text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-emerald-300 outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Date</label>
+                  <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Date</label>
                   <input
                     type="date"
                     required
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-4 py-3 text-white text-sm outline-none focus:border-emerald-500"
+                    className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-3.5 py-2.5 text-white outline-none focus:border-emerald-500"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">Start Time</label>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">Start Time</label>
                     <input
                       type="text"
                       value={newStartTime}
                       onChange={(e) => handleStartTimeModalChange(e.target.value)}
                       placeholder="e.g. 11:40:49 AM"
-                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-2xl px-3.5 py-3 text-cyan-200 text-sm outline-none focus:border-emerald-500"
+                      className="w-full bg-[#070d1a] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-cyan-200 outline-none focus:border-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="text-slate-300 block mb-1.5 font-bold uppercase text-xs">End Time (+2.5m/m³)</label>
+                    <label className="text-slate-300 block mb-1 font-bold uppercase text-[10px]">End Time (+3.5m/m³)</label>
                     <input
                       type="text"
                       readOnly
                       value={newEndTime}
-                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-2xl px-3.5 py-3 text-emerald-300 font-bold text-sm outline-none cursor-not-allowed"
+                      className="w-full bg-[#0b1322] border border-[#1b273d] rounded-xl px-2.5 py-2.5 text-emerald-300 font-bold outline-none cursor-not-allowed"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-[#1b273d]">
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#1b273d]">
                 <button
                   type="button"
                   onClick={() => {
                     setEditingBatch(null);
                     setIsCreateModalOpen(false);
                   }}
-                  className="px-5 py-3 rounded-2xl text-sm font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white bg-[#121c2d] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-3 rounded-2xl text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-2"
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
                   <span>{editingBatch ? 'Update Batch Report' : 'Save Batch Report'}</span>
