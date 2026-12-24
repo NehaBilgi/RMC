@@ -220,16 +220,20 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       }
 
       // 4. Calculate Plant-Wide Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Remaining Stock
+      // Match SiloInventoryPage exact calculation (ADD vs DEDUCT + all site invoice consumption)
       const inwardEntries = JSON.parse(localStorage.getItem('concrete360_silo_inward_entries') || '[]');
       let totalInwardS1 = 0;
       let totalInwardS2 = 0;
 
       if (Array.isArray(inwardEntries)) {
         inwardEntries.forEach((entry: any) => {
-          if (entry.silo === 'SILO_1_CEMENT') {
-            totalInwardS1 += Number(entry.quantityKg) || 0;
-          } else if (entry.silo === 'SILO_2_GGBS') {
-            totalInwardS2 += Number(entry.quantityKg) || 0;
+          const isDeduct = entry?.entryType === 'DEDUCT' || Number(entry?.quantityKg) < 0;
+          const absQty = Math.abs(Number(entry?.quantityKg) || 0);
+          const signedQty = isDeduct ? -absQty : absQty;
+          if (entry?.silo === 'SILO_1_CEMENT') {
+            totalInwardS1 += signedQty;
+          } else {
+            totalInwardS2 += signedQty;
           }
         });
       }
@@ -239,7 +243,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       const collectedAllTrips: DailyTripRow[] = [];
       const seenTripKeys = new Set<string>();
 
-      // Build registered site whitelist when available so deleted/orphan keys aren't double-counted
+      // Build registered site whitelist when available so deleted/orphan keys aren't counted in daily trips
       const registeredSites = new Set<string>();
       try {
         const regRaw =
@@ -259,10 +263,15 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (key && key.startsWith('concrete360_site_invoices_')) {
-          const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
-          if (registeredSites.size > 0 && !registeredSites.has(sKey)) continue;
+          const rawSiteKey = key.replace('concrete360_site_invoices_', '');
+          const sKey = extractCleanSiteName(rawSiteKey);
           const invList = JSON.parse(localStorage.getItem(key) || '[]');
-          const customMixes = JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}');
+          const customMixes = JSON.parse(
+            localStorage.getItem(`concrete360_mixes_${rawSiteKey}_GGBS`) ||
+              localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) ||
+              '{}'
+          );
+          const includeInTrips = registeredSites.size === 0 || registeredSites.has(sKey);
 
           if (Array.isArray(invList)) {
             invList.forEach((inv: any, idx: number) => {
@@ -277,21 +286,23 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
               totalUsedS1 += vol * cementPerM3;
               totalUsedS2 += vol * ggbsPerM3;
 
-              const dedupTripKey =
-                String(inv.id || '').trim() ||
-                `${sKey}|${String(inv.invoiceNo || idx)}|${normalizeDateIso(inv.date)}|${vol}`;
-              if (!seenTripKeys.has(dedupTripKey)) {
-                seenTripKeys.add(dedupTripKey);
-                collectedAllTrips.push({
-                  id: String(inv.id || dedupTripKey),
-                  siteName: sKey,
-                  siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
-                  date: normalizeDateIso(inv.date || inv.tripDate),
-                  invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
-                  vehicleNo: String(inv.vehicleNo || 'N/A'),
-                  mixGrade: String(inv.mixGrade || 'M25'),
-                  volumeM3: vol,
-                });
+              if (includeInTrips) {
+                const dedupTripKey =
+                  String(inv.id || '').trim() ||
+                  `${sKey}|${String(inv.invoiceNo || idx)}|${normalizeDateIso(inv.date)}|${vol}`;
+                if (!seenTripKeys.has(dedupTripKey)) {
+                  seenTripKeys.add(dedupTripKey);
+                  collectedAllTrips.push({
+                    id: String(inv.id || dedupTripKey),
+                    siteName: sKey,
+                    siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
+                    date: normalizeDateIso(inv.date || inv.tripDate),
+                    invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
+                    vehicleNo: String(inv.vehicleNo || 'N/A'),
+                    mixGrade: String(inv.mixGrade || 'M25'),
+                    volumeM3: vol,
+                  });
+                }
               }
             });
           }
@@ -318,6 +329,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   };
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud({ silent: true });
     loadDashboardTelemetry();
 
     const handleSync = () => loadDashboardTelemetry();
