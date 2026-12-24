@@ -11,9 +11,22 @@ import {
   Calendar,
   X,
   MapPin,
-  Check
+  Check,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { BILGI_QA_REV2_GGBS } from './MixDesignModule';
+import { cloudStorage } from '../../services/cloudStorage';
+import {
+  CubeTestAlertItem,
+  CUBE_ALERTS_EVENT,
+  computeAllSitesCubeAlerts,
+  readCheckedCubeAlerts,
+  persistCheckedCubeAlert,
+  formatDateDDMMYYYY,
+  saveCubeTestPrefill
+} from '../../utils/cubeSchedule';
 
 interface Props {
   onNavigate: (tabId: string) => void;
@@ -47,42 +60,6 @@ const formatDateDMY = (isoStr: string): string => {
   const [y, m, d] = norm.split('-');
   return `${d}-${m}-${y}`;
 };
-
-const getDiffDaysFromIso = (fromIso: string, toIso: string): number => {
-  const a = normalizeDateIso(fromIso);
-  const b = normalizeDateIso(toIso);
-  if (!a || !b) return -1;
-  const [ay, am, ad] = a.split('-').map(Number);
-  const [by, bm, bd] = b.split('-').map(Number);
-  const msA = new Date(ay, am - 1, ad).getTime();
-  const msB = new Date(by, bm - 1, bd).getTime();
-  return Math.round((msB - msA) / (1000 * 60 * 60 * 24));
-};
-
-const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
-
-const readCheckedCubeAlerts = (): Set<string> => {
-  try {
-    const raw = localStorage.getItem(CUBE_ALERTS_CHECKED_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
-  } catch {
-    return new Set();
-  }
-};
-
-interface CubeTestAlertItem {
-  alertKey: string;
-  siteName: string;
-  siteLocation: string;
-  billDate: string;
-  mixGrade: string;
-  ageDays: 7 | 14 | 28;
-  daysSinceBill: number;
-  cubesCount: number;
-  loadsCount: number;
-}
 
 interface DailyTripRow {
   id: string;
@@ -135,63 +112,6 @@ const checkIsEmployeeRole = (): boolean => {
   return false;
 };
 
-const resolveInvoiceBinderKg = (
-  inv: any,
-  customMixesGgbs: Record<string, any>,
-  customMixesOpc: Record<string, any>
-): { cementKg: number; ggbsKg: number } => {
-  const vol = Number(inv?.volumeM3) || 0;
-  if (vol <= 0) return { cementKg: 0, ggbsKg: 0 };
-
-  if (inv?.cementTotalKg !== undefined || inv?.ggbsTotalKg !== undefined) {
-    return {
-      cementKg: Number(inv.cementTotalKg) || 0,
-      ggbsKg: Number(inv.ggbsTotalKg) || 0
-    };
-  }
-  if (inv?.cementKg !== undefined && inv?.ggbsKg !== undefined) {
-    const c = Number(inv.cementKg) || 0;
-    const g = Number(inv.ggbsKg) || 0;
-    if (vol > 1.5 && c > 700) {
-      return { cementKg: c, ggbsKg: g };
-    }
-    return { cementKg: vol * c, ggbsKg: vol * g };
-  }
-
-  const rawGrade = String(inv?.mixGrade || 'M25').toUpperCase();
-  const gradeMatch = rawGrade.match(/M\d{2}/);
-  const gradeKey = gradeMatch ? gradeMatch[0] : rawGrade.substring(0, 3);
-  const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
-
-  const isPureOpc =
-    (rawGrade.includes('OPC') && !rawGrade.includes('GGBS')) ||
-    inv?.useGgbs === false ||
-    inv?.ggbsEnabled === false ||
-    String(inv?.blendType || '').toUpperCase() === 'OPC';
-
-  if (isPureOpc) {
-    const opcMix = customMixesOpc[gradeKey];
-    const opcPerM3 = opcMix
-      ? Number(opcMix.cementKg)
-      : Number(qaFallback.cementKg) + Number(qaFallback.mineralAdmixtureKg || 0);
-    return {
-      cementKg: vol * opcPerM3,
-      ggbsKg: 0
-    };
-  }
-
-  const customMix = customMixesGgbs[gradeKey];
-  const cementPerM3 = customMix ? Number(customMix.cementKg) : Number(qaFallback.cementKg);
-  const ggbsPerM3 = customMix
-    ? Number(customMix.mineralAdmixtureKg ?? customMix.ggbsKg ?? 0)
-    : Number(qaFallback.mineralAdmixtureKg || 0);
-
-  return {
-    cementKg: vol * cementPerM3,
-    ggbsKg: vol * ggbsPerM3
-  };
-};
-
 export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const getActiveSiteKey = () => {
     try {
@@ -219,12 +139,18 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   const [totalTripsCount, setTotalTripsCount] = useState<number>(0);
   const [tmTripsCount, setTmTripsCount] = useState<number>(0);
   const [allInvoiceTrips, setAllInvoiceTrips] = useState<DailyTripRow[]>([]);
-  const [checkedCubeAlerts, setCheckedCubeAlerts] = useState<Set<string>>(() => readCheckedCubeAlerts());
   const [isTripsModalOpen, setIsTripsModalOpen] = useState<boolean>(false);
   const [tripModalDate, setTripModalDate] = useState<string>(() => getTodayLocalIso());
   const [tripModalScope, setTripModalScope] = useState<'ALL_SITES' | 'ACTIVE_SITE'>('ALL_SITES');
   const [totalVolumeM3, setTotalVolumeM3] = useState<number>(0);
   const [activeMixersCount, setActiveMixersCount] = useState<number>(0);
+
+  // Shared 7-Day & 28-Day Cube Testing Alerts (3 cubes per site+date)
+  const [cubeAlerts, setCubeAlerts] = useState<CubeTestAlertItem[]>(() =>
+    computeAllSitesCubeAlerts(readCheckedCubeAlerts())
+  );
+  const [cubeAlertFilter, setCubeAlertFilter] = useState<'ALL' | '7D' | '28D'>('ALL');
+  const [isCubePanelExpanded, setIsCubePanelExpanded] = useState<boolean>(true);
 
   // Live Silo 1 (OPC 53 Cement) & Silo 2 (GGBS) Stock States
   const [silo1LeftKg, setSilo1LeftKg] = useState<number>(0);
@@ -237,7 +163,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     setIsEmployee(checkIsEmployeeRole());
     const siteKey = getActiveSiteKey();
     setActiveSiteTitle(siteKey);
-    setCheckedCubeAlerts(readCheckedCubeAlerts());
 
     try {
       // 1. Fetch Active Site Info & Scope
@@ -301,10 +226,9 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
 
       if (Array.isArray(inwardEntries)) {
         inwardEntries.forEach((entry: any) => {
-          const siloType = String(entry.silo || '').toUpperCase();
-          if (siloType === 'SILO_1_CEMENT' || siloType.includes('SILO_1') || siloType.includes('OPC')) {
+          if (entry.silo === 'SILO_1_CEMENT') {
             totalInwardS1 += Number(entry.quantityKg) || 0;
-          } else if (siloType === 'SILO_2_GGBS' || siloType.includes('SILO_2') || siloType.includes('GGBS')) {
+          } else if (entry.silo === 'SILO_2_GGBS') {
             totalInwardS2 += Number(entry.quantityKg) || 0;
           }
         });
@@ -313,72 +237,64 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       let totalUsedS1 = 0;
       let totalUsedS2 = 0;
       const collectedAllTrips: DailyTripRow[] = [];
-      const seenInvoiceKeys = new Set<string>();
+      const seenTripKeys = new Set<string>();
 
-      const invoiceStorageKeys: string[] = [];
+      // Build registered site whitelist when available so deleted/orphan keys aren't double-counted
+      const registeredSites = new Set<string>();
+      try {
+        const regRaw =
+          localStorage.getItem('concrete360_ongoing_sites') ||
+          localStorage.getItem('concrete360_sites');
+        if (regRaw) {
+          const regArr = JSON.parse(regRaw);
+          if (Array.isArray(regArr)) {
+            regArr.forEach((rs: any) => {
+              const cleanRs = extractCleanSiteName(rs?.name || rs?.siteName || rs?.id);
+              if (cleanRs && cleanRs !== 'DIRECT_PARTY') registeredSites.add(cleanRs);
+            });
+          }
+        }
+      } catch {}
+
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (key && key.startsWith('concrete360_site_invoices_')) {
-          invoiceStorageKeys.push(key);
-        }
-      }
-      invoiceStorageKeys.sort();
+          const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
+          if (registeredSites.size > 0 && !registeredSites.has(sKey)) continue;
+          const invList = JSON.parse(localStorage.getItem(key) || '[]');
+          const customMixes = JSON.parse(localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) || '{}');
 
-      for (const key of invoiceStorageKeys) {
-        const sKey = extractCleanSiteName(key.replace('concrete360_site_invoices_', ''));
-        if (!sKey || sKey === 'DIRECT_PARTY') continue;
+          if (Array.isArray(invList)) {
+            invList.forEach((inv: any, idx: number) => {
+              const vol = Number(inv.volumeM3) || 0;
+              const gradeKey = String(inv.mixGrade || 'M25').substring(0, 3).toUpperCase();
+              const qaFallback = BILGI_QA_REV2_GGBS[gradeKey] || BILGI_QA_REV2_GGBS['M25'];
+              const customMix = customMixes[gradeKey];
 
-        let invList: any[] = [];
-        let customMixesGgbs: Record<string, any> = {};
-        let customMixesOpc: Record<string, any> = {};
-        try {
-          invList = JSON.parse(localStorage.getItem(key) || '[]');
-        } catch {}
-        try {
-          customMixesGgbs = JSON.parse(
-            localStorage.getItem(`concrete360_mixes_${sKey}_GGBS`) ||
-            localStorage.getItem('concrete360_mixes_GGBS') ||
-            '{}'
-          );
-        } catch {}
-        try {
-          customMixesOpc = JSON.parse(
-            localStorage.getItem(`concrete360_mixes_${sKey}_OPC`) ||
-            localStorage.getItem('concrete360_mixes_OPC') ||
-            '{}'
-          );
-        } catch {}
+              const cementPerM3 = customMix ? Number(customMix.cementKg) : qaFallback.cementKg;
+              const ggbsPerM3 = customMix ? Number(customMix.mineralAdmixtureKg) : qaFallback.mineralAdmixtureKg;
 
-        if (Array.isArray(invList)) {
-          invList.forEach((inv: any, idx: number) => {
-            const vol = Number(inv.volumeM3) || 0;
-            const normDate = normalizeDateIso(inv.date || inv.tripDate);
-            const dedupKey =
-              String(inv.id || '').trim() ||
-              `${sKey}|${String(inv.invoiceNo || idx).trim()}|${normDate}|${vol}`;
+              totalUsedS1 += vol * cementPerM3;
+              totalUsedS2 += vol * ggbsPerM3;
 
-            if (seenInvoiceKeys.has(dedupKey)) return;
-            seenInvoiceKeys.add(dedupKey);
-
-            const { cementKg, ggbsKg } = resolveInvoiceBinderKg(
-              inv,
-              customMixesGgbs,
-              customMixesOpc
-            );
-            totalUsedS1 += cementKg;
-            totalUsedS2 += ggbsKg;
-
-            collectedAllTrips.push({
-              id: String(inv.id || dedupKey),
-              siteName: sKey,
-              siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
-              date: normDate,
-              invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
-              vehicleNo: String(inv.vehicleNo || 'N/A'),
-              mixGrade: String(inv.mixGrade || 'M25'),
-              volumeM3: vol,
+              const dedupTripKey =
+                String(inv.id || '').trim() ||
+                `${sKey}|${String(inv.invoiceNo || idx)}|${normalizeDateIso(inv.date)}|${vol}`;
+              if (!seenTripKeys.has(dedupTripKey)) {
+                seenTripKeys.add(dedupTripKey);
+                collectedAllTrips.push({
+                  id: String(inv.id || dedupTripKey),
+                  siteName: sKey,
+                  siteLocation: String(inv.siteLocation || inv.siteAddress || '').trim(),
+                  date: normalizeDateIso(inv.date || inv.tripDate),
+                  invoiceNo: String(inv.invoiceNo || inv.id || `INV-${idx + 1}`),
+                  vehicleNo: String(inv.vehicleNo || 'N/A'),
+                  mixGrade: String(inv.mixGrade || 'M25'),
+                  volumeM3: vol,
+                });
+              }
             });
-          });
+          }
         }
       }
 
@@ -394,6 +310,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       setTotalTripsCount(invoiceTrips);
       setTotalVolumeM3(invoiceVol);
       setActiveMixersCount(activeTrucks || 1);
+      setCubeAlerts(computeAllSitesCubeAlerts(readCheckedCubeAlerts()));
 
     } catch (e) {
       console.error('Failed to load dashboard telemetry', e);
@@ -412,6 +329,8 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
     window.addEventListener('concrete360_mix_designs_updated', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_silo_updated', handleSync);
+    window.addEventListener('concrete360_site_tests_updated', handleSync);
+    window.addEventListener(CUBE_ALERTS_EVENT, handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
 
@@ -424,10 +343,46 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
       window.removeEventListener('concrete360_mix_designs_updated', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_silo_updated', handleSync);
+      window.removeEventListener('concrete360_site_tests_updated', handleSync);
+      window.removeEventListener(CUBE_ALERTS_EVENT, handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
   }, []);
+
+  const cube7Count = useMemo(
+    () => cubeAlerts.filter((a) => a.ageDays === 7).length,
+    [cubeAlerts]
+  );
+  const cube28Count = useMemo(
+    () => cubeAlerts.filter((a) => a.ageDays === 28).length,
+    [cubeAlerts]
+  );
+  const filteredCubeAlerts = useMemo(() => {
+    if (cubeAlertFilter === '7D') return cubeAlerts.filter((a) => a.ageDays === 7);
+    if (cubeAlertFilter === '28D') return cubeAlerts.filter((a) => a.ageDays === 28);
+    return cubeAlerts;
+  }, [cubeAlerts, cubeAlertFilter]);
+
+  const handleMarkCubeAlertChecked = (alertKey: string) => {
+    cloudStorage.markLocalWrite();
+    const nextChecked = persistCheckedCubeAlert(alertKey);
+    setCubeAlerts(computeAllSitesCubeAlerts(nextChecked));
+  };
+
+  const handleOpenCubeAlertTest = (alert: CubeTestAlertItem) => {
+    saveCubeTestPrefill({
+      siteName: alert.siteName,
+      siteLocation: alert.siteLocation,
+      castingDate: alert.billDate,
+      testDate: alert.dueDate,
+      mixGrade: alert.primaryGrade,
+      ageDays: alert.ageDays,
+      cubesCount: 3,
+      alertKey: alert.alertKey
+    });
+    onNavigate('at-site-tests');
+  };
 
   const kpiGridCols = useMemo(
     () => (isEmployee ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'),
@@ -435,73 +390,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
   );
 
   const todayIso = getTodayLocalIso();
-
-  // Cube Testing Alerts across ALL sites for 7, 14, and 28 days (3 cubes per set, shown for 2 days)
-  const pendingCubeAlerts = useMemo<CubeTestAlertItem[]>(() => {
-    const grouped = new Map<
-      string,
-      { siteName: string; siteLocation: string; billDate: string; mixGrade: string; loadsCount: number }
-    >();
-
-    allInvoiceTrips.forEach((t) => {
-      if (!t.date) return;
-      const key = `${t.siteName}|${t.siteLocation.toLowerCase()}|${t.date}|${t.mixGrade.toUpperCase()}`;
-      const existing = grouped.get(key);
-      if (existing) {
-        existing.loadsCount += 1;
-      } else {
-        grouped.set(key, {
-          siteName: t.siteName,
-          siteLocation: t.siteLocation,
-          billDate: t.date,
-          mixGrade: t.mixGrade.toUpperCase(),
-          loadsCount: 1,
-        });
-      }
-    });
-
-    const milestones: Array<7 | 14 | 28> = [7, 14, 28];
-    const alerts: CubeTestAlertItem[] = [];
-
-    grouped.forEach((grp) => {
-      const daysSince = getDiffDaysFromIso(grp.billDate, todayIso);
-      if (daysSince < 7) return;
-
-      milestones.forEach((age) => {
-        // Show alert for 2 days: exact due day (age) and next day (age + 1)
-        if (daysSince === age || daysSince === age + 1) {
-          const alertKey = `${grp.siteName}|${grp.siteLocation.toLowerCase()}|${grp.billDate}|${grp.mixGrade}|${age}D`;
-          if (!checkedCubeAlerts.has(alertKey)) {
-            alerts.push({
-              alertKey,
-              siteName: grp.siteName,
-              siteLocation: grp.siteLocation,
-              billDate: grp.billDate,
-              mixGrade: grp.mixGrade,
-              ageDays: age,
-              daysSinceBill: daysSince,
-              cubesCount: 3,
-              loadsCount: grp.loadsCount,
-            });
-          }
-        }
-      });
-    });
-
-    return alerts.sort((a, b) => a.ageDays - b.ageDays || a.siteName.localeCompare(b.siteName));
-  }, [allInvoiceTrips, todayIso, checkedCubeAlerts]);
-
-  const handleMarkCubeAlertChecked = (alertKey: string) => {
-    setCheckedCubeAlerts((prev) => {
-      const next = new Set(prev);
-      next.add(alertKey);
-      try {
-        localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(next)));
-      } catch {}
-      return next;
-    });
-  };
-
   const todayStats = useMemo(() => {
     const todayRows = allInvoiceTrips.filter((t) => t.date === todayIso);
     const todaySiteRows = todayRows.filter((t) => t.siteName === activeSiteTitle);
@@ -589,78 +477,6 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </button>
         </div>
       </div>
-
-      {/* Cube Testing Alerts Banner (All Sites — 7, 14, 28 Days • 3 Cubes • 2-Day Window) */}
-      {pendingCubeAlerts.length > 0 && (
-        <div className="bg-[#0b1322] border border-amber-500/40 p-5 rounded-3xl shadow-xl space-y-3 font-mono">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
-                <FlaskConical className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider text-amber-300">
-                  Cube Testing Alerts ({pendingCubeAlerts.length} Due)
-                </h3>
-                <p className="text-[11px] text-slate-400 font-sans">
-                  All sites 7 / 14 / 28-day billing schedule • 3 cubes per set (2-day alert window)
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('at-site-tests')}
-              className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
-            >
-              <span>Open At-Site Tests</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {pendingCubeAlerts.map((alert) => (
-              <div
-                key={alert.alertKey}
-                className="bg-[#070d1a] border border-[#1b273d] rounded-2xl p-3.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/40">
-                      {alert.ageDays}-DAY TEST
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                      3 Cubes
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      Day {alert.daysSinceBill - alert.ageDays + 1} of 2
-                    </span>
-                  </div>
-                  <div className="text-sm font-black text-white mt-1.5 truncate">
-                    {alert.siteName}
-                    {alert.siteLocation ? (
-                      <span className="text-xs font-semibold text-cyan-300"> ({alert.siteLocation})</span>
-                    ) : null}
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Billed: <strong className="text-slate-200">{formatDateDMY(alert.billDate)}</strong> • Grade:{' '}
-                    <strong className="text-emerald-300">{alert.mixGrade}</strong>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
-                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition active:scale-95"
-                  title="Mark cube test as checked and dismiss alert"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Checked</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Main KPI Stats Cards */}
       <div className={`grid ${kpiGridCols} gap-4`}>
@@ -762,6 +578,190 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
           </span>
         </div>
       </div>
+
+      {/* Clean Cube Testing Alerts Section (7-Day & 28-Day Only • 3 Cubes per Site Date) */}
+      {cubeAlerts.length > 0 && (
+        <div className="bg-[#0b1322] border border-[#1b273d] rounded-3xl overflow-hidden shadow-xl">
+          <div className="px-5 py-3.5 border-b border-[#1b273d] bg-[#070d1a]/70 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-black text-white tracking-tight">
+                    Cube Testing Due
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold">
+                    {cubeAlerts.length} Due
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-mono">
+                  7-Day &amp; 28-Day Schedule • 3 Cubes per Site Date
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 bg-[#121c2d] border border-[#1b273d] p-1 rounded-xl font-mono text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setCubeAlertFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                    cubeAlertFilter === 'ALL'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  All ({cubeAlerts.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCubeAlertFilter('7D')}
+                  className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                    cubeAlertFilter === '7D'
+                      ? 'bg-cyan-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  7-Day ({cube7Count})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCubeAlertFilter('28D')}
+                  className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                    cubeAlertFilter === '28D'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  28-Day ({cube28Count})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('at-site-tests')}
+                className="px-3 py-1.5 rounded-xl bg-[#121c2d] hover:bg-[#19273f] border border-[#1b273d] text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <span>Open At-Site Tests</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-cyan-400" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsCubePanelExpanded((prev) => !prev)}
+                className="p-1.5 rounded-xl bg-[#121c2d] hover:bg-[#19273f] border border-[#1b273d] text-slate-300 cursor-pointer transition"
+                title={isCubePanelExpanded ? 'Collapse list' : 'Expand list'}
+              >
+                {isCubePanelExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-cyan-400" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-cyan-400" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {isCubePanelExpanded && (
+            <div className="max-h-[300px] overflow-y-auto overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10 bg-[#070d1a] border-b border-[#1b273d] text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-5">Schedule</th>
+                    <th className="py-2.5 px-4">Site &amp; Location</th>
+                    <th className="py-2.5 px-4">Cast Date &rarr; Due</th>
+                    <th className="py-2.5 px-4">Grade</th>
+                    <th className="py-2.5 px-5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#121c2d]">
+                  {filteredCubeAlerts.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500 text-xs">
+                        No {cubeAlertFilter === '7D' ? '7-Day' : '28-Day'} cube tests due right now.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredCubeAlerts.map((alert) => (
+                      <tr key={alert.alertKey} className="hover:bg-[#0e1728] transition-colors">
+                        <td className="py-2.5 px-5 whitespace-nowrap font-mono">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                                alert.ageDays === 7
+                                  ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {alert.ageDays}-DAY
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-300 border border-blue-500/20">
+                              3 Cubes
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-bold text-white uppercase leading-tight">
+                            {alert.siteName}
+                          </div>
+                          {alert.siteLocation && (
+                            <div className="text-[11px] font-mono text-cyan-300 leading-tight mt-0.5">
+                              {alert.siteLocation}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap font-mono">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCubeAlertTest(alert)}
+                            className="text-left hover:underline cursor-pointer group"
+                            title="Click to open 3-Cube Test Sheet pre-filled for this site date"
+                          >
+                            <span className="text-slate-200 font-bold group-hover:text-cyan-300">
+                              {formatDateDDMMYYYY(alert.billDate)}
+                            </span>
+                            <span className="text-slate-500 mx-1.5">&rarr;</span>
+                            <span className="text-amber-300 font-bold">
+                              {formatDateDDMMYYYY(alert.dueDate)}
+                            </span>
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap font-mono">
+                          <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/20 font-bold text-[11px]">
+                            {alert.mixGrade}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCubeAlertTest(alert)}
+                              className="px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-300 font-mono text-[11px] font-bold cursor-pointer transition"
+                              title="Open At-Site Tests with 3 cubes pre-filled"
+                            >
+                              Record 3 Cubes
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkCubeAlertChecked(alert.alertKey)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition active:scale-95"
+                              title="Mark checked"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Checked</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Transit Mixer Trips, Delivery Telemetry & Reports Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -880,7 +880,7 @@ export const Dashboard: React.FC<Props> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Daily TM Trips Modal */}
+      {/* Daily TM Trips Modal (Triggered when clicking Total TM Trips card) */}
       {isTripsModalOpen && (
         <div
           onClick={() => setIsTripsModalOpen(false)}
