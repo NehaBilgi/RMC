@@ -240,28 +240,46 @@ const resolveLocationsForSiteOrClient = (
   return collected;
 };
 
-const getSavedWorkersStorageKey = (siteKey: string): string =>
-  `concrete360_saved_workers_${extractCleanSiteName(siteKey)}`;
+const COMPANY_SAVED_WORKERS_KEY = 'concrete360_saved_workers_COMPANY';
 
-const loadSavedWorkers = (siteKey: string): string[] => {
+const getSavedWorkersStorageKey = (_siteKey?: string): string => COMPANY_SAVED_WORKERS_KEY;
+
+const loadSavedWorkers = (_siteKey?: string): string[] => {
+  const merged = new Set<string>();
   try {
-    const raw = localStorage.getItem(getSavedWorkersStorageKey(siteKey));
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(parsed)) {
-      return Array.from(
-        new Set(parsed.map((n: any) => String(n || '').trim()).filter(Boolean))
-      );
+    const primaryRaw = localStorage.getItem(COMPANY_SAVED_WORKERS_KEY);
+    if (primaryRaw) {
+      const parsed = JSON.parse(primaryRaw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((n: any) => {
+          const s = String(n || '').trim();
+          if (s) merged.add(s);
+        });
+      }
+    }
+    // Also merge any legacy per-site saved workers so existing names remain available
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith('concrete360_saved_workers_') || k === COMPANY_SAVED_WORKERS_KEY) continue;
+      const raw = localStorage.getItem(k);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        parsed.forEach((n: any) => {
+          const s = String(n || '').trim();
+          if (s) merged.add(s);
+        });
+      }
     }
   } catch {}
-  return [];
+  return Array.from(merged);
 };
 
-const persistSavedWorkers = (siteKey: string, names: string[]): string[] => {
+const persistSavedWorkers = (_siteKey: string, names: string[]): string[] => {
   const cleaned = Array.from(
     new Set(names.map((n) => String(n || '').trim()).filter(Boolean))
   );
   try {
-    localStorage.setItem(getSavedWorkersStorageKey(siteKey), JSON.stringify(cleaned));
+    localStorage.setItem(getSavedWorkersStorageKey(), JSON.stringify(cleaned));
   } catch {}
   return cleaned;
 };
@@ -908,7 +926,7 @@ export const VoucherPage: React.FC = () => {
     const found = workDoneClients.find((c) => c.clientName.toLowerCase() === clean);
     if (!found) return '';
     const dueAmt =
-      locName && found.locations.length > 1
+      locName && locName.trim() && found.locations.length > 1
         ? getLocationDueForClient(found, locName)
         : found.balanceDue;
     return dueAmt > 0 ? String(Math.round(dueAmt)) : '';
@@ -925,8 +943,8 @@ export const VoucherPage: React.FC = () => {
   const handleReceivedRowPickClient = (rowId: string, chosenValue: string) => {
     const [rawClient, rawLoc] = chosenValue.split('||');
     const chosenClient = (rawClient || '').trim();
-    const clientLocs = getLocationsForClientOption(chosenClient);
-    const resolvedLoc = (rawLoc || '').trim() || clientLocs[0] || '';
+    // Default to '' (All Sites / Combined Total); user can optionally select a specific site
+    const resolvedLoc = (rawLoc || '').trim();
 
     setReceivedRows((prev) =>
       prev.map((r) => {
@@ -1084,13 +1102,27 @@ export const VoucherPage: React.FC = () => {
   };
 
   const syncGivenVoucherToOwnerExpense = (voucher: VoucherEntry, removeOnly = false) => {
-    const cleanSite = extractCleanSiteName(voucher.siteKey || currentSiteKey);
+    const voucherSite = extractCleanSiteName(voucher.siteKey || currentSiteKey);
+    const cleanSite = voucher.category === 'STAFF_LABOUR' ? 'COMPANY' : voucherSite;
     const expKey = `concrete360_owner_expenses_${cleanSite}`;
     try {
       const raw = localStorage.getItem(expKey);
       const list: OwnerExpenseItem[] = raw ? JSON.parse(raw) || [] : [];
       const targetId = voucher.linkedExpenseId || `VCH-EXP-${voucher.id}`;
       const filtered = list.filter((e) => e.id !== targetId);
+
+      // Also clean up any legacy site-bucket copy if deleting/moving a Staff/Labour voucher
+      if (voucher.category === 'STAFF_LABOUR' && voucherSite && voucherSite !== 'COMPANY') {
+        const legacyKey = `concrete360_owner_expenses_${voucherSite}`;
+        const legacyRaw = localStorage.getItem(legacyKey);
+        if (legacyRaw) {
+          const legacyList: OwnerExpenseItem[] = JSON.parse(legacyRaw) || [];
+          const nextLegacy = legacyList.filter((e) => e.id !== targetId);
+          cloudStorage.runWithoutCloudQueue(() => {
+            localStorage.setItem(legacyKey, JSON.stringify(nextLegacy));
+          });
+        }
+      }
 
       if (removeOnly || voucher.direction !== 'GIVEN' || voucher.category === 'RENTED_VEHICLE') {
         cloudStorage.runWithoutCloudQueue(() => {
@@ -1413,17 +1445,31 @@ export const VoucherPage: React.FC = () => {
 
       if (validStaffLines.length === 0) return;
 
-      const nextWorkers = persistSavedWorkers(currentSiteKey, [
+      const nextWorkers = persistSavedWorkers('COMPANY', [
         ...savedWorkers,
         ...validStaffLines.map((w) => w.workerName),
       ]);
       setSavedWorkers(nextWorkers);
 
-      const targetSite = extractCleanSiteName(editingVoucherSiteKey || currentSiteKey);
+      // Staff / Labour payment is a Company-wide expense, never tied to a single site
+      const targetSite = 'COMPANY';
+      const oldSiteKey = editingVoucherSiteKey ? extractCleanSiteName(editingVoucherSiteKey) : null;
+      const oldItem =
+        editingVoucherId && oldSiteKey
+          ? readVouchersForSite(oldSiteKey).find((row) => row.id === editingVoucherId)
+          : undefined;
+
+      if (editingVoucherId && oldSiteKey && oldSiteKey !== targetSite) {
+        const oldFiltered = readVouchersForSite(oldSiteKey).filter((row) => row.id !== editingVoucherId);
+        writeVouchersForSite(oldSiteKey, oldFiltered);
+        if (oldItem) {
+          syncGivenVoucherToOwnerExpense({ ...oldItem, siteKey: oldSiteKey }, true);
+        }
+      }
+
       const currentList = readVouchersForSite(targetSite);
-      const existingItem = editingVoucherId
-        ? currentList.find((row) => row.id === editingVoucherId)
-        : undefined;
+      const existingItem =
+        oldItem || (editingVoucherId ? currentList.find((row) => row.id === editingVoucherId) : undefined);
 
       const voucherId = editingVoucherId || `VCH-${Date.now()}`;
       const totalStaffAmt = validStaffLines.reduce((sum, w) => sum + w.amount, 0);
@@ -1434,7 +1480,7 @@ export const VoucherPage: React.FC = () => {
           `PAY-${Math.floor(1000 + Math.random() * 9000)}`,
         date: vDate,
         siteKey: targetSite,
-        siteLocation: vSiteLocation.trim() || undefined,
+        siteLocation: undefined,
         direction: 'GIVEN',
         category: 'STAFF_LABOUR',
         partyName: validStaffLines.map((w) => w.workerName).join(', '),
@@ -1449,9 +1495,9 @@ export const VoucherPage: React.FC = () => {
         linkedExpenseId: existingItem?.linkedExpenseId || `VCH-EXP-${voucherId}`,
       };
 
-      const nextList = editingVoucherId
+      const nextList = editingVoucherId && (!oldSiteKey || oldSiteKey === targetSite)
         ? currentList.map((row) => (row.id === editingVoucherId ? record : row))
-        : [record, ...currentList];
+        : [record, ...currentList.filter((row) => row.id !== voucherId)];
 
       writeVouchersForSite(targetSite, nextList);
       void upsertVoucherToCloud(targetSite, record);
@@ -1704,7 +1750,9 @@ export const VoucherPage: React.FC = () => {
             <td>${
               v.category === 'RENTED_VEHICLE' || v.siteKey === 'DIRECT_PARTY'
                 ? 'Direct Party'
-                : `${v.siteKey}${v.siteLocation ? `<br/><span style="color:#475569;font-size:8.5px;">${v.siteLocation}</span>` : ''}`
+                : v.category === 'STAFF_LABOUR' || v.siteKey === 'COMPANY'
+                  ? 'Company Expense'
+                  : `${v.siteKey}${v.siteLocation ? `<br/><span style="color:#475569;font-size:8.5px;">${v.siteLocation}</span>` : ''}`
             }</td>
             <td>${VOUCHER_CATEGORY_LABELS[v.category]}</td>
             <td><strong>${v.partyName}</strong>${v.notes ? `<br/><span style="color:#64748b;font-size:8.5px;">${v.notes}</span>` : ''}</td>
@@ -2056,6 +2104,10 @@ export const VoucherPage: React.FC = () => {
                           <span className="inline-block px-2 py-0.5 rounded-lg bg-slate-800/80 text-slate-300 font-bold text-[11px]">
                             Direct Party
                           </span>
+                        ) : v.category === 'STAFF_LABOUR' || v.siteKey === 'COMPANY' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-300 font-bold text-[11px]">
+                            Company Expense
+                          </span>
                         ) : (
                           <>
                             <div className="text-slate-300 font-bold">{v.siteKey}</div>
@@ -2148,7 +2200,9 @@ export const VoucherPage: React.FC = () => {
                     ? 'Edit Voucher'
                     : vCategory === 'RENTED_VEHICLE'
                       ? 'New Voucher (Direct Party)'
-                      : `New Voucher (${currentSiteKey})`}
+                      : vCategory === 'STAFF_LABOUR'
+                        ? 'New Voucher (Company Expense)'
+                        : `New Voucher (${currentSiteKey})`}
                 </h3>
                 <p className="text-xs text-slate-400 font-mono mt-0.5">
                   Payment received or given (staff, rented vehicle, diesel, other)
@@ -2235,7 +2289,10 @@ export const VoucherPage: React.FC = () => {
                 </div>
               </div>
 
-              {activeSiteLocations.length > 0 && vCategory !== 'CLIENT_PAYMENT' && vCategory !== 'RENTED_VEHICLE' && (
+              {activeSiteLocations.length > 0 &&
+                vCategory !== 'CLIENT_PAYMENT' &&
+                vCategory !== 'RENTED_VEHICLE' &&
+                vCategory !== 'STAFF_LABOUR' && (
                 <div>
                   <label className="flex items-center gap-1.5 text-cyan-300 font-bold mb-1.5 text-xs">
                     <MapPin className="w-3.5 h-3.5 text-cyan-400" />
@@ -2413,16 +2470,7 @@ export const VoucherPage: React.FC = () => {
                     const rowLocations = row.partyName
                       ? getLocationsForClientOption(row.partyName)
                       : [];
-                    const matchedLoc = matchedClient
-                      ? matchedClient.locations.find(
-                          (l) => l.toLowerCase() === (row.siteLocation || '').trim().toLowerCase()
-                        ) || matchedClient.locations[0] || ''
-                      : '';
-                    const selectValue = matchedClient
-                      ? matchedClient.locations.length > 1 && matchedLoc
-                        ? `${matchedClient.clientName}||${matchedLoc}`
-                        : matchedClient.clientName
-                      : row.partyName || '';
+                    const selectValue = matchedClient ? matchedClient.clientName : row.partyName || '';
 
                     return (
                       <div
@@ -2448,7 +2496,7 @@ export const VoucherPage: React.FC = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                           <div className={rowLocations.length > 0 ? 'sm:col-span-5' : 'sm:col-span-8'}>
                             <label className="block text-xs text-slate-300 font-bold mb-1.5">
-                              Party / Site Name *
+                              Party / Client Name *
                             </label>
                             <select
                               required
@@ -2457,29 +2505,17 @@ export const VoucherPage: React.FC = () => {
                               className="w-full bg-[#0b0f17] border border-[#2a374a] rounded-2xl px-4 py-3 text-cyan-300 font-mono text-xs font-bold outline-none focus:border-cyan-500"
                             >
                               <option value="">-- Choose Client / Site from Total Work Done --</option>
-                              {workDoneClients.flatMap((c) => {
-                                if (c.locations.length > 1) {
-                                  return c.locations.map((loc) => {
-                                    const locDue = getLocationDueForClient(c, loc);
-                                    return (
-                                      <option
-                                        key={`${c.clientName}||${loc}`}
-                                        value={`${c.clientName}||${loc}`}
-                                      >
-                                        {c.clientName} ({loc}) — Due: ₹
-                                        {Math.round(locDue).toLocaleString('en-IN')}
-                                      </option>
-                                    );
-                                  });
-                                }
-                                return [
-                                  <option key={c.clientName} value={c.clientName}>
-                                    {c.clientName}
-                                    {c.locations[0] ? ` (${c.locations[0]})` : ''} — Due: ₹
-                                    {Math.round(c.balanceDue).toLocaleString('en-IN')}
-                                  </option>,
-                                ];
-                              })}
+                              {workDoneClients.map((c) => (
+                                <option key={c.clientName} value={c.clientName}>
+                                  {c.clientName} — Total Due: ₹
+                                  {Math.round(c.balanceDue).toLocaleString('en-IN')}
+                                  {c.locations.length > 1
+                                    ? ` (All ${c.locations.length} Sites Combined)`
+                                    : c.locations[0]
+                                      ? ` (${c.locations[0]})`
+                                      : ''}
+                                </option>
+                              ))}
                               {row.partyName &&
                                 !workDoneClients.some(
                                   (c) => c.clientName.toLowerCase() === row.partyName.trim().toLowerCase()
@@ -2496,10 +2532,10 @@ export const VoucherPage: React.FC = () => {
                             <div className="sm:col-span-4">
                               <label className="flex items-center gap-1 text-xs text-cyan-300 font-bold mb-1.5">
                                 <MapPin className="w-3.5 h-3.5 text-cyan-400" />
-                                <span>Location</span>
+                                <span>Site / Location (Optional)</span>
                               </label>
                               <select
-                                value={row.siteLocation || rowLocations[0] || ''}
+                                value={row.siteLocation || ''}
                                 onChange={(e) => {
                                   const locVal = e.target.value;
                                   const nextSuggested = getSuggestedAmountForClient(row.partyName, locVal);
@@ -2517,11 +2553,26 @@ export const VoucherPage: React.FC = () => {
                                 }}
                                 className="w-full bg-[#0b0f17] border border-cyan-500/40 rounded-2xl px-4 py-3 text-cyan-200 font-mono text-xs font-bold outline-none focus:border-cyan-500 cursor-pointer"
                               >
-                                {rowLocations.map((loc) => (
-                                  <option key={loc} value={loc}>
-                                    {loc}
-                                  </option>
-                                ))}
+                                <option value="">
+                                  All Sites (Combined Total
+                                  {matchedClient
+                                    ? ` — ₹${Math.round(matchedClient.balanceDue).toLocaleString('en-IN')}`
+                                    : ''}
+                                  )
+                                </option>
+                                {rowLocations.map((loc) => {
+                                  const locDue = matchedClient
+                                    ? getLocationDueForClient(matchedClient, loc)
+                                    : 0;
+                                  return (
+                                    <option key={loc} value={loc}>
+                                      {loc}
+                                      {matchedClient && rowLocations.length > 1
+                                        ? ` — Due: ₹${Math.round(locDue).toLocaleString('en-IN')}`
+                                        : ''}
+                                    </option>
+                                  );
+                                })}
                               </select>
                             </div>
                           )}
@@ -2672,7 +2723,7 @@ export const VoucherPage: React.FC = () => {
                   {savedWorkers.length > 0 && (
                     <div className="pt-2 border-t border-[#1e293b] space-y-2">
                       <span className="block text-xs font-bold text-slate-400">
-                        Saved Staff / Worker Names ({currentSiteKey})
+                        Saved Staff / Worker Names (Company / All Staff)
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {savedWorkers.map((wName, idx) => (
