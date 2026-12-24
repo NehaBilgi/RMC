@@ -485,29 +485,29 @@ export const OwnerViewPage: React.FC = () => {
 
   const summaryData = useMemo(() => {
     const registeredSites = getRegisteredSiteKeys();
-    const allSiteKeys = new Set<string>(Array.from(registeredSites));
-    allSiteKeys.add(currentSiteKey);
+    const allSiteKeys = new Set<string>(registeredSites.size > 0 ? Array.from(registeredSites) : [currentSiteKey]);
     const invoicePrefix = 'concrete360_site_invoices_';
     const expensePrefix = 'concrete360_owner_expenses_';
     const voucherPrefix = 'concrete360_site_vouchers_';
     const haulagePrefix = 'concrete360_site_haulage_trips_';
 
-    // Always scan localStorage so completed/unregistered sites with invoices, vouchers, or expenses are included
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        if (key.startsWith(invoicePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
-        } else if (key.startsWith(expensePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
-        } else if (key.startsWith(voucherPrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
-        } else if (key.startsWith(haulagePrefix)) {
-          allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
+    if (registeredSites.size === 0) {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+          if (key.startsWith(invoicePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(invoicePrefix.length)));
+          } else if (key.startsWith(expensePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(expensePrefix.length)));
+          } else if (key.startsWith(voucherPrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(voucherPrefix.length)));
+          } else if (key.startsWith(haulagePrefix)) {
+            allSiteKeys.add(extractCleanSiteName(key.slice(haulagePrefix.length)));
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     const targetSites =
       scopeMode === 'ALL_SITES'
@@ -666,10 +666,6 @@ export const OwnerViewPage: React.FC = () => {
                 if (lnLoc && lnLoc !== activeLocFilter.trim().toLowerCase()) return;
               }
               voucherCredit += amt;
-              addToTimeBucket(v?.date, {
-                cleared: amt,
-                pending: -amt,
-              });
             });
           });
           if (voucherCredit > 0) {
@@ -697,6 +693,7 @@ export const OwnerViewPage: React.FC = () => {
       });
 
       // 2. Labour Payment, Diesel & Other Expenses (from Vouchers + Owner Expenses)
+      // Labour payment is a company-wide expense, never charged to a particular site
       const manualList = readExpensesForSite(cleanSite);
       const voucherExpList = readVoucherExpensesForSite(cleanSite);
       const existingIds = new Set(manualList.map((e) => e.id));
@@ -705,7 +702,11 @@ export const OwnerViewPage: React.FC = () => {
         ...voucherExpList.filter(
           (ve) => !existingIds.has(ve.id) && !existingIds.has(`VCH-EXP-${ve.id}`)
         ),
-      ].filter((exp) => isWithinDateFilter(exp.date, fromDate, toDate));
+      ].filter(
+        (exp) =>
+          isWithinDateFilter(exp.date, fromDate, toDate) &&
+          (scopeMode === 'ALL_SITES' || exp.category !== 'LABOUR_PAYMENT')
+      );
 
       allManualExpenses.push(...siteExpenses);
 
@@ -726,6 +727,29 @@ export const OwnerViewPage: React.FC = () => {
       cementAmount += sCementAmt;
       ggbsAmount += sGgbsAmt;
     });
+
+    // In Company / All Sites view, also include company-wide expenses saved under 'COMPANY' (e.g. Staff / Labour Payments)
+    if (scopeMode === 'ALL_SITES') {
+      const companyManual = readExpensesForSite('COMPANY');
+      const companyVoucherExp = readVoucherExpensesForSite('COMPANY');
+      const seenExpenseIds = new Set(allManualExpenses.map((e) => e.id));
+      [...companyManual, ...companyVoucherExp].forEach((exp) => {
+        const rawVId = exp.id.startsWith('VCH-EXP-') ? exp.id.replace('VCH-EXP-', '') : exp.id;
+        if (
+          seenExpenseIds.has(exp.id) ||
+          seenExpenseIds.has(rawVId) ||
+          seenExpenseIds.has(`VCH-EXP-${rawVId}`)
+        ) {
+          return;
+        }
+        if (!isWithinDateFilter(exp.date, fromDate, toDate)) return;
+        seenExpenseIds.add(exp.id);
+        allManualExpenses.push(exp);
+        addToTimeBucket(exp.date, {
+          expenses: exp.amount,
+        });
+      });
+    }
 
     const labourTotal = allManualExpenses
       .filter((e) => e.category === 'LABOUR_PAYMENT')
@@ -763,10 +787,7 @@ export const OwnerViewPage: React.FC = () => {
 
     const visibleRows: PnlBreakdownRow[] = Array.from(timeBuckets.values())
       .sort((a, b) => b.sortKey - a.sortKey)
-      .map(({ sortKey: _sk, ...rest }) => ({
-        ...rest,
-        pending: Math.max(0, rest.pending),
-      }));
+      .map(({ sortKey: _sk, ...rest }) => rest);
 
     const visibleExpenses = [...allManualExpenses].sort(
       (a, b) => parseComparableDate(b.date) - parseComparableDate(a.date)
@@ -809,7 +830,7 @@ export const OwnerViewPage: React.FC = () => {
     const numericAmt = Number(expAmount);
     if (!numericAmt || numericAmt <= 0) return;
 
-    const targetSite = currentSiteKey;
+    const targetSite = expCategory === 'LABOUR_PAYMENT' ? 'COMPANY' : currentSiteKey;
     const currentList = readExpensesForSite(targetSite);
 
     const record: OwnerExpenseItem = {
@@ -1108,7 +1129,9 @@ export const OwnerViewPage: React.FC = () => {
             ₹{summaryData.labourTotal.toLocaleString('en-IN')}
           </div>
           <span className="text-[10px] text-slate-500 mt-1 block">
-            Staff & Labour Wages
+            {scopeMode === 'ALL_SITES'
+              ? 'Company-wide Staff & Labour Wages (All Sites)'
+              : `Company expense (not charged to ${currentSiteKey})`}
           </span>
         </div>
 
@@ -1382,7 +1405,11 @@ export const OwnerViewPage: React.FC = () => {
                     <td className="py-3.5 px-5 text-slate-300 font-bold">
                       {formatDateDMY(exp.date)}
                     </td>
-                    <td className="py-3.5 px-5 text-cyan-300 font-bold">{exp.siteKey}</td>
+                    <td className="py-3.5 px-5 text-cyan-300 font-bold">
+                      {exp.category === 'LABOUR_PAYMENT' || exp.siteKey === 'COMPANY'
+                        ? 'Company Expense'
+                        : exp.siteKey}
+                    </td>
                     <td className="py-3.5 px-5 text-amber-300">
                       {CATEGORY_LABELS[exp.category]}
                     </td>
