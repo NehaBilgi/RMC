@@ -505,6 +505,36 @@ const calcStrengthFromKn = (loadKnRaw: string | number | undefined): number | nu
   return Number(((loadKn * 1000) / CUBE_AREA_MM2).toFixed(2));
 };
 
+const getRequiredStrengthMpa = (mixGrade: string, ageDays: number): number => {
+  const gradeNum = parseInt(String(mixGrade || '').replace(/\D/g, ''), 10) || 25;
+  const age = Number(ageDays) || 0;
+  let factor = 1.0;
+  if (age < 3) factor = 0.25;
+  else if (age < 7) factor = 0.45;
+  else if (age < 14) factor = 0.65; // IS 456:2000 7-day target (>= 65% of characteristic strength)
+  else if (age < 28) factor = 0.9;  // 14-day target (>= 90%)
+  return Number((gradeNum * factor).toFixed(2));
+};
+
+const evaluateCubeTestStatus = (
+  mixGrade: string,
+  ageDays: number,
+  cubes: Array<{ compStrengthMpa?: number | null; failureLoadKn?: number | string }>
+): 'PASSED' | 'PENDING' | 'FAILED' => {
+  const strengths = cubes
+    .map((c) => {
+      if (typeof c.compStrengthMpa === 'number' && Number.isFinite(c.compStrengthMpa) && c.compStrengthMpa > 0) {
+        return c.compStrengthMpa;
+      }
+      return calcStrengthFromKn(c.failureLoadKn);
+    })
+    .filter((v): v is number => v !== null && v > 0);
+
+  if (strengths.length === 0) return 'PENDING';
+  const requiredMpa = getRequiredStrengthMpa(mixGrade, ageDays);
+  return strengths.every((val) => val >= requiredMpa) ? 'PASSED' : 'FAILED';
+};
+
 const normalizeTestCubes = (test: ConcreteSiteTest): CubeReadingEntry[] => {
   if (Array.isArray(test.cubes) && test.cubes.length > 0) {
     return test.cubes;
@@ -595,7 +625,39 @@ const uploadCubeVideoToCloud = async (
   return { publicUrl, storagePath };
 };
 
-const compressImageToDataUrl = (file: File, maxDim = 1280, quality = 0.72): Promise<string> =>
+const uploadCubePhotoToCloud = async (
+  dataUrl: string,
+  siteKey: string,
+  cubeId: string,
+  slot: 'before' | 'after'
+): Promise<string | null> => {
+  if (!supabase || !dataUrl.startsWith('data:image/')) return null;
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const safeSite = (siteKey || 'GENERAL').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeCubeId = (cubeId || 'CUBE').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const storagePath = `photos/${safeSite}/${Date.now()}_${safeCubeId}_${slot}.jpg`;
+
+    const { error: uploadError } = await (supabase as any).storage
+      .from(CUBE_VIDEO_BUCKET)
+      .upload(storagePath, blob, {
+        cacheControl: '3600',
+        contentType: 'image/jpeg',
+        upsert: true
+      });
+    if (uploadError) return null;
+
+    const { data: pubData } = (supabase as any).storage
+      .from(CUBE_VIDEO_BUCKET)
+      .getPublicUrl(storagePath);
+    return String(pubData?.publicUrl || '').trim() || null;
+  } catch {
+    return null;
+  }
+};
+
+const compressImageToDataUrl = (file: File, maxDim = 960, quality = 0.65): Promise<string> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed to read image'));
@@ -1775,7 +1837,15 @@ export const AtSiteTestsPage: React.FC = () => {
       const saved = localStorage.getItem(`concrete360_site_tests_${siteKey}`);
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.map((t: ConcreteSiteTest) => {
+            const cubeList = normalizeTestCubes(t);
+            const recomputedStatus = evaluateCubeTestStatus(t.mixGrade, t.ageDays, cubeList);
+            return recomputedStatus !== t.testStatus
+              ? { ...t, testStatus: recomputedStatus }
+              : t;
+          });
+        }
       }
     } catch {}
     return [];
@@ -1799,7 +1869,9 @@ export const AtSiteTestsPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTestId, setEditingTestId] = useState<string | null>(null);
 
-  const [uploadingCubeId, setUploadingCubeId] = useState<string | null>(null);
+  const [uploadingKeys, setUploadingKeys] = useState<string[]>([]);
+  const uploadingCubeId = uploadingKeys.length > 0 ? uploadingKeys[0].split(':')[0] : null;
+  const isUploadingAnyMedia = uploadingKeys.length > 0;
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [previewVideo, setPreviewVideo] = useState<{ url: string; title: string } | null>(null);
 
@@ -2017,11 +2089,33 @@ export const AtSiteTestsPage: React.FC = () => {
 
   const saveToStorage = async (updatedList: ConcreteSiteTest[]) => {
     setTests(updatedList);
+    const storageKey = `concrete360_site_tests_${currentSiteKey}`;
     try {
-      localStorage.setItem(`concrete360_site_tests_${currentSiteKey}`, JSON.stringify(updatedList));
+      localStorage.setItem(storageKey, JSON.stringify(updatedList));
       window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated', { detail: updatedList }));
     } catch (e) {
-      console.error('Failed to update storage', e);
+      // Fallback on QuotaExceededError: preserve all cube readings & video links while trimming older inline base64 photos
+      try {
+        const trimmed = updatedList.map((item, idx) => {
+          if (idx === 0) return item;
+          return {
+            ...item,
+            photoBefore: item.photoBefore?.startsWith('data:') ? undefined : item.photoBefore,
+            photoAfter: item.photoAfter?.startsWith('data:') ? undefined : item.photoAfter,
+            cubes: Array.isArray(item.cubes)
+              ? item.cubes.map((c) => ({
+                  ...c,
+                  photoBefore: c.photoBefore?.startsWith('data:') ? undefined : c.photoBefore,
+                  photoAfter: c.photoAfter?.startsWith('data:') ? undefined : c.photoAfter
+                }))
+              : item.cubes
+          };
+        });
+        localStorage.setItem(storageKey, JSON.stringify(trimmed));
+        window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated', { detail: updatedList }));
+      } catch (innerErr) {
+        console.error('Failed to update storage', e, innerErr);
+      }
     }
   };
 
@@ -2064,15 +2158,18 @@ export const AtSiteTestsPage: React.FC = () => {
     const totalCubes = filteredTests.reduce((sum, t) => sum + normalizeTestCubes(t).length, 0);
     const passed = filteredTests.filter((t) => t.testStatus === 'PASSED').length;
     const pending = filteredTests.filter((t) => t.testStatus === 'PENDING').length;
-    const strengthItems = filteredTests.filter((t) => Number(t.compStrengthMpa) > 0);
-    const avgStrength =
-      strengthItems.length > 0
-        ? (
-            strengthItems.reduce((s, t) => s + (Number(t.compStrengthMpa) || 0), 0) /
-            strengthItems.length
-          ).toFixed(2)
-        : '0.00';
-    return { totalReports, totalCubes, passed, pending, avgStrength };
+    const latestWithResults = filteredTests.find((t) =>
+      normalizeTestCubes(t).some(
+        (c) => (c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn)) !== null
+      )
+    );
+    const latestResultSummary = latestWithResults
+      ? normalizeTestCubes(latestWithResults)
+          .map((c) => c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn))
+          .filter((v): v is number => v !== null && v !== undefined)
+          .join(' / ')
+      : '0.00';
+    return { totalReports, totalCubes, passed, pending, latestResultSummary };
   }, [filteredTests]);
 
   const handleAddCubeRow = () => {
@@ -2111,12 +2208,32 @@ export const AtSiteTestsPage: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const uploadKey = `${cubeId}:${field}`;
+    setUploadingKeys((prev) => [...prev, uploadKey]);
     try {
-      const compressed = await compressImageToDataUrl(file, 1280, 0.72);
-      updateCubeField(cubeId, field, compressed);
+      const compressed = await compressImageToDataUrl(file, 960, 0.68);
+      let finalPhoto = compressed;
+      if (supabase) {
+        const siteFolder = extractCleanSiteName(formData.siteName || currentSiteKey);
+        const cloudUrl = await uploadCubePhotoToCloud(
+          compressed,
+          siteFolder,
+          cubeId,
+          field === 'photoBefore' ? 'before' : 'after'
+        );
+        if (cloudUrl) {
+          finalPhoto = cloudUrl;
+        } else {
+          // Shrink inline fallback further so multi-cube storage stays well under localStorage quota
+          finalPhoto = await compressImageToDataUrl(file, 640, 0.55);
+        }
+      }
+      updateCubeField(cubeId, field, finalPhoto);
     } catch (err) {
       console.error('Photo compression failed:', err);
       window.alert('Could not process the selected photo. Please try a different image.');
+    } finally {
+      setUploadingKeys((prev) => prev.filter((k) => k !== uploadKey));
     }
   };
 
@@ -2133,7 +2250,8 @@ export const AtSiteTestsPage: React.FC = () => {
       return;
     }
 
-    setUploadingCubeId(cubeId);
+    const uploadKey = `${cubeId}:video`;
+    setUploadingKeys((prev) => [...prev, uploadKey]);
     try {
       const siteFolder = extractCleanSiteName(formData.siteName || currentSiteKey);
       const { publicUrl, storagePath } = await uploadCubeVideoToCloud(
@@ -2165,7 +2283,7 @@ export const AtSiteTestsPage: React.FC = () => {
         );
       }
     } finally {
-      setUploadingCubeId(null);
+      setUploadingKeys((prev) => prev.filter((k) => k !== uploadKey));
     }
   };
 
@@ -2233,25 +2351,48 @@ export const AtSiteTestsPage: React.FC = () => {
         const strength = calcStrengthFromKn(c.failureLoadKn);
         let finalVideoUrl = c.videoUrl.trim() || undefined;
         let finalVideoStoragePath = c.videoStoragePath || undefined;
+        let finalPhotoBefore = c.photoBefore || undefined;
+        let finalPhotoAfter = c.photoAfter || undefined;
 
-        // Auto-promote any legacy local-video:// blob in IndexedDB to a public Supabase https:// link
-        if (finalVideoUrl && supabase) {
-          const localId = parseLocalVideoId(finalVideoUrl);
-          if (localId) {
-            try {
-              const blob = await readVideoBlobLocal(localId);
-              if (blob) {
-                const uploaded = await uploadCubeVideoToCloud(
-                  blob,
-                  c.videoName || `${c.cubeMark || `Cube-${idx + 1}`}.mp4`,
-                  targetSiteKey,
-                  c.id || `CUBE-${idx + 1}`
-                );
-                finalVideoUrl = uploaded.publicUrl;
-                finalVideoStoragePath = uploaded.storagePath;
+        if (supabase) {
+          if (finalPhotoBefore?.startsWith('data:image/')) {
+            const uploadedBefore = await uploadCubePhotoToCloud(
+              finalPhotoBefore,
+              targetSiteKey,
+              c.id || `CUBE-${idx + 1}`,
+              'before'
+            );
+            if (uploadedBefore) finalPhotoBefore = uploadedBefore;
+          }
+          if (finalPhotoAfter?.startsWith('data:image/')) {
+            const uploadedAfter = await uploadCubePhotoToCloud(
+              finalPhotoAfter,
+              targetSiteKey,
+              c.id || `CUBE-${idx + 1}`,
+              'after'
+            );
+            if (uploadedAfter) finalPhotoAfter = uploadedAfter;
+          }
+
+          // Auto-promote any legacy local-video:// blob in IndexedDB to a public Supabase https:// link
+          if (finalVideoUrl) {
+            const localId = parseLocalVideoId(finalVideoUrl);
+            if (localId) {
+              try {
+                const blob = await readVideoBlobLocal(localId);
+                if (blob) {
+                  const uploaded = await uploadCubeVideoToCloud(
+                    blob,
+                    c.videoName || `${c.cubeMark || `Cube-${idx + 1}`}.mp4`,
+                    targetSiteKey,
+                    c.id || `CUBE-${idx + 1}`
+                  );
+                  finalVideoUrl = uploaded.publicUrl;
+                  finalVideoStoragePath = uploaded.storagePath;
+                }
+              } catch (migrationErr) {
+                console.warn('Could not auto-upload local video to Supabase Storage:', migrationErr);
               }
-            } catch (migrationErr) {
-              console.warn('Could not auto-upload local video to Supabase Storage:', migrationErr);
             }
           }
         }
@@ -2262,8 +2403,8 @@ export const AtSiteTestsPage: React.FC = () => {
           cubeWeightKg: c.cubeWeightKg !== '' ? Number(c.cubeWeightKg) : undefined,
           failureLoadKn: c.failureLoadKn !== '' ? Number(c.failureLoadKn) : undefined,
           compStrengthMpa: strength !== null ? strength : undefined,
-          photoBefore: c.photoBefore || undefined,
-          photoAfter: c.photoAfter || undefined,
+          photoBefore: finalPhotoBefore,
+          photoAfter: finalPhotoAfter,
           videoUrl: finalVideoUrl,
           videoName: c.videoName || undefined,
           videoStoragePath: finalVideoStoragePath
@@ -2271,14 +2412,19 @@ export const AtSiteTestsPage: React.FC = () => {
       })
     );
 
-    const targetGradeNum = parseInt(formData.mixGrade.replace(/\D/g, ''), 10) || 25;
-    let computedStatus: 'PASSED' | 'PENDING' | 'FAILED' = 'PENDING';
-    if (averageStrengthMpa !== null) {
-      computedStatus = averageStrengthMpa >= targetGradeNum ? 'PASSED' : 'FAILED';
-    }
+    // Evaluate each cube individually against the IS: 456 age-adjusted requirement (no averaging required to pass)
+    const computedStatus = evaluateCubeTestStatus(
+      formData.mixGrade,
+      calculatedAgeDays,
+      normalizedCubes
+    );
 
     const firstCube = normalizedCubes[0];
     const marksSummary = normalizedCubes.map((c) => c.cubeMark).join(', ');
+    const validCubeStrengths = normalizedCubes
+      .map((c) => c.compStrengthMpa)
+      .filter((v): v is number => v !== undefined && v !== null);
+    const primaryStrengthMpa = validCubeStrengths.length > 0 ? validCubeStrengths[0] : undefined;
 
     const payload: ConcreteSiteTest = {
       id: editingTestId || `TEST-${Date.now()}`,
@@ -2293,7 +2439,7 @@ export const AtSiteTestsPage: React.FC = () => {
       cubeMark: marksSummary,
       cubeWeightKg: firstCube?.cubeWeightKg,
       failureLoadKn: firstCube?.failureLoadKn,
-      compStrengthMpa: averageStrengthMpa !== null ? averageStrengthMpa : undefined,
+      compStrengthMpa: primaryStrengthMpa,
       photoBefore: firstCube?.photoBefore,
       photoAfter: firstCube?.photoAfter,
       videoUrl: firstCube?.videoUrl,
@@ -2304,11 +2450,13 @@ export const AtSiteTestsPage: React.FC = () => {
       remarks: formData.remarks.trim()
     };
 
+    let updatedTargetList: ConcreteSiteTest[] = [];
     cloudStorage.runWithoutCloudQueue(() => {
       if (targetSiteKey === currentSiteKey) {
         const updated = editingTestId
           ? tests.map((t) => (t.id === editingTestId ? payload : t))
           : [payload, ...tests];
+        updatedTargetList = updated;
         void saveToStorage(updated);
       } else {
         if (editingTestId) {
@@ -2316,10 +2464,11 @@ export const AtSiteTestsPage: React.FC = () => {
           void saveToStorage(oldFiltered);
         }
         const existingTarget = loadSiteTests(targetSiteKey).filter((t) => t.id !== payload.id);
+        updatedTargetList = [payload, ...existingTarget];
         try {
           localStorage.setItem(
             `concrete360_site_tests_${targetSiteKey}`,
-            JSON.stringify([payload, ...existingTarget])
+            JSON.stringify(updatedTargetList)
           );
           window.dispatchEvent(new CustomEvent('concrete360_site_tests_updated'));
         } catch {}
@@ -2365,6 +2514,7 @@ export const AtSiteTestsPage: React.FC = () => {
         .upsert(richRow, { onConflict: 'id' });
 
       if (upsertErr) {
+        console.warn('[AtSiteTestsPage] site_tests rich upsert failed, retrying minimal + app_data_store:', upsertErr);
         await (supabase as any).from('site_tests').upsert(
           {
             id: payload.id,
@@ -2383,9 +2533,20 @@ export const AtSiteTestsPage: React.FC = () => {
           },
           { onConflict: 'id' }
         );
+        await (supabase as any)
+          .from('app_data_store')
+          .upsert(
+            [
+              {
+                storage_key: `concrete360_site_tests_${targetSiteKey}`,
+                data: updatedTargetList,
+                updated_at: new Date().toISOString()
+              }
+            ],
+            { onConflict: 'storage_key' }
+          );
       }
-
-      await cloudStorage.pullFromCloud({ force: true, silent: true });
+      cloudStorage.markLocalWrite();
     }
 
     setIsModalOpen(false);
@@ -2541,8 +2702,8 @@ export const AtSiteTestsPage: React.FC = () => {
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-slate-400 text-[10px] uppercase font-bold block">Avg Comp. Strength</span>
-            <strong className="text-cyan-300 text-lg">{stats.avgStrength} N/mm²</strong>
+            <span className="text-slate-400 text-[10px] uppercase font-bold block">Latest Test Result</span>
+            <strong className="text-cyan-300 text-lg">{stats.latestResultSummary} N/mm²</strong>
           </div>
         </div>
       </div>
@@ -2757,7 +2918,7 @@ export const AtSiteTestsPage: React.FC = () => {
                 <th className="py-4 px-5">Cast / Test Date</th>
                 <th className="py-4 px-5">Age</th>
                 <th className="py-4 px-5">Cube Readings</th>
-                <th className="py-4 px-5">Avg Strength</th>
+                <th className="py-4 px-5">Cube Results</th>
                 <th className="py-4 px-5">Status</th>
                 <th className="py-4 px-5 text-right no-print">Actions</th>
               </tr>
@@ -2840,21 +3001,56 @@ export const AtSiteTestsPage: React.FC = () => {
                         </div>
                       </td>
 
-                      <td className="py-4 px-5 font-black text-emerald-400 whitespace-nowrap">
-                        {test.compStrengthMpa !== undefined ? `${test.compStrengthMpa} N/mm²` : 'Pending'}
+                      <td className="py-4 px-5 font-black whitespace-nowrap">
+                        {(() => {
+                          const reqMpa = getRequiredStrengthMpa(test.mixGrade, test.ageDays);
+                          const results = cubeList
+                            .map((c, idx) => ({
+                              mark: c.cubeMark || `C-${idx + 1}`,
+                              val: c.compStrengthMpa ?? calcStrengthFromKn(c.failureLoadKn)
+                            }))
+                            .filter((r): r is { mark: string; val: number } => r.val !== null && r.val !== undefined);
+                          if (results.length === 0) {
+                            return <span className="text-slate-400">Pending</span>;
+                          }
+                          return (
+                            <div className="space-y-0.5 text-[11px]">
+                              {results.map((r, i) => (
+                                <div
+                                  key={`${r.mark}-${i}`}
+                                  className={r.val >= reqMpa ? 'text-emerald-400' : 'text-rose-400'}
+                                >
+                                  {r.mark}: {r.val} N/mm²
+                                </div>
+                              ))}
+                              <div className="text-[9px] text-slate-400 font-normal">
+                                Min ({test.ageDays}D): ≥ {reqMpa} N/mm²
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-4 px-5">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                          test.testStatus === 'PASSED'
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                            : test.testStatus === 'PENDING'
-                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                              : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
-                        }`}>
-                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                          {test.testStatus}
-                        </span>
+                        {(() => {
+                          const effectiveStatus = evaluateCubeTestStatus(
+                            test.mixGrade,
+                            test.ageDays,
+                            cubeList
+                          );
+                          return (
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                              effectiveStatus === 'PASSED'
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                : effectiveStatus === 'PENDING'
+                                  ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                                  : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                            }`}>
+                              <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                              {effectiveStatus}
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-4 px-5 text-right no-print">
@@ -3651,11 +3847,9 @@ export const AtSiteTestsPage: React.FC = () => {
                     <span className="text-xs font-black uppercase text-amber-300">
                       Cube Readings &amp; Photographic Evidence ({formData.cubes.length} Cube{formData.cubes.length === 1 ? '' : 's'})
                     </span>
-                    {averageStrengthMpa !== null && (
-                      <span className="ml-3 text-[11px] text-emerald-400 font-bold">
-                        Avg Strength: {averageStrengthMpa} N/mm²
-                      </span>
-                    )}
+                    <span className="ml-3 text-[11px] text-cyan-300 font-bold">
+                      Target ({calculatedAgeDays} Days): ≥ {getRequiredStrengthMpa(formData.mixGrade, calculatedAgeDays)} N/mm²
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -3790,12 +3984,12 @@ export const AtSiteTestsPage: React.FC = () => {
                             <span>Cube #{idx + 1} Testing Video Link</span>
                           </span>
                           <label className="px-3 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[10px] font-bold cursor-pointer transition">
-                            {uploadingCubeId === cube.id ? 'Uploading...' : 'Upload Video'}
+                            {uploadingKeys.includes(`${cube.id}:video`) ? 'Uploading...' : 'Upload Video'}
                             <input
                               type="file"
                               accept="video/*"
                               className="hidden"
-                              disabled={uploadingCubeId === cube.id}
+                              disabled={uploadingKeys.includes(`${cube.id}:video`)}
                               onChange={(e) => void handleCubeVideoUpload(cube.id, e)}
                             />
                           </label>
@@ -3911,9 +4105,14 @@ export const AtSiteTestsPage: React.FC = () => {
                 {canCreate && (
                   <button
                     type="submit"
-                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 transition cursor-pointer"
+                    disabled={isUploadingAnyMedia}
+                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg shadow-blue-600/30 transition cursor-pointer"
                   >
-                    {editingTestId ? 'Update Test Sheet' : 'Save Test Sheet'}
+                    {isUploadingAnyMedia
+                      ? 'Uploading Media...'
+                      : editingTestId
+                        ? 'Update Test Sheet'
+                        : 'Save Test Sheet'}
                   </button>
                 )}
               </div>
