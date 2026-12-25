@@ -557,23 +557,25 @@ class CloudStorageService {
                   const prev = localById.get(String(item?.id || ''));
                   if (!prev) return item;
                   const prevCubes = Array.isArray(prev.cubes) ? prev.cubes : [];
-                  const nextCubes = Array.isArray(item.cubes)
-                    ? item.cubes.map((c: any, idx: number) => {
-                        const matched =
-                          prevCubes.find((pc: any) => pc?.id === c?.id || pc?.cubeMark === c?.cubeMark) ||
-                          prevCubes[idx];
-                        return {
-                          ...c,
-                          photoBefore: c?.photoBefore || matched?.photoBefore,
-                          photoAfter: c?.photoAfter || matched?.photoAfter,
-                          videoUrl: c?.videoUrl || matched?.videoUrl,
-                          videoName: c?.videoName || matched?.videoName,
-                          videoStoragePath: c?.videoStoragePath || matched?.videoStoragePath
-                        };
-                      })
-                    : prevCubes.length > 0
-                      ? prevCubes
-                      : undefined;
+                  const incomingCubes = Array.isArray(item.cubes) ? item.cubes : [];
+                  const nextCubes =
+                    incomingCubes.length > 0
+                      ? incomingCubes.map((c: any, idx: number) => {
+                          const matched =
+                            prevCubes.find((pc: any) => pc?.id === c?.id || pc?.cubeMark === c?.cubeMark) ||
+                            prevCubes[idx];
+                          return {
+                            ...c,
+                            photoBefore: c?.photoBefore || matched?.photoBefore,
+                            photoAfter: c?.photoAfter || matched?.photoAfter,
+                            videoUrl: c?.videoUrl || matched?.videoUrl,
+                            videoName: c?.videoName || matched?.videoName,
+                            videoStoragePath: c?.videoStoragePath || matched?.videoStoragePath
+                          };
+                        })
+                      : prevCubes.length > 0
+                        ? prevCubes
+                        : undefined;
                   return {
                     ...item,
                     ...(nextCubes ? { cubes: nextCubes } : {}),
