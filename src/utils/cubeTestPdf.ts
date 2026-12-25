@@ -376,30 +376,6 @@ export async function generateCubeTestPdfBlob(input: CubePdfInput): Promise<Blob
     cursorTop += 20;
   });
 
-  if (cubes.length > 1) {
-    const leftW = CONTENT_W - rCols[rCols.length - 1];
-    drawRect(MARGIN_X, cursorTop, leftW, 20, { fill: '0.945 0.96 0.976', stroke: '0.2 0.25 0.33', lineWidth: 0.7 });
-    drawText(`Average Compressive Strength (${cubes.length} Cubes):`, MARGIN_X + 6, cursorTop + 13, 8.5, {
-      bold: true,
-      align: 'right',
-      width: leftW - 12
-    });
-    drawRect(MARGIN_X + leftW, cursorTop, rCols[rCols.length - 1], 20, {
-      fill: '0.945 0.96 0.976',
-      stroke: '0.2 0.25 0.33',
-      lineWidth: 0.7
-    });
-    drawText(
-      input.averageStrengthMpa !== null && input.averageStrengthMpa !== undefined
-        ? `${input.averageStrengthMpa} N/mm²`
-        : 'Pending',
-      MARGIN_X + leftW + 2,
-      cursorTop + 13,
-      8.5,
-      { bold: true, align: 'center', width: rCols[rCols.length - 1] - 4 }
-    );
-    cursorTop += 20;
-  }
   cursorTop += 12;
 
   // Formula & Standard boxes
