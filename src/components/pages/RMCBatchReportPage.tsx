@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
-import { getSessionUser, isAdminUser } from '../../utils/accessControl';
+import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
 
 type AdmixtureMode = 'GGBS' | 'PCE';
 
@@ -713,7 +713,8 @@ const getRateForGrade = (gradeStr: string): number => {
 
 export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNavigateToBilling }) => {
   const sessionUser = getSessionUser();
-  const canEditOrDelete = isAdminUser(sessionUser);
+  const canEdit = canCreateRecords(sessionUser);
+  const canDelete = isAdminUser(sessionUser);
 
   const getActiveSite = (): string => {
     try {
@@ -1067,7 +1068,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   const handleEditBatchReport = (b: BatchRecord) => {
-    if (!canEditOrDelete) return;
+    if (!canEdit) return;
     const sitesList = loadOngoingSitesFromStorage(b.siteName || currentSite);
     const fleetList = loadTransitMixersFromStorage();
     setOngoingSites(sitesList);
@@ -1095,7 +1096,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
   };
 
   const handleDeleteBatchReport = async (b: BatchRecord) => {
-    if (!canEditOrDelete) return;
+    if (!canDelete) return;
     if (!window.confirm(`Delete batch report ${b.indentNo} (${b.invoiceNo})?`)) return;
 
     const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
@@ -1351,7 +1352,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
   const handleCreateBatchReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingBatch && !canEditOrDelete) return;
+    if (editingBatch && !canEdit) return;
     const vol = parseFloat(newVolumeM3);
     if (isNaN(vol) || vol <= 0) return;
 
@@ -2368,27 +2369,27 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
                                 Billed
                               </span>
                             )}
-                            {canEditOrDelete && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditBatchReport(b)}
-                                  className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-cyan-600 text-slate-300 hover:text-white transition cursor-pointer"
-                                  title="Edit Batch Report"
-                                  aria-label={`Edit ${b.indentNo}`}
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteBatchReport(b)}
-                                  className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
-                                  title="Delete Batch Report"
-                                  aria-label={`Delete ${b.indentNo}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => handleEditBatchReport(b)}
+                                className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-cyan-600 text-slate-300 hover:text-white transition cursor-pointer"
+                                title="Edit Batch Report"
+                                aria-label={`Edit ${b.indentNo}`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteBatchReport(b)}
+                                className="inline-flex items-center justify-center p-2 rounded-xl bg-[#121c2d] hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
+                                title="Delete Batch Report"
+                                aria-label={`Delete ${b.indentNo}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             )}
                             <button
                               type="button"
