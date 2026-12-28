@@ -20,6 +20,7 @@ export const PAGE_ACCESS_OPTIONS = [
       { id: 'transit_mixer', label: 'Transit Mixer' },
       { id: 'concrete_pumps', label: 'Concrete Pumps' },
       { id: 'mix_design', label: 'Mix Design' },
+      { id: 'trial_mix_design', label: 'Trial Mix Design (6 Cubes)' },
       { id: 'silo_inventory', label: 'Silo 1 & 2 Stock' },
       { id: 'rmc_batch_report', label: 'RMC Batch Report (Plant)' },
       { id: 'site_report', label: 'Report / Material Used' },
@@ -64,6 +65,9 @@ export const canViewPage = (user: SessionUser | null | undefined, pageId: string
   if (pageId === 'user_management' || pageId === 'owner_view') return false; // Admin only
   // Existing accounts without a saved page list retain their previous access.
   if (!Array.isArray(user.pageAccess)) return true;
+  if (pageId === 'trial_mix_design') {
+    return user.pageAccess.includes('trial_mix_design') || user.pageAccess.includes('mix_design');
+  }
   return user.pageAccess.includes(pageId);
 };
 
