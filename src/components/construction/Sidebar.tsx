@@ -28,7 +28,8 @@ import {
   ClipboardCheck,
   Crown,
   Receipt,
-  Beaker
+  Beaker,
+  Calculator
 } from 'lucide-react';
 import { cloudStorage, SyncStatus } from '../../services/cloudStorage';
 import { SiteMeasurementSession } from '../../types/rmc';
@@ -42,6 +43,7 @@ import { Dashboard } from '../pages/Dashboard';
 import { UserManagement } from '../pages/UserManagement';
 import { MixDesignModule } from '../pages/MixDesignModule';
 import { TrialMixDesignPage } from '../pages/TrialMixDesignPage';
+import { RateCalculatorPage } from '../pages/RateCalculatorPage';
 import { RMCBatchReportPage } from '../pages/RMCBatchReportPage';
 import { SiloInventoryPage } from '../pages/SiloInventoryPage';
 import { TotalWorkDonePage } from '../pages/TotalWorkDonePage';
@@ -199,6 +201,7 @@ export const Sidebar: React.FC<Props> = ({
     { id: 'concrete_pumps', label: 'Concrete Pumps', icon: Wrench, section: 'ENGINEERING' },
     { id: 'mix_design', label: 'Mix Design', icon: Layers, section: 'ENGINEERING' },
     { id: 'trial_mix_design', label: 'Trial Mix (6 Cubes)', icon: Beaker, section: 'ENGINEERING' },
+    { id: 'rate_calculator', label: 'Rate Calculator (1 m³)', icon: Calculator, section: 'ENGINEERING' },
     { id: 'silo_inventory', label: 'Silo 1 & 2 Stock', icon: Database, section: 'ENGINEERING', badge: 'Silos' },
     { id: 'rmc_batch_report', label: 'RMC Batch Report (Plant)', icon: Factory, section: 'ENGINEERING' },
     { id: 'site_report', label: 'Report / Material Used', icon: FileBarChart, section: 'ENGINEERING' },
@@ -271,6 +274,10 @@ export const Sidebar: React.FC<Props> = ({
       case 'trial-mix-design':
       case 'trial_mix_design':
         normalizedTarget = 'trial_mix_design';
+        break;
+      case 'rate-calculator':
+      case 'rate_calculator':
+        normalizedTarget = 'rate_calculator';
         break;
       case 'silo-inventory':
       case 'silo_inventory':
@@ -523,6 +530,7 @@ export const Sidebar: React.FC<Props> = ({
           {activePage === 'concrete_pumps' && <ConcretePumpsPage />}
           {activePage === 'mix_design' && <MixDesignModule />}
           {activePage === 'trial_mix_design' && <TrialMixDesignPage />}
+          {activePage === 'rate_calculator' && <RateCalculatorPage />}
           {activePage === 'silo_inventory' && <SiloInventoryPage />}
           {activePage === 'rmc_batch_report' && <RMCBatchReportPage />}
           {activePage === 'site_report' && <SiteMaterialReportModule />}
