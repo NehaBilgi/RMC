@@ -27,7 +27,8 @@ import {
   Database,
   ClipboardCheck,
   Crown,
-  Receipt
+  Receipt,
+  Beaker
 } from 'lucide-react';
 import { cloudStorage, SyncStatus } from '../../services/cloudStorage';
 import { SiteMeasurementSession } from '../../types/rmc';
@@ -40,6 +41,7 @@ import { MaterialHaulageTripsModule } from '../pages/MaterialHaulageTripsModule'
 import { Dashboard } from '../pages/Dashboard';
 import { UserManagement } from '../pages/UserManagement';
 import { MixDesignModule } from '../pages/MixDesignModule';
+import { TrialMixDesignPage } from '../pages/TrialMixDesignPage';
 import { RMCBatchReportPage } from '../pages/RMCBatchReportPage';
 import { SiloInventoryPage } from '../pages/SiloInventoryPage';
 import { TotalWorkDonePage } from '../pages/TotalWorkDonePage';
@@ -196,6 +198,7 @@ export const Sidebar: React.FC<Props> = ({
     { id: 'transit_mixer', label: 'Transit Mixer', icon: Truck, section: 'ENGINEERING' },
     { id: 'concrete_pumps', label: 'Concrete Pumps', icon: Wrench, section: 'ENGINEERING' },
     { id: 'mix_design', label: 'Mix Design', icon: Layers, section: 'ENGINEERING' },
+    { id: 'trial_mix_design', label: 'Trial Mix (6 Cubes)', icon: Beaker, section: 'ENGINEERING' },
     { id: 'silo_inventory', label: 'Silo 1 & 2 Stock', icon: Database, section: 'ENGINEERING', badge: 'Silos' },
     { id: 'rmc_batch_report', label: 'RMC Batch Report (Plant)', icon: Factory, section: 'ENGINEERING' },
     { id: 'site_report', label: 'Report / Material Used', icon: FileBarChart, section: 'ENGINEERING' },
@@ -263,6 +266,11 @@ export const Sidebar: React.FC<Props> = ({
         break;
       case 'mix-design':
         normalizedTarget = 'mix_design';
+        break;
+      case 'trial-mix':
+      case 'trial-mix-design':
+      case 'trial_mix_design':
+        normalizedTarget = 'trial_mix_design';
         break;
       case 'silo-inventory':
       case 'silo_inventory':
@@ -514,6 +522,7 @@ export const Sidebar: React.FC<Props> = ({
           {activePage === 'transit_mixer' && <TransitMixerPage />}
           {activePage === 'concrete_pumps' && <ConcretePumpsPage />}
           {activePage === 'mix_design' && <MixDesignModule />}
+          {activePage === 'trial_mix_design' && <TrialMixDesignPage />}
           {activePage === 'silo_inventory' && <SiloInventoryPage />}
           {activePage === 'rmc_batch_report' && <RMCBatchReportPage />}
           {activePage === 'site_report' && <SiteMaterialReportModule />}
