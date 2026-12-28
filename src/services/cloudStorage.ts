@@ -22,6 +22,7 @@ const DEDICATED_STORAGE_KEYS = new Set([
   'concrete360_aggregate_sieve_reports',
   'concrete360_msand_sieve_reports',
   'concrete360_aiv_test_reports',
+  'concrete360_trial_mix_designs',
   'CONSTRUCTION_PRO_FLEET_VEHICLES_V1'
 ]);
 
@@ -681,6 +682,46 @@ class CloudStorageService {
         }
       } catch (e) {
         console.warn('[CloudStorage] aiv_test_reports pull warning:', e);
+      }
+
+      // 4e. PULL TRIAL MIX DESIGNS (6-Cube Trial Mixes)
+      try {
+        const { data: trialData, error: trialErr } = await (client as any)
+          .from('trial_mix_designs')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (!trialErr && Array.isArray(trialData)) {
+          const trialList = trialData.map((r: any) => {
+            const raw = r.raw_data && typeof r.raw_data === 'object' ? r.raw_data : {};
+            return {
+              ...raw,
+              id: r.id,
+              trialName: raw.trialName ?? r.trial_name ?? '',
+              date: raw.date || r.date || '',
+              siteKey: raw.siteKey ?? r.site_name ?? 'BILGI',
+              grade: raw.grade ?? r.grade ?? 'M25',
+              binderType: (raw.binderType || r.binder_type) === 'FLY_ASH' ? 'FLY_ASH' : 'GGBS',
+              targetDensity: Number(raw.targetDensity ?? r.target_density ?? 2400),
+              actualDensity: Number(raw.actualDensity ?? r.actual_density ?? 2400),
+              cubeCount: Number(raw.cubeCount ?? r.cube_count ?? 6),
+              wastagePct: Number(raw.wastagePct ?? r.wastage_pct ?? 0),
+              trialVolumeM3: Number(raw.trialVolumeM3 ?? r.trial_volume_m3 ?? 0.02025),
+              cementKg: Number(raw.cementKg ?? r.cement_kg ?? 0),
+              mineralAdmixtureKg: Number(raw.mineralAdmixtureKg ?? r.mineral_admixture_kg ?? 0),
+              waterLitres: Number(raw.waterLitres ?? r.water_litres ?? 0),
+              mSandKg: Number(raw.mSandKg ?? r.m_sand_kg ?? 0),
+              agg20mmKg: Number(raw.agg20mmKg ?? r.agg_20mm_kg ?? 0),
+              agg10mmKg: Number(raw.agg10mmKg ?? r.agg_10mm_kg ?? 0),
+              admixtureKg: Number(raw.admixtureKg ?? r.admixture_kg ?? 0),
+              remarks: raw.remarks ?? r.remarks ?? '',
+              createdAt: raw.createdAt || r.created_at || new Date().toISOString()
+            };
+          });
+          writeIfChanged('concrete360_trial_mix_designs', JSON.stringify(trialList), 'concrete360_trial_mixes_updated');
+        }
+      } catch (e) {
+        console.warn('[CloudStorage] trial_mix_designs pull warning:', e);
       }
 
       // 5. PULL DEDICATED TRANSIT MIXERS & PUMPS TABLE
@@ -1763,6 +1804,38 @@ class CloudStorageService {
         }
       }
 
+      // TRIAL MIX DESIGNS TABLE
+      else if (key === 'concrete360_trial_mix_designs') {
+        if (Array.isArray(data)) {
+          const rows = data.map((r: any) => ({
+            id: String(r.id || `TRIAL-${Date.now()}`),
+            trial_name: r.trialName || '',
+            date: r.date || new Date().toISOString().split('T')[0],
+            site_name: r.siteKey || 'BILGI',
+            grade: r.grade || 'M25',
+            binder_type: r.binderType || 'GGBS',
+            target_density: Number(r.targetDensity ?? 2400),
+            actual_density: Number(r.actualDensity ?? 2400),
+            cube_count: Number(r.cubeCount ?? 6),
+            wastage_pct: Number(r.wastagePct ?? 0),
+            trial_volume_m3: Number(r.trialVolumeM3 ?? 0.02025),
+            cement_kg: Number(r.cementKg ?? 0),
+            mineral_admixture_kg: Number(r.mineralAdmixtureKg ?? 0),
+            water_litres: Number(r.waterLitres ?? 0),
+            m_sand_kg: Number(r.mSandKg ?? 0),
+            agg_20mm_kg: Number(r.agg20mmKg ?? 0),
+            agg_10mm_kg: Number(r.agg10mmKg ?? 0),
+            admixture_kg: Number(r.admixtureKg ?? 0),
+            remarks: r.remarks || '',
+            raw_data: r,
+            updated_at: new Date().toISOString()
+          }));
+          if (rows.length > 0) {
+            await (client as any).from('trial_mix_designs').upsert(rows, { onConflict: 'id' });
+          }
+        }
+      }
+
       // TRANSIT MIXER FLEET & PUMPS
       else if (
         key === 'concrete360_transit_mixers' ||
@@ -2226,6 +2299,7 @@ class CloudStorageService {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'aggregate_sieve_reports' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'msand_sieve_reports' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'aiv_test_reports' }, () => this.schedulePullFromCloud())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'trial_mix_designs' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'transit_mixers' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'site_measurements' }, () => this.schedulePullFromCloud())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'company_profile' }, () => this.schedulePullFromCloud())
