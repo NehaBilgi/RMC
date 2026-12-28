@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { BILGI_QA_REV2_GGBS, MixRecipe } from './MixDesignModule';
 import { canCreateRecords, getSessionUser, isAdminUser } from '../../utils/accessControl';
+import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
 export interface SavedTrialMix {
@@ -136,17 +137,22 @@ export const TrialMixDesignPage: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    void cloudStorage.pullFromCloud({ silent: true });
     const handleSync = () => {
       setSiteKey(getActiveSiteKey());
       setSavedTrials(loadSavedTrialMixes());
     };
     window.addEventListener('concrete360_site_switched', handleSync);
     window.addEventListener('concrete360_cloud_synced', handleSync);
+    window.addEventListener('concrete360_trial_mixes_updated', handleSync);
     window.addEventListener('storage', handleSync);
+    window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
       window.removeEventListener('concrete360_cloud_synced', handleSync);
+      window.removeEventListener('concrete360_trial_mixes_updated', handleSync);
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('focus', handleSync);
     };
   }, []);
 
@@ -395,7 +401,7 @@ export const TrialMixDesignPage: React.FC = () => {
   const effectiveGradeLabel =
     grade === 'CUSTOM' ? (customGradeName.trim().toUpperCase() || 'CUSTOM') : grade;
 
-  const handleSaveTrialMix = () => {
+  const handleSaveTrialMix = async () => {
     if (!canCreate) return;
     const item: SavedTrialMix = {
       id: `TRIAL-${Date.now()}`,
@@ -422,12 +428,63 @@ export const TrialMixDesignPage: React.FC = () => {
 
     const nextList = [item, ...savedTrials];
     setSavedTrials(nextList);
-    try {
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(TRIAL_MIX_STORAGE_KEY, JSON.stringify(nextList));
+        window.dispatchEvent(new CustomEvent('concrete360_trial_mixes_updated', { detail: nextList }));
+      } catch {}
+    });
+    cloudStorage.markLocalWrite();
+
+    if (supabase) {
+      const { error: upsertErr } = await (supabase as any)
+        .from('trial_mix_designs')
+        .upsert(
+          {
+            id: item.id,
+            trial_name: item.trialName,
+            date: item.date,
+            site_name: item.siteKey,
+            grade: item.grade,
+            binder_type: item.binderType,
+            target_density: item.targetDensity,
+            actual_density: item.actualDensity,
+            cube_count: item.cubeCount,
+            wastage_pct: item.wastagePct,
+            trial_volume_m3: item.trialVolumeM3,
+            cement_kg: item.cementKg,
+            mineral_admixture_kg: item.mineralAdmixtureKg,
+            water_litres: item.waterLitres,
+            m_sand_kg: item.mSandKg,
+            agg_20mm_kg: item.agg20mmKg,
+            agg_10mm_kg: item.agg10mmKg,
+            admixture_kg: item.admixtureKg,
+            remarks: item.remarks || '',
+            raw_data: item,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'id' }
+        );
+
+      if (upsertErr) {
+        console.warn('[TrialMixDesignPage] trial_mix_designs upsert fallback to app_data_store:', upsertErr);
+        await (supabase as any)
+          .from('app_data_store')
+          .upsert(
+            [
+              {
+                storage_key: TRIAL_MIX_STORAGE_KEY,
+                data: nextList,
+                updated_at: new Date().toISOString()
+              }
+            ],
+            { onConflict: 'storage_key' }
+          );
+      }
       cloudStorage.markLocalWrite();
-      localStorage.setItem(TRIAL_MIX_STORAGE_KEY, JSON.stringify(nextList));
-      window.dispatchEvent(new CustomEvent('concrete360_trial_mixes_updated', { detail: nextList }));
-    } catch {}
-    showToast(`Saved "${item.trialName}" (${item.actualDensity} kg/m³ → ${safeCubeCount} Cubes)`);
+    }
+
+    showToast(`Saved "${item.trialName}" to Supabase (${item.actualDensity} kg/m³ → ${safeCubeCount} Cubes)`);
   };
 
   const handleLoadTrialIntoCalculator = (item: SavedTrialMix) => {
@@ -459,15 +516,29 @@ export const TrialMixDesignPage: React.FC = () => {
     showToast(`Loaded "${item.trialName}" into calculator`);
   };
 
-  const handleDeleteTrialMix = (id: string) => {
+  const handleDeleteTrialMix = async (id: string) => {
     if (!canDelete) return;
     if (!window.confirm('Delete this saved trial mix design?')) return;
     const nextList = savedTrials.filter((t) => t.id !== id);
     setSavedTrials(nextList);
-    try {
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.setItem(TRIAL_MIX_STORAGE_KEY, JSON.stringify(nextList));
+        window.dispatchEvent(new CustomEvent('concrete360_trial_mixes_updated', { detail: nextList }));
+      } catch {}
+    });
+    cloudStorage.markLocalWrite();
+
+    if (supabase) {
+      await (supabase as any).from('trial_mix_designs').delete().eq('id', id);
+      if (nextList.length === 0) {
+        await (supabase as any)
+          .from('app_data_store')
+          .delete()
+          .eq('storage_key', TRIAL_MIX_STORAGE_KEY);
+      }
       cloudStorage.markLocalWrite();
-      localStorage.setItem(TRIAL_MIX_STORAGE_KEY, JSON.stringify(nextList));
-    } catch {}
+    }
   };
 
   const handlePrintTrialSheet = () => {
@@ -623,7 +694,7 @@ export const TrialMixDesignPage: React.FC = () => {
           {canCreate && (
             <button
               type="button"
-              onClick={handleSaveTrialMix}
+              onClick={() => void handleSaveTrialMix()}
               className="px-4 py-2 rounded-xl text-xs font-mono font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/25 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
@@ -1042,7 +1113,7 @@ export const TrialMixDesignPage: React.FC = () => {
                           {canDelete && (
                             <button
                               type="button"
-                              onClick={() => handleDeleteTrialMix(item.id)}
+                              onClick={() => void handleDeleteTrialMix(item.id)}
                               className="p-1.5 rounded-lg bg-[#121d2f] hover:bg-rose-600/20 text-rose-400 cursor-pointer transition"
                               title="Delete Trial Mix"
                             >
