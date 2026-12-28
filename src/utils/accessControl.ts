@@ -21,6 +21,7 @@ export const PAGE_ACCESS_OPTIONS = [
       { id: 'concrete_pumps', label: 'Concrete Pumps' },
       { id: 'mix_design', label: 'Mix Design' },
       { id: 'trial_mix_design', label: 'Trial Mix Design (6 Cubes)' },
+      { id: 'rate_calculator', label: 'Rate Calculator (1 m³)' },
       { id: 'silo_inventory', label: 'Silo 1 & 2 Stock' },
       { id: 'rmc_batch_report', label: 'RMC Batch Report (Plant)' },
       { id: 'site_report', label: 'Report / Material Used' },
@@ -67,6 +68,9 @@ export const canViewPage = (user: SessionUser | null | undefined, pageId: string
   if (!Array.isArray(user.pageAccess)) return true;
   if (pageId === 'trial_mix_design') {
     return user.pageAccess.includes('trial_mix_design') || user.pageAccess.includes('mix_design');
+  }
+  if (pageId === 'rate_calculator') {
+    return user.pageAccess.includes('rate_calculator') || user.pageAccess.includes('mix_design');
   }
   return user.pageAccess.includes(pageId);
 };
