@@ -1570,6 +1570,28 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
     return Number(sum.toFixed(2));
   }, [batches]);
 
+  const filteredCreatedM3 = useMemo(() => {
+    const sum = filteredBatches.reduce((acc, b) => acc + (Number(b.batchQtyM3) || 0), 0);
+    return Number(sum.toFixed(2));
+  }, [filteredBatches]);
+
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
+
+  const todaySiteStats = useMemo(() => {
+    const todayRows = batches.filter((b) => String(b.date || '').trim() === todayIso);
+    const totalM3 = todayRows.reduce((acc, b) => acc + (Number(b.batchQtyM3) || 0), 0);
+    return {
+      totalM3: Number(totalM3.toFixed(2)),
+      loadsCount: todayRows.length
+    };
+  }, [batches, todayIso]);
+
   const siteTotalOrderQtyM3 = useMemo(() => {
     if (batches.length > 0 && batches[0].totalOrderQtyM3 > 0) {
       return batches[0].totalOrderQtyM3;
@@ -2193,8 +2215,8 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         </div>
       </div>
 
-      {/* Site Order vs Total Created m³ Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
+      {/* Site Order vs Total Created vs Today Total m³ Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
         <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-[10px] text-slate-400 uppercase font-bold block">Total Order Quantity</span>
@@ -2214,6 +2236,29 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
             {batches.length} Loads
           </span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setSelectedDate((prev) => (prev === todayIso ? '' : todayIso))}
+          title="Click to filter Today's batch dispatches"
+          className={`bg-[#0b1322] border rounded-2xl p-4 flex items-center justify-between shadow-lg text-left cursor-pointer transition ${
+            selectedDate === todayIso
+              ? 'border-cyan-400 bg-cyan-500/10'
+              : 'border-[#1b273d] hover:border-cyan-500/40'
+          }`}
+        >
+          <div>
+            <span className="text-[10px] text-cyan-400 uppercase font-bold block">
+              Today Total (m³)
+            </span>
+            <strong className="text-lg font-black text-cyan-300">
+              {todaySiteStats.totalM3} m³
+            </strong>
+          </div>
+          <span className="text-[10px] px-2 py-1 rounded-lg bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 font-bold shrink-0">
+            {todaySiteStats.loadsCount} Today
+          </span>
+        </button>
 
         <div className="bg-[#0b1322] border border-[#1b273d] rounded-2xl p-4 flex items-center justify-between shadow-lg">
           <div>
@@ -2263,6 +2308,17 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
         </div>
 
         <div className="text-slate-400 text-right">
+          {selectedDate ? (
+            <>
+              Date ({formatDateDDMMYYYY(selectedDate)}): <strong className="text-cyan-300">{filteredBatches.length} Loads • {filteredCreatedM3} m³</strong>
+              {' • '}
+            </>
+          ) : (
+            <>
+              Today ({formatDateDDMMYYYY(todayIso)}): <strong className="text-cyan-300">{todaySiteStats.totalM3} m³</strong>
+              {' • '}
+            </>
+          )}
           Total TM Dispatches: <strong className="text-white">{filteredBatches.length}</strong> • Total Created: <strong className="text-emerald-400">{totalCreatedM3} m³</strong>
         </div>
       </div>
