@@ -1,3 +1,5 @@
+import { supabase } from '../lib/supabase';
+
 export const CUBE_ALERTS_CHECKED_KEY = 'concrete360_cube_alerts_checked';
 export const CUBE_TEST_PREFILL_KEY = 'concrete360_cube_test_prefill';
 export const CUBE_ALERTS_EVENT = 'concrete360_cube_alerts_updated';
@@ -128,13 +130,34 @@ export const isCubeMilestoneChecked = (
   return legacyKeys.some((k) => checkedSet.has(k));
 };
 
-export const persistCheckedCubeAlert = (alertKey: string): Set<string> => {
+export const persistCheckedCubeAlert = (alertKey: string, extraKeys: string[] = []): Set<string> => {
   const nextChecked = readCheckedCubeAlerts();
   nextChecked.add(alertKey);
+  extraKeys.forEach((k) => {
+    if (k) nextChecked.add(k);
+  });
+  const nextList = Array.from(nextChecked);
   try {
-    localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(Array.from(nextChecked)));
+    localStorage.setItem(CUBE_ALERTS_CHECKED_KEY, JSON.stringify(nextList));
     window.dispatchEvent(new CustomEvent(CUBE_ALERTS_EVENT, { detail: alertKey }));
   } catch {}
+
+  if (supabase) {
+    void (supabase as any)
+      .from('app_data_store')
+      .upsert(
+        [
+          {
+            storage_key: CUBE_ALERTS_CHECKED_KEY,
+            data: nextList,
+            updated_at: new Date().toISOString()
+          }
+        ],
+        { onConflict: 'storage_key' }
+      )
+      .catch(() => {});
+  }
+
   return nextChecked;
 };
 
