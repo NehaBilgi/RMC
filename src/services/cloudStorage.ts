@@ -855,7 +855,7 @@ class CloudStorageService {
         });
       }
 
-      // 8. PULL DEDICATED MATERIAL CATEGORIES TABLE (Global + Per-Site)
+      // 8. PULL DEDICATED MATERIAL CATEGORIES TABLE (Strictly Per-Site)
       try {
         const { data: categoriesData, error: catErr } = await (client as any)
           .from('material_categories')
@@ -865,12 +865,15 @@ class CloudStorageService {
           const gradesBySite: Record<string, any[]> = {};
           const rawBySite: Record<string, any[]> = {};
 
+          const stripSitePrefix = (rawId: string, sName: string): string => {
+            const upperPrefix = `${sName}_`;
+            return sName && rawId.toUpperCase().startsWith(upperPrefix)
+              ? rawId.slice(upperPrefix.length)
+              : rawId;
+          };
+
           const mapConcreteRow = (c: any, sName: string) => {
-            const rawId = String(c.id || '');
-            const cleanId =
-              sName && rawId.toUpperCase().startsWith(`${sName}_`)
-                ? rawId.slice(sName.length + 1)
-                : rawId;
+            const cleanId = stripSitePrefix(String(c.id || ''), sName);
             return {
               id: cleanId,
               code: c.code,
@@ -882,62 +885,85 @@ class CloudStorageService {
             };
           };
 
-          const mapRawRow = (c: any) => ({
-            id: c.id,
-            name: c.name || c.code,
-            ratePerBrass: Number(c.rate || 0)
-          });
+          const mapRawRow = (c: any, sName: string) => {
+            const cleanId = stripSitePrefix(String(c.id || ''), sName);
+            return {
+              id: cleanId,
+              code: c.code || cleanId,
+              name: c.name || c.code,
+              ratePerBrass: Number(c.rate || 0),
+              status: c.status || 'Active'
+            };
+          };
 
           categoriesData.forEach((c: any) => {
-            const sName = String(c.site_name || 'BILGI').trim().toUpperCase();
+            const sName = String(c.site_name || 'BILGI')
+              .split('(')[0]
+              .trim()
+              .toUpperCase() || 'BILGI';
             if (!gradesBySite[sName]) gradesBySite[sName] = [];
             if (!rawBySite[sName]) rawBySite[sName] = [];
 
             if (c.category_type === 'raw') {
-              rawBySite[sName].push(mapRawRow(c));
+              rawBySite[sName].push(mapRawRow(c, sName));
             } else {
               gradesBySite[sName].push(mapConcreteRow(c, sName));
             }
           });
 
-          const globalConcrete = categoriesData
-            .filter((c: any) => c.category_type !== 'raw')
-            .map((c: any) => mapConcreteRow(c, String(c.site_name || '').trim().toUpperCase()));
-          const globalRaw = categoriesData
-            .filter((c: any) => c.category_type === 'raw')
-            .map(mapRawRow);
+          // Remove legacy mixed global rate keys so new/unmodified sites never inherit another site's custom rates
+          ['concrete360_grades', 'concrete360_raw_materials', 'concrete360_material_categories'].forEach((globalKey) => {
+            if (window.localStorage.getItem(globalKey) !== null) {
+              window.localStorage.removeItem(globalKey);
+              changedEvents.add('concrete360_material_categories_updated');
+            }
+          });
 
-          if (globalConcrete.length > 0) {
-            writeIfChanged('concrete360_grades', JSON.stringify(globalConcrete), 'concrete360_material_categories_updated');
-          }
-          if (globalRaw.length > 0) {
-            writeIfChanged('concrete360_raw_materials', JSON.stringify(globalRaw), 'concrete360_material_categories_updated');
-          }
+          const categorySites = new Set<string>([
+            ...Array.from(allKnownSiteNames),
+            ...Object.keys(gradesBySite),
+            ...Object.keys(rawBySite)
+          ]);
 
-          allKnownSiteNames.forEach((sName) => {
+          const canClearMissingLocal = Date.now() - this.lastLocalWriteAt > 4000;
+
+          categorySites.forEach((sName) => {
             const siteGrades = gradesBySite[sName] || [];
-            if (siteGrades.length > 0 || window.localStorage.getItem(`concrete360_grades_${sName}`) !== null) {
-              if (siteGrades.length > 0) {
-                writeIfChanged(`concrete360_grades_${sName}`, JSON.stringify(siteGrades), 'concrete360_material_categories_updated');
-                writeIfChanged(
-                  `concrete360_material_categories_${sName}`,
-                  JSON.stringify(
-                    siteGrades.map((g: any) => ({
-                      id: g.id,
-                      grade: g.code,
-                      code: g.code,
-                      name: g.type,
-                      rate: g.ratePerM3,
-                      ratePerM3: g.ratePerM3
-                    }))
-                  ),
-                  'concrete360_material_categories_updated'
-                );
+            if (siteGrades.length > 0) {
+              writeIfChanged(`concrete360_grades_${sName}`, JSON.stringify(siteGrades), 'concrete360_material_categories_updated');
+              const activeSiteGrades = siteGrades.filter((g: any) => g.status !== 'Deleted');
+              writeIfChanged(
+                `concrete360_material_categories_${sName}`,
+                JSON.stringify(
+                  activeSiteGrades.map((g: any) => ({
+                    id: g.id,
+                    grade: g.code,
+                    code: g.code,
+                    name: g.type,
+                    rate: g.ratePerM3,
+                    ratePerM3: g.ratePerM3,
+                    status: g.status || 'Active'
+                  }))
+                ),
+                'concrete360_material_categories_updated'
+              );
+            } else if (canClearMissingLocal) {
+              const hadGrades =
+                window.localStorage.getItem(`concrete360_grades_${sName}`) !== null ||
+                window.localStorage.getItem(`concrete360_material_categories_${sName}`) !== null;
+              if (hadGrades) {
+                window.localStorage.removeItem(`concrete360_grades_${sName}`);
+                window.localStorage.removeItem(`concrete360_material_categories_${sName}`);
+                changedEvents.add('concrete360_material_categories_updated');
               }
             }
+
             const siteRaw = rawBySite[sName] || [];
             if (siteRaw.length > 0) {
               writeIfChanged(`concrete360_raw_materials_${sName}`, JSON.stringify(siteRaw), 'concrete360_material_categories_updated');
+            } else if (canClearMissingLocal && window.localStorage.getItem(`concrete360_raw_materials_${sName}`) !== null) {
+              window.localStorage.removeItem(`concrete360_raw_materials_${sName}`);
+              changedEvents.add('concrete360_material_categories_updated');
             }
           });
         }
@@ -1939,21 +1965,31 @@ class CloudStorageService {
         }
       }
 
-      // MATERIAL CATEGORIES
-      else if (key === 'concrete360_grades') {
-        if (Array.isArray(data)) {
-          const categoryRows = data.map((g: any) => ({
-            id: String(g.id || `c-${g.code || Date.now()}`),
-            category_type: 'concrete',
-            code: g.code || 'M20',
-            name: g.type || g.name || g.code,
-            unit: 'm³',
-            rate: Number(g.ratePerM3 || g.rate || 0),
-            target_strength: g.targetStrength || `${(g.code || 'M20').replace(/\D/g, '')} N/mm²`,
-            slump: g.slump || '120 ± 25 mm',
-            status: g.status || 'Active',
-            updated_at: new Date().toISOString()
-          }));
+      // MATERIAL CATEGORIES (PER-SITE CONCRETE GRADES)
+      else if (key === 'concrete360_grades' || key.startsWith('concrete360_grades_')) {
+        const siteFromKey = key.startsWith('concrete360_grades_')
+          ? key.replace('concrete360_grades_', '').split('(')[0].trim().toUpperCase()
+          : '';
+        if (siteFromKey && Array.isArray(data)) {
+          const categoryRows = data.map((g: any) => {
+            const rawId = String(g.id || `c-${g.code || Date.now()}`);
+            const rowId = rawId.toUpperCase().startsWith(`${siteFromKey}_`)
+              ? rawId
+              : `${siteFromKey}_${rawId}`;
+            return {
+              id: rowId,
+              site_name: siteFromKey,
+              category_type: 'concrete',
+              code: g.code || 'M20',
+              name: g.type || g.name || g.code,
+              unit: 'm³',
+              rate: Number(g.ratePerM3 || g.rate || 0),
+              target_strength: g.targetStrength || `${String(g.code || 'M20').replace(/\D/g, '')} N/mm²`,
+              slump: g.slump || '120 ± 25 mm',
+              status: g.status || 'Active',
+              updated_at: new Date().toISOString()
+            };
+          });
           if (categoryRows.length > 0) {
             await (client as any)
               .from('material_categories')
@@ -1962,19 +1998,29 @@ class CloudStorageService {
         }
       }
 
-      // RAW MATERIALS
-      else if (key === 'concrete360_raw_materials') {
-        if (Array.isArray(data)) {
-          const rawRows = data.map((r: any) => ({
-            id: String(r.id || `RM-${Date.now()}`),
-            category_type: 'raw',
-            code: r.id || r.name,
-            name: r.name,
-            unit: 'Brass',
-            rate: Number(r.ratePerBrass || r.rate || 0),
-            status: 'Active',
-            updated_at: new Date().toISOString()
-          }));
+      // RAW MATERIALS (PER-SITE)
+      else if (key === 'concrete360_raw_materials' || key.startsWith('concrete360_raw_materials_')) {
+        const siteFromKey = key.startsWith('concrete360_raw_materials_')
+          ? key.replace('concrete360_raw_materials_', '').split('(')[0].trim().toUpperCase()
+          : '';
+        if (siteFromKey && Array.isArray(data)) {
+          const rawRows = data.map((r: any) => {
+            const rawId = String(r.id || `RM-${Date.now()}`);
+            const rowId = rawId.toUpperCase().startsWith(`${siteFromKey}_`)
+              ? rawId
+              : `${siteFromKey}_${rawId}`;
+            return {
+              id: rowId,
+              site_name: siteFromKey,
+              category_type: 'raw',
+              code: r.code || rawId,
+              name: r.name,
+              unit: 'Brass',
+              rate: Number(r.ratePerBrass || r.rate || 0),
+              status: r.status || 'Active',
+              updated_at: new Date().toISOString()
+            };
+          });
           if (rawRows.length > 0) {
             await (client as any)
               .from('material_categories')
