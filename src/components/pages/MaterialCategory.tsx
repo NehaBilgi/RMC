@@ -14,7 +14,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { cloudStorage } from '../../services/cloudStorage';
 
-const DEFAULT_CONCRETE_GRADES = [
+export const DEFAULT_CONCRETE_GRADES = [
   { id: 'c-1', code: 'M20', type: 'Standard (PCC & Footings)', targetStrength: '20 N/mm²', slump: '100 ± 25 mm', ratePerM3: 4200, status: 'Active' },
   { id: 'c-2', code: 'M25', type: 'Standard (Beams & Slabs)', targetStrength: '25 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4500, status: 'Active' },
   { id: 'c-3', code: 'M30', type: 'Structural RCC', targetStrength: '30 N/mm²', slump: '120 ± 25 mm', ratePerM3: 4750, status: 'Active' },
@@ -29,7 +29,7 @@ const DEFAULT_CONCRETE_GRADES = [
   { id: 'c-12', code: 'M75', type: 'Extreme High-Performance RMC', targetStrength: '75 N/mm²', slump: '200 ± 25 mm', ratePerM3: 8800, status: 'Active' },
 ];
 
-const DEFAULT_RAW_MATERIALS = [
+export const DEFAULT_RAW_MATERIALS = [
   { id: 'RM-01', name: 'Manufactured Sand (M-Sand)', ratePerBrass: 1150 },
   { id: 'RM-02', name: 'Coarse Aggregate (20mm)', ratePerBrass: 1250 },
   { id: 'RM-03', name: 'Coarse Aggregate (10mm)', ratePerBrass: 1350 },
@@ -77,11 +77,18 @@ const buildSiteGrades = (siteKey: string): any[] => {
         defaults.forEach(d => map.set(d.code.toUpperCase(), d));
         parsed.forEach((item: any) => {
           const codeKey = String(item.code || item.grade || '').trim().toUpperCase();
+          const mapKey = codeKey || String(item.id || '');
+          if (!mapKey) return;
+          if (item.status === 'Deleted') {
+            map.delete(mapKey);
+            return;
+          }
           const base = map.get(codeKey);
           const customRate = Number(item.ratePerM3 ?? item.rate);
-          map.set(codeKey || String(item.id), {
+          map.set(mapKey, {
             ...(base || {}),
             ...item,
+            id: item.id || base?.id || `c-${mapKey}-${siteKey}`,
             code: codeKey || item.code,
             ratePerM3:
               Number.isFinite(customRate) && customRate > 0
@@ -96,6 +103,20 @@ const buildSiteGrades = (siteKey: string): any[] => {
   return defaults;
 };
 
+const readRawGradeOverrides = (siteKey: string): any[] => {
+  try {
+    const saved = localStorage.getItem(`concrete360_grades_${siteKey}`);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const normalizeRawNameKey = (name: string): string =>
+  String(name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
 const buildSiteRawMaterials = (siteKey: string): any[] => {
   const defaults = DEFAULT_RAW_MATERIALS.map(r => ({ ...r }));
   try {
@@ -103,11 +124,65 @@ const buildSiteRawMaterials = (siteKey: string): any[] => {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        const list = [...defaults];
+        const deletedKeys = new Set<string>();
+
+        parsed.forEach((item: any) => {
+          const rawId = String(item?.id || '').trim();
+          const normName = normalizeRawNameKey(item?.name || '');
+          if (item?.status === 'Deleted') {
+            if (rawId) deletedKeys.add(rawId);
+            if (normName) deletedKeys.add(normName);
+            return;
+          }
+
+          const customRate = Number(item?.ratePerBrass ?? item?.rate);
+          const matchIdx = list.findIndex(
+            existing =>
+              (rawId && existing.id === rawId) ||
+              (normName && normalizeRawNameKey(existing.name) === normName)
+          );
+
+          if (matchIdx >= 0) {
+            list[matchIdx] = {
+              ...list[matchIdx],
+              ...item,
+              id: list[matchIdx].id,
+              ratePerBrass:
+                Number.isFinite(customRate) && customRate >= 0
+                  ? customRate
+                  : list[matchIdx].ratePerBrass,
+            };
+          } else {
+            list.unshift({
+              ...item,
+              id: rawId || `RM-${Date.now()}`,
+              name: String(item?.name || rawId || 'Raw Material').trim(),
+              ratePerBrass: Number.isFinite(customRate) && customRate >= 0 ? customRate : 0,
+            });
+          }
+        });
+
+        return list.filter(
+          item =>
+            !deletedKeys.has(String(item.id || '').trim()) &&
+            !deletedKeys.has(normalizeRawNameKey(item.name))
+        );
       }
     }
   } catch {}
   return defaults;
+};
+
+const readRawMaterialOverrides = (siteKey: string): any[] => {
+  try {
+    const saved = localStorage.getItem(`concrete360_raw_materials_${siteKey}`);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 };
 
 export const MaterialCategory: React.FC = () => {
@@ -141,7 +216,15 @@ export const MaterialCategory: React.FC = () => {
 
   const reloadForSite = (targetSite?: string) => {
     const siteKey = extractCleanSiteName(targetSite || getActiveSiteKey());
-    setCurrentSiteKey(siteKey);
+    setCurrentSiteKey(prevSite => {
+      if (prevSite !== siteKey) {
+        setIsConcreteModalOpen(false);
+        setEditingConcrete(null);
+        setIsRawModalOpen(false);
+        setEditingRaw(null);
+      }
+      return siteKey;
+    });
     setConcreteGrades(buildSiteGrades(siteKey));
     setRawMaterials(buildSiteRawMaterials(siteKey));
   };
@@ -150,33 +233,45 @@ export const MaterialCategory: React.FC = () => {
     void cloudStorage.pullFromCloud();
     reloadForSite();
 
-    const handleSiteSwitch = () => {
+    const handleSiteSwitch = (e?: any) => {
+      const detail = e?.detail;
+      const nextSite =
+        typeof detail === 'string'
+          ? detail
+          : detail && typeof detail === 'object'
+            ? (detail.name || detail.siteName || detail.id)
+            : undefined;
+      reloadForSite(nextSite);
+    };
+
+    const handleSyncRefresh = () => {
       reloadForSite();
     };
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
-    window.addEventListener('concrete360_cloud_synced', handleSiteSwitch);
-    window.addEventListener('concrete360_material_categories_updated', handleSiteSwitch);
-    window.addEventListener('storage', handleSiteSwitch);
-    window.addEventListener('focus', handleSiteSwitch);
+    window.addEventListener('concrete360_cloud_synced', handleSyncRefresh);
+    window.addEventListener('concrete360_material_categories_updated', handleSyncRefresh);
+    window.addEventListener('storage', handleSyncRefresh);
+    window.addEventListener('focus', handleSyncRefresh);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
-      window.removeEventListener('concrete360_cloud_synced', handleSiteSwitch);
-      window.removeEventListener('concrete360_material_categories_updated', handleSiteSwitch);
-      window.removeEventListener('storage', handleSiteSwitch);
-      window.removeEventListener('focus', handleSiteSwitch);
+      window.removeEventListener('concrete360_cloud_synced', handleSyncRefresh);
+      window.removeEventListener('concrete360_material_categories_updated', handleSyncRefresh);
+      window.removeEventListener('storage', handleSyncRefresh);
+      window.removeEventListener('focus', handleSyncRefresh);
     };
   }, []);
 
   const persistSiteGrades = (siteKey: string, nextGrades: any[]) => {
     const cleanSite = extractCleanSiteName(siteKey);
+    const activeGrades = nextGrades.filter(g => g?.status !== 'Deleted');
     cloudStorage.runWithoutCloudQueue(() => {
       try {
         localStorage.setItem(`concrete360_grades_${cleanSite}`, JSON.stringify(nextGrades));
         localStorage.setItem(
           `concrete360_material_categories_${cleanSite}`,
           JSON.stringify(
-            nextGrades.map(g => ({
+            activeGrades.map(g => ({
               id: g.id,
               grade: g.code,
               code: g.code,
@@ -205,17 +300,18 @@ export const MaterialCategory: React.FC = () => {
   const [isConcreteModalOpen, setIsConcreteModalOpen] = useState(false);
   const [isRawModalOpen, setIsRawModalOpen] = useState(false);
   const [editingConcrete, setEditingConcrete] = useState<any | null>(null);
+  const [editingRaw, setEditingRaw] = useState<any | null>(null);
 
   // Form Fields for Concrete Grade
   const [code, setCode] = useState('M50');
   const [type, setType] = useState('High-Strength Infrastructure');
   const [targetStrength, setTargetStrength] = useState('50 N/mm²');
   const [slump, setSlump] = useState('175 ± 25 mm');
-  const [ratePerM3, setRatePerM3] = useState<string>('6100');
+  const [ratePerM3, setRatePerM3] = useState<number>(6100);
 
   // Form Fields for Raw Material (Only Name and Rate per Brass)
   const [rawName, setRawName] = useState('');
-  const [ratePerBrass, setRatePerBrass] = useState<string>('1200');
+  const [ratePerBrass, setRatePerBrass] = useState<number>(1200);
 
   const handleOpenAddConcrete = () => {
     if (!canCreate) {
@@ -227,7 +323,7 @@ export const MaterialCategory: React.FC = () => {
     setType('Special High-Performance RMC');
     setTargetStrength('80 N/mm²');
     setSlump('200 ± 25 mm');
-    setRatePerM3('9500');
+    setRatePerM3(9500);
     setIsConcreteModalOpen(true);
   };
 
@@ -248,7 +344,7 @@ export const MaterialCategory: React.FC = () => {
     setType(latestFromList.type);
     setTargetStrength(latestFromList.targetStrength);
     setSlump(latestFromList.slump);
-    setRatePerM3(String(Number(latestFromList.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500)));
+    setRatePerM3(Number(latestFromList.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500));
     setIsConcreteModalOpen(true);
   };
 
@@ -259,10 +355,9 @@ export const MaterialCategory: React.FC = () => {
 
     const cleanCode = code.trim().toUpperCase();
     const defaultMatch = DEFAULT_CONCRETE_GRADES.find(d => d.code.toUpperCase() === cleanCode);
-    const parsedRate = parseFloat(ratePerM3);
     const resolvedRate =
-      Number.isFinite(parsedRate) && parsedRate > 0
-        ? parsedRate
+      Number.isFinite(Number(ratePerM3)) && Number(ratePerM3) > 0
+        ? Number(ratePerM3)
         : (editingConcrete?.ratePerM3 ?? defaultMatch?.ratePerM3 ?? 4500);
 
     let targetItem: any;
@@ -299,8 +394,11 @@ export const MaterialCategory: React.FC = () => {
       updated = [...concreteGrades, targetItem];
     }
 
+    const preservedDeleted = readRawGradeOverrides(currentSiteKey).filter(
+      x => x?.status === 'Deleted' && String(x.code || '').trim().toUpperCase() !== cleanCode && x.id !== targetItem.id
+    );
     setConcreteGrades(updated);
-    persistSiteGrades(currentSiteKey, updated);
+    persistSiteGrades(currentSiteKey, [...updated, ...preservedDeleted]);
     setIsConcreteModalOpen(false);
     setEditingConcrete(null);
 
@@ -329,15 +427,54 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can delete concrete grades.');
       return;
     }
+    const targetGrade = concreteGrades.find(c => c.id === id);
     if (!window.confirm(`Are you sure you want to delete this concrete grade for ${currentSiteKey}?`)) return;
-    const updated = concreteGrades.filter(c => c.id !== id);
-    setConcreteGrades(updated);
-    persistSiteGrades(currentSiteKey, updated);
+
+    const cleanCode = String(targetGrade?.code || '').trim().toUpperCase();
+    const isDefaultGrade = DEFAULT_CONCRETE_GRADES.some(
+      d => d.id === id || d.code.toUpperCase() === cleanCode
+    );
+
+    const existingStored = readRawGradeOverrides(currentSiteKey);
+    const updatedVisible = concreteGrades.filter(c => c.id !== id);
+    const mergedStored = isDefaultGrade
+      ? [
+          ...existingStored.filter(
+            x => x.id !== id && String(x.code || '').trim().toUpperCase() !== cleanCode
+          ),
+          {
+            ...(targetGrade || { id, code: cleanCode }),
+            id,
+            code: cleanCode,
+            status: 'Deleted'
+          }
+        ]
+      : updatedVisible.concat(existingStored.filter(x => x?.status === 'Deleted'));
+
+    setConcreteGrades(updatedVisible);
+    persistSiteGrades(currentSiteKey, mergedStored);
 
     if (supabase) {
       try {
         cloudStorage.markLocalWrite();
-        await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
+        if (isDefaultGrade) {
+          await (supabase as any).from('material_categories').upsert({
+            id: `${currentSiteKey}_${id}`,
+            site_name: currentSiteKey,
+            category_type: 'concrete',
+            code: cleanCode || id,
+            name: targetGrade?.type || cleanCode,
+            unit: 'm³',
+            rate: Number(targetGrade?.ratePerM3 || 0),
+            target_strength: targetGrade?.targetStrength || '',
+            slump: targetGrade?.slump || '',
+            status: 'Deleted',
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'id' });
+        } else {
+          await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
+          await (supabase as any).from('material_categories').delete().eq('id', id);
+        }
       } catch {}
     }
   };
@@ -347,8 +484,24 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Read-Only accounts cannot add raw material stocks.');
       return;
     }
+    setEditingRaw(null);
     setRawName('');
-    setRatePerBrass('1200');
+    setRatePerBrass(1200);
+    setIsRawModalOpen(true);
+  };
+
+  const handleOpenEditRaw = (item: any) => {
+    if (!canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN accounts can edit raw material rates.');
+      return;
+    }
+    const latestFromList =
+      rawMaterials.find(
+        r => r.id === item.id || normalizeRawNameKey(r.name) === normalizeRawNameKey(item.name)
+      ) || item;
+    setEditingRaw(latestFromList);
+    setRawName(latestFromList.name || '');
+    setRatePerBrass(Number(latestFromList.ratePerBrass ?? 1200));
     setIsRawModalOpen(true);
   };
 
@@ -357,31 +510,55 @@ export const MaterialCategory: React.FC = () => {
     if (!canCreate) return;
     if (!rawName.trim()) return;
 
-    const parsedBrassRate = parseFloat(ratePerBrass);
-    const newItem = {
-      id: `RM-${rawName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '_')}-${currentSiteKey}`,
-      name: rawName.trim(),
-      ratePerBrass: Number.isFinite(parsedBrassRate) && parsedBrassRate >= 0 ? parsedBrassRate : 0
-    };
+    if (editingRaw && !canEditOrDelete) {
+      alert('Permission Denied: Only ADMIN accounts can edit raw material rates.');
+      return;
+    }
 
-    const updated = [newItem, ...rawMaterials.filter(r => r.id !== newItem.id)];
-    setRawMaterials(updated);
-    persistSiteRawMaterials(currentSiteKey, updated);
+    const cleanName = rawName.trim();
+    const resolvedRate = Number.isFinite(Number(ratePerBrass)) && Number(ratePerBrass) >= 0 ? Number(ratePerBrass) : 0;
+
+    const targetItem = editingRaw
+      ? {
+          ...editingRaw,
+          id: editingRaw.id,
+          name: cleanName,
+          ratePerBrass: resolvedRate,
+          status: 'Active'
+        }
+      : {
+          id: `RM-${cleanName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}-${currentSiteKey}`,
+          name: cleanName,
+          ratePerBrass: resolvedRate,
+          status: 'Active'
+        };
+
+    const existingStored = readRawMaterialOverrides(currentSiteKey).filter(
+      r => r.id !== targetItem.id && normalizeRawNameKey(r.name) !== normalizeRawNameKey(targetItem.name)
+    );
+    const updatedVisible = editingRaw
+      ? rawMaterials.map(r => (r.id === editingRaw.id ? targetItem : r))
+      : [targetItem, ...rawMaterials.filter(r => r.id !== targetItem.id)];
+    const updatedStored = [targetItem, ...existingStored];
+
+    setRawMaterials(updatedVisible);
+    persistSiteRawMaterials(currentSiteKey, updatedStored);
     setIsRawModalOpen(false);
+    setEditingRaw(null);
     setRawName('');
-    setRatePerBrass('1200');
+    setRatePerBrass(1200);
 
     if (supabase) {
       try {
         cloudStorage.markLocalWrite();
         await (supabase as any).from('material_categories').upsert({
-          id: newItem.id,
+          id: `${currentSiteKey}_${targetItem.id}`,
           site_name: currentSiteKey,
           category_type: 'raw',
-          code: newItem.id,
-          name: newItem.name,
+          code: targetItem.id,
+          name: targetItem.name,
           unit: 'Brass',
-          rate: newItem.ratePerBrass,
+          rate: targetItem.ratePerBrass,
           status: 'Active',
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' });
@@ -394,15 +571,87 @@ export const MaterialCategory: React.FC = () => {
       alert('Permission Denied: Only ADMIN accounts can delete raw material stocks.');
       return;
     }
+    const targetRaw = rawMaterials.find(r => r.id === id);
     if (!window.confirm(`Are you sure you want to delete this raw material for ${currentSiteKey}?`)) return;
-    const updated = rawMaterials.filter(r => r.id !== id);
-    setRawMaterials(updated);
-    persistSiteRawMaterials(currentSiteKey, updated);
+
+    const isDefaultRaw = DEFAULT_RAW_MATERIALS.some(
+      d => d.id === id || normalizeRawNameKey(d.name) === normalizeRawNameKey(targetRaw?.name || '')
+    );
+
+    const existingStored = readRawMaterialOverrides(currentSiteKey).filter(
+      r => r.id !== id && normalizeRawNameKey(r.name) !== normalizeRawNameKey(targetRaw?.name || '')
+    );
+    const updatedVisible = rawMaterials.filter(r => r.id !== id);
+    const updatedStored = isDefaultRaw
+      ? [
+          ...existingStored,
+          {
+            ...(targetRaw || { id, name: id }),
+            id,
+            status: 'Deleted'
+          }
+        ]
+      : existingStored;
+
+    setRawMaterials(updatedVisible);
+    persistSiteRawMaterials(currentSiteKey, updatedStored);
 
     if (supabase) {
       try {
         cloudStorage.markLocalWrite();
-        await (supabase as any).from('material_categories').delete().eq('id', id);
+        if (isDefaultRaw) {
+          await (supabase as any).from('material_categories').upsert({
+            id: `${currentSiteKey}_${id}`,
+            site_name: currentSiteKey,
+            category_type: 'raw',
+            code: id,
+            name: targetRaw?.name || id,
+            unit: 'Brass',
+            rate: Number(targetRaw?.ratePerBrass || 0),
+            status: 'Deleted',
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'id' });
+        } else {
+          await (supabase as any).from('material_categories').delete().eq('id', `${currentSiteKey}_${id}`);
+          await (supabase as any).from('material_categories').delete().eq('id', id);
+        }
+      } catch {}
+    }
+  };
+
+  const hasCustomSiteRates =
+    readRawGradeOverrides(currentSiteKey).length > 0 ||
+    readRawMaterialOverrides(currentSiteKey).length > 0;
+
+  const handleResetSiteDefaults = async () => {
+    if (!canEditOrDelete) return;
+    if (
+      !window.confirm(
+        `Reset all Concrete Grade and Raw Material rates for ${currentSiteKey} back to standard default rates?`
+      )
+    ) {
+      return;
+    }
+
+    cloudStorage.runWithoutCloudQueue(() => {
+      try {
+        localStorage.removeItem(`concrete360_grades_${currentSiteKey}`);
+        localStorage.removeItem(`concrete360_material_categories_${currentSiteKey}`);
+        localStorage.removeItem(`concrete360_raw_materials_${currentSiteKey}`);
+      } catch {}
+    });
+
+    setConcreteGrades(DEFAULT_CONCRETE_GRADES.map(g => ({ ...g })));
+    setRawMaterials(DEFAULT_RAW_MATERIALS.map(r => ({ ...r })));
+    window.dispatchEvent(new Event('concrete360_material_categories_updated'));
+
+    if (supabase) {
+      try {
+        cloudStorage.markLocalWrite();
+        await (supabase as any)
+          .from('material_categories')
+          .delete()
+          .eq('site_name', currentSiteKey);
       } catch {}
     }
   };
@@ -416,9 +665,20 @@ export const MaterialCategory: React.FC = () => {
             <Package className="w-6 h-6" />
           </div>
           <div>
-            <span className="px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
-              MATERIAL & MIX SPECIFICATION CATALOG ({currentSiteKey})
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/30 text-[10px] font-mono font-bold uppercase tracking-wider">
+                MATERIAL & MIX SPECIFICATION CATALOG ({currentSiteKey})
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider border ${
+                  hasCustomSiteRates
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    : 'bg-slate-800/80 text-slate-300 border-slate-700'
+                }`}
+              >
+                {hasCustomSiteRates ? 'Custom Site Rates' : 'Default Rates Active'}
+              </span>
+            </div>
             <h2 className="text-xl font-black text-white mt-1 tracking-tight">
               Ready-Mix Concrete Grades & Raw Stock Inventory
             </h2>
@@ -426,7 +686,16 @@ export const MaterialCategory: React.FC = () => {
         </div>
 
         {canCreate && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {canEditOrDelete && hasCustomSiteRates && (
+              <button
+                onClick={handleResetSiteDefaults}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold rounded-xl text-xs transition shrink-0 cursor-pointer active:scale-95"
+                title={`Reset ${currentSiteKey} back to standard default rates`}
+              >
+                Reset to Defaults
+              </button>
+            )}
             {activeTab === 'concrete' ? (
               <button
                 onClick={handleOpenAddConcrete}
@@ -523,9 +792,7 @@ export const MaterialCategory: React.FC = () => {
                   </div>
                   <div className="flex justify-between text-slate-300 pt-1 border-t border-[#17253e]">
                     <span className="text-slate-400">Rate per m³:</span>
-                    <strong className="text-blue-400 font-extrabold">
-                      ₹{Number(grade.ratePerM3 || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                    </strong>
+                    <strong className="text-blue-400 font-extrabold">₹{Number(grade.ratePerM3 || 0).toLocaleString('en-IN')}</strong>
                   </div>
                 </div>
               </div>
@@ -562,17 +829,26 @@ export const MaterialCategory: React.FC = () => {
                     <td className="py-3.5 px-6 font-bold text-blue-400">{mat.id}</td>
                     <td className="py-3.5 px-6 font-bold text-white">{mat.name}</td>
                     <td className="py-3.5 px-6 font-extrabold text-emerald-400">
-                      ₹{Number(mat.ratePerBrass || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} <span className="text-[10px] text-slate-400 font-normal">/ Brass</span>
+                      ₹{Number(mat.ratePerBrass || 0).toLocaleString('en-IN')} <span className="text-[10px] text-slate-400 font-normal">/ Brass</span>
                     </td>
                     <td className="py-3.5 px-6 text-right">
                       {canEditOrDelete ? (
-                        <button
-                          onClick={() => handleDeleteRawMaterial(mat.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-400 bg-[#121c2d] hover:bg-rose-500/10 rounded-lg transition ml-auto cursor-pointer"
-                          title="Delete Material"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => handleOpenEditRaw(mat)}
+                            className="p-1.5 text-slate-400 hover:text-white bg-[#121c2d] hover:bg-blue-600 rounded-lg transition cursor-pointer"
+                            title="Edit Material & Rate"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteRawMaterial(mat.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 bg-[#121c2d] hover:bg-rose-500/10 rounded-lg transition cursor-pointer"
+                            title="Delete Material"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       ) : (
                         <span className="text-slate-500 text-[10px] inline-flex items-center gap-1 font-mono">
                           <Eye className="w-3.5 h-3.5" />
@@ -626,13 +902,11 @@ export const MaterialCategory: React.FC = () => {
                   <label className="text-slate-300 block mb-1 font-bold">RATE PER m³ (₹) *</label>
                   <input
                     type="number"
-                    step="any"
-                    inputMode="decimal"
                     min="0"
                     required
-                    placeholder="e.g. 4500.15"
+                    placeholder="e.g. 5200"
                     value={ratePerM3}
-                    onChange={(e) => setRatePerM3(e.target.value)}
+                    onChange={(e) => setRatePerM3(parseFloat(e.target.value) || 0)}
                     className="w-full bg-[#121d2f] border border-[#22334f] rounded-2xl px-4 py-3 text-blue-400 font-extrabold focus:outline-none focus:border-blue-500"
                   />
                 </div>
@@ -702,7 +976,7 @@ export const MaterialCategory: React.FC = () => {
                   <Package className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-black text-white uppercase tracking-wider">
-                  Add Raw Material ({currentSiteKey})
+                  {editingRaw ? `Edit Raw Material (${currentSiteKey})` : `Add Raw Material (${currentSiteKey})`}
                 </h3>
               </div>
               <button
@@ -730,12 +1004,10 @@ export const MaterialCategory: React.FC = () => {
                 <label className="text-slate-300 block mb-1 font-bold">RATE PER BRASS (₹) *</label>
                 <input
                   type="number"
-                  step="any"
-                  inputMode="decimal"
                   min="0"
                   required
                   value={ratePerBrass}
-                  onChange={(e) => setRatePerBrass(e.target.value)}
+                  onChange={(e) => setRatePerBrass(parseFloat(e.target.value) || 0)}
                   className="w-full bg-[#121d2f] border border-[#22334f] rounded-2xl px-4 py-3 text-emerald-400 font-extrabold focus:outline-none focus:border-blue-500 text-sm"
                 />
               </div>
@@ -752,7 +1024,7 @@ export const MaterialCategory: React.FC = () => {
                   type="submit"
                   className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-2xl shadow-xl shadow-blue-600/30 text-xs transition cursor-pointer"
                 >
-                  Save Material Stock
+                  {editingRaw ? 'Update Material Rate' : 'Save Material Stock'}
                 </button>
               </div>
             </form>
