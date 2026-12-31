@@ -1356,6 +1356,21 @@ class CloudStorageService {
             } catch {
               writeIfChanged(k, JSON.stringify(row.data));
             }
+          } else if (k === 'concrete360_cube_alerts_checked') {
+            try {
+              const curRaw = window.localStorage.getItem(k);
+              const curArr = curRaw ? JSON.parse(curRaw) : [];
+              const remoteArr = Array.isArray(row.data) ? row.data : [];
+              const merged = Array.from(
+                new Set([
+                  ...(Array.isArray(curArr) ? curArr.map(String) : []),
+                  ...remoteArr.map(String)
+                ])
+              );
+              writeIfChanged(k, JSON.stringify(merged), 'concrete360_cube_alerts_updated');
+            } catch {
+              writeIfChanged(k, JSON.stringify(row.data), 'concrete360_cube_alerts_updated');
+            }
           } else if (k && !isDedicatedPrefixKey(k)) {
             const serialized = typeof row.data === 'string' ? row.data : JSON.stringify(row.data);
             writeIfChanged(k, serialized);
@@ -1487,6 +1502,7 @@ class CloudStorageService {
       key.includes('quote') ||
       key.includes('batch') ||
       key.includes('plant_mixer_cap') ||
+      key.includes('cube_alerts') ||
       key.includes('FLEET');
 
     if (isCritical) {
