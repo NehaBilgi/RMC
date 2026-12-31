@@ -113,13 +113,16 @@ const formatDateDMY = (dateStr: string) => {
 
 const loadRawMaterialsCatalog = (siteKey: string): RawMaterialBrassCatalogItem[] => {
   const cleanSite = extractCleanSiteName(siteKey);
+  const merged = DEFAULT_RAW_MATERIAL_RATES.map((d) => ({ ...d }));
+  const deletedKeys = new Set<string>();
+  const norm = (v: string) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
   const keysToCheck = [
     `concrete360_raw_materials_${cleanSite}`,
-    'concrete360_raw_materials',
     `concrete360_raw_material_rates_${cleanSite}`,
-    'concrete360_raw_material_rates',
   ];
 
+  let foundSiteCustom = false;
   for (const k of keysToCheck) {
     try {
       const raw = localStorage.getItem(k);
@@ -133,21 +136,44 @@ const loadRawMaterialsCatalog = (siteKey: string): RawMaterialBrassCatalogItem[]
             ? parsed.materials
             : [];
       if (list.length > 0) {
-        return list.map((m: any, idx: number) => {
+        foundSiteCustom = true;
+        list.forEach((m: any, idx: number) => {
+          const id = String(m.id || m.materialId || `RM-${idx + 1}`).trim();
           const name = String(m.name || m.materialName || m.title || `MATERIAL-${idx + 1}`).trim();
+          if (m?.status === 'Deleted') {
+            if (id) deletedKeys.add(id);
+            if (name) deletedKeys.add(norm(name));
+            return;
+          }
           const rate = Number(m.ratePerBrass ?? m.rate ?? m.unitRate ?? m.price) || 0;
-          return {
-            id: String(m.id || m.materialId || `RM-${idx + 1}`),
-            name,
-            rate,
-            unit: String(m.unit || 'Brass'),
-          };
+          const matchIdx = merged.findIndex(
+            (existing) => (id && existing.id === id) || (name && norm(existing.name) === norm(name))
+          );
+          if (matchIdx >= 0) {
+            merged[matchIdx] = {
+              ...merged[matchIdx],
+              name,
+              rate,
+              unit: String(m.unit || merged[matchIdx].unit || 'Brass'),
+            };
+          } else {
+            merged.unshift({
+              id,
+              name,
+              rate,
+              unit: String(m.unit || 'Brass'),
+            });
+          }
         });
       }
     } catch {}
   }
 
-  return DEFAULT_RAW_MATERIAL_RATES;
+  if (!foundSiteCustom) {
+    return DEFAULT_RAW_MATERIAL_RATES;
+  }
+
+  return merged.filter((m) => !deletedKeys.has(m.id) && !deletedKeys.has(norm(m.name)));
 };
 
 const lookupCatalogRateForMaterial = (
