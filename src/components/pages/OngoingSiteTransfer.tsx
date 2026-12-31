@@ -359,7 +359,10 @@ export const OngoingSiteTransfer: React.FC = () => {
       'concrete360_mix_designs_',
       'concrete360_manual_batch_reports_',
       'concrete360_manual_batch_reports_backup_',
-      'concrete360_moved_batch_bills_'
+      'concrete360_moved_batch_bills_',
+      'concrete360_grades_',
+      'concrete360_material_categories_',
+      'concrete360_raw_materials_'
     ];
 
     const scalarOrObjectPrefixes = [
