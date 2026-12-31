@@ -217,7 +217,6 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
   try {
     const catalogKeys = [
       `concrete360_raw_materials_${cleanSite}`,
-      'concrete360_raw_materials',
     ];
     for (const k of catalogKeys) {
       const raw = localStorage.getItem(k);
@@ -226,6 +225,7 @@ const resolveCementAndGgbsRates = (siteKey: string): { cementRate: number; ggbsR
       const list = Array.isArray(parsed) ? parsed : parsed?.items || parsed?.materials || [];
       if (Array.isArray(list)) {
         list.forEach((m: any) => {
+          if (m?.status === 'Deleted') return;
           const n = String(m.name || m.materialName || m.id || '').toUpperCase();
           const unit = String(m.unit || '').toUpperCase();
           const val = Number(m.ratePerKg ?? m.rate ?? m.unitRate ?? m.price) || 0;
