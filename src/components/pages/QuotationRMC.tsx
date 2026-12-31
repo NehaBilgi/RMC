@@ -128,11 +128,16 @@ const STANDARD_RMC_RATES: Record<string, number> = {
   'M15': 3900,
   'M20': 4200,
   'M25': 4500,
-  'M30': 4800,
-  'M35': 5200,
-  'M40': 5600,
-  'M45': 6000,
-  'M50': 6500
+  'M30': 4750,
+  'M35': 5050,
+  'M40': 5350,
+  'M45': 5700,
+  'M50': 6100,
+  'M55': 6500,
+  'M60': 7000,
+  'M65': 7500,
+  'M70': 8100,
+  'M75': 8800
 };
 
 const QUOTES_PREFIX = 'concrete360_site_quotations_';
@@ -679,18 +684,25 @@ export const QuotationRMC: React.FC = () => {
   const [newConditionTitle, setNewConditionTitle] = useState<string>('');
   const [newConditionText, setNewConditionText] = useState<string>('');
 
-  const resolveGradeCatalogRate = (gradeCode: string): number => {
+  const resolveGradeCatalogRate = (gradeCode: string, explicitSiteKey?: string): number => {
     const cleanGrade = (gradeCode || 'M20').substring(0, 3).toUpperCase();
+    const targetSite = extractCleanSiteName(explicitSiteKey || currentSiteKey || getActiveSiteKey());
     try {
-      const catKeys = ['concrete360_material_categories', 'pave_material_categories', 'concrete360_mix_designs'];
+      const catKeys = targetSite
+        ? [`concrete360_grades_${targetSite}`, `concrete360_material_categories_${targetSite}`]
+        : [];
       for (const k of catKeys) {
         const raw = localStorage.getItem(k);
         if (raw) {
           const arr = JSON.parse(raw);
           if (Array.isArray(arr)) {
-            const match = arr.find((m: any) => String(m.grade || m.name || m.code || '').toUpperCase().includes(cleanGrade));
-            if (match && (match.rate || match.unitRate || match.price)) {
-              return Number(match.rate || match.unitRate || match.price);
+            const match = arr.find((m: any) => {
+              if (m?.status === 'Deleted') return false;
+              const codeVal = String(m.code || m.grade || m.name || '').trim().toUpperCase();
+              return codeVal === cleanGrade || codeVal.startsWith(cleanGrade);
+            });
+            if (match && (match.ratePerM3 || match.rate || match.unitRate || match.price)) {
+              return Number(match.ratePerM3 || match.rate || match.unitRate || match.price);
             }
           }
         }
@@ -852,14 +864,18 @@ export const QuotationRMC: React.FC = () => {
     const handleSync = () => loadSiteAndQuotes();
 
     window.addEventListener('concrete360_site_switched', handleSiteSwitch);
+    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_measurement_updated', handleSync);
     window.addEventListener('concrete360_quotations_updated', handleSync);
+    window.addEventListener('concrete360_material_categories_updated', handleSync);
     window.addEventListener('storage', handleSync);
     window.addEventListener('focus', handleSync);
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSiteSwitch);
+      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_measurement_updated', handleSync);
       window.removeEventListener('concrete360_quotations_updated', handleSync);
+      window.removeEventListener('concrete360_material_categories_updated', handleSync);
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('focus', handleSync);
     };
