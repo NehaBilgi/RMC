@@ -677,31 +677,41 @@ const markBatchesAsMovedToBill = (siteKey: string, sourceIds: string[]) => {
   } catch {}
 };
 
-const getRateForGrade = (gradeStr: string): number => {
+const getRateForGrade = (gradeStr: string, siteKey?: string): number => {
   const code = (gradeStr || 'M25').substring(0, 3).toUpperCase();
   const gradeRates: Record<string, number> = {
     M10: 3600,
     M15: 3900,
     M20: 4200,
     M25: 4500,
-    M30: 4800,
-    M35: 5200,
-    M40: 5600,
-    M45: 6000,
-    M50: 6500
+    M30: 4750,
+    M35: 5050,
+    M40: 5350,
+    M45: 5700,
+    M50: 6100,
+    M55: 6500,
+    M60: 7000,
+    M65: 7500,
+    M70: 8100,
+    M75: 8800
   };
 
   try {
-    const keys = ['concrete360_material_categories', 'pave_material_categories', 'concrete360_mix_designs'];
+    const cleanSite = extractCleanSiteName(siteKey || '');
+    const keys = cleanSite
+      ? [`concrete360_grades_${cleanSite}`, `concrete360_material_categories_${cleanSite}`]
+      : [];
     for (const k of keys) {
       const raw = localStorage.getItem(k);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          const found = parsed.find((m: any) =>
-            String(m.grade || m.name || m.code || '').toUpperCase().includes(code)
-          );
-          const r = Number(found?.rate || found?.unitRate || found?.price);
+          const found = parsed.find((m: any) => {
+            if (m?.status === 'Deleted') return false;
+            const c = String(m.code || m.grade || m.name || '').trim().toUpperCase();
+            return c === code || c.startsWith(code);
+          });
+          const r = Number(found?.ratePerM3 || found?.rate || found?.unitRate || found?.price);
           if (!Number.isNaN(r) && r > 0) return r;
         }
       }
@@ -1137,7 +1147,7 @@ export const RMCBatchReportPage: React.FC<RMCBatchReportPageProps> = ({ onNaviga
 
   const buildInvoiceFromBatch = (b: BatchRecord) => {
     const targetSiteKey = extractCleanSiteName(b.siteName || currentSite);
-    const unitRate = getRateForGrade(b.mixGrade);
+    const unitRate = getRateForGrade(b.mixGrade, targetSiteKey);
     const concreteSubtotal = Number((b.batchQtyM3 * unitRate).toFixed(2));
     const gstAmount = Number((concreteSubtotal * 0.18).toFixed(2));
     const grandTotal = Math.round(concreteSubtotal + gstAmount);
