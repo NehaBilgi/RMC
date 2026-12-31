@@ -2549,6 +2549,22 @@ export const AtSiteTestsPage: React.FC = () => {
       cloudStorage.markLocalWrite();
     }
 
+    // Auto-check matching 7-Day or 28-Day cube alert once a test sheet is recorded for that site cast date
+    if (payload.castingDate && (payload.ageDays === 7 || payload.ageDays === 8 || payload.ageDays === 28 || payload.ageDays === 29)) {
+      const milestoneAge = payload.ageDays >= 28 ? 28 : 7;
+      const matchingAlerts = computeSharedCubeAlerts(readSharedCheckedCubeAlerts()).filter(
+        (a) => a.siteName === targetSiteKey && a.billDate === payload.castingDate && a.ageDays === milestoneAge
+      );
+      if (matchingAlerts.length > 0) {
+        let updatedChecked = readSharedCheckedCubeAlerts();
+        matchingAlerts.forEach((m) => {
+          updatedChecked = persistCheckedCubeAlert(m.alertKey, m.legacyAlertKeys);
+        });
+        setCheckedCubeAlerts(updatedChecked);
+        setCubeAlerts(computeSharedCubeAlerts(updatedChecked));
+      }
+    }
+
     setIsModalOpen(false);
   };
 
