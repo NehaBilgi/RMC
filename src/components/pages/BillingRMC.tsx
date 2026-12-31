@@ -424,55 +424,70 @@ export const BillingRMC: React.FC = () => {
   const [applyGst, setApplyGst] = useState(true);
   const [invoiceDate, setInvoiceDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
+  const DEFAULT_CONCRETE_RATES_MAP: Record<string, number> = {
+    M20: 4200,
+    M25: 4500,
+    M30: 4750,
+    M35: 5050,
+    M40: 5350,
+    M45: 5700,
+    M50: 6100,
+    M55: 6500,
+    M60: 7000,
+    M65: 7500,
+    M70: 8100,
+    M75: 8800
+  };
+
   const readCatalogGradeList = (siteKey?: string): MaterialCategoryItem[] => {
     const storageSite = resolveSiteStorageKey(siteKey || getActiveSiteKey());
     const siteKeys = [
       `concrete360_grades_${storageSite}`,
       `concrete360_material_categories_${storageSite}`
     ];
-    const fallbackKeys = [
-      'concrete360_grades',
-      'concrete360_material_categories',
-      'pave_material_categories',
-      'concrete360_mix_designs',
-      'concrete360_mixes'
-    ];
 
-    const parseFromKeys = (keyList: string[]) => {
-      const gradeMap = new Map<string, MaterialCategoryItem>();
-      for (const k of keyList) {
-        try {
-          const raw = localStorage.getItem(k);
-          if (!raw) continue;
-          const parsed = JSON.parse(raw);
-          if (!Array.isArray(parsed) || parsed.length === 0) continue;
+    const gradeMap = new Map<string, MaterialCategoryItem>();
+    Object.entries(DEFAULT_CONCRETE_RATES_MAP).forEach(([code, defaultRate]) => {
+      gradeMap.set(code, {
+        grade: code,
+        code,
+        name: code,
+        rate: defaultRate,
+        ratePerM3: defaultRate
+      });
+    });
 
-          parsed.forEach((item: any) => {
-            const catStr = String(item?.category || item?.type || '').toUpperCase();
-            if (catStr.includes('RAW') || catStr.includes('BRASS')) return;
+    for (const k of siteKeys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) continue;
 
-            const code = extractGradeCode(item);
-            if (!code) return;
-            const rateVal = extractItemRate(item);
-            if (!gradeMap.has(code)) {
-              gradeMap.set(code, {
-                ...item,
-                grade: code,
-                name: item?.name || code,
-                rate: rateVal > 0 ? rateVal : 4500,
-                ratePerM3: rateVal > 0 ? rateVal : 4500
-              });
-            }
+        parsed.forEach((item: any) => {
+          const catStr = String(item?.category || item?.type || '').toUpperCase();
+          if (catStr.includes('RAW') || catStr.includes('BRASS')) return;
+
+          const code = extractGradeCode(item);
+          if (!code) return;
+          if (item?.status === 'Deleted') {
+            gradeMap.delete(code);
+            return;
+          }
+          const rateVal = extractItemRate(item);
+          const defaultRate = DEFAULT_CONCRETE_RATES_MAP[code] || 4500;
+          gradeMap.set(code, {
+            ...item,
+            grade: code,
+            name: item?.name || code,
+            rate: rateVal > 0 ? rateVal : defaultRate,
+            ratePerM3: rateVal > 0 ? rateVal : defaultRate
           });
-        } catch {}
-      }
-      return Array.from(gradeMap.values());
-    };
+        });
+      } catch {}
+    }
 
-    const siteGrades = parseFromKeys(siteKeys);
-    if (siteGrades.length > 0) return siteGrades;
-
-    return parseFromKeys(fallbackKeys);
+    return Array.from(gradeMap.values());
   };
 
   const loadMaterialCategories = (siteKey?: string): MaterialCategoryItem[] => {
@@ -504,7 +519,7 @@ export const BillingRMC: React.FC = () => {
     } else if (gradeRatesByCode[code] > 0) {
       return gradeRatesByCode[code];
     }
-    return 4500;
+    return DEFAULT_CONCRETE_RATES_MAP[code] || 4500;
   };
 
   const syncUnitRateFromCatalog = (targetGrade?: string) => {
@@ -516,95 +531,6 @@ export const BillingRMC: React.FC = () => {
       setUnitRate(resolvedRate);
     }
     return resolvedRate;
-  };
-
-  const handleSyncAllBatchRates = async () => {
-    if (!canEditOrDelete) {
-      alert('Permission Denied: Only ADMIN or EMPLOYEE accounts can update invoice rates.');
-      return;
-    }
-
-    const activeSite = getActiveSiteKey() || currentSiteKey;
-    const latestCatalog = loadMaterialCategories(activeSite);
-    let changedCount = 0;
-
-    const updatedInvoices = sortInvoicesByDate(
-      invoices.map(inv => {
-        if (!inv.sourceBatchId && !String(inv.id || '').startsWith('INV-BATCH-')) {
-          return inv;
-        }
-        const latestRate = fetchRateForGrade(inv.mixGrade, latestCatalog);
-        if (latestRate > 0 && latestRate !== Number(inv.unitRate)) {
-          changedCount += 1;
-          const nextInv: RMCInvoice = {
-            ...inv,
-            unitRate: latestRate
-          };
-          nextInv.grandTotal = computeInvoiceTotalWithGst(nextInv, nextInv.applyGst !== false);
-          return nextInv;
-        }
-        return inv;
-      }),
-      sortDirection
-    );
-
-    if (changedCount === 0) {
-      alert('All batch-transferred invoices already use the latest catalog rates.');
-      return;
-    }
-
-    cloudStorage.runWithoutCloudQueue(() => {
-      try {
-        localStorage.setItem(`concrete360_site_invoices_${currentSiteKey}`, JSON.stringify(updatedInvoices));
-      } catch {}
-    });
-    setInvoices(updatedInvoices);
-
-    if (supabase) {
-      try {
-        const rows = updatedInvoices
-          .filter(inv => inv.sourceBatchId || String(inv.id || '').startsWith('INV-BATCH-'))
-          .map(inv => {
-            const vol = Number(inv.volumeM3) || 0;
-            const rate = Number(inv.unitRate) || 0;
-            const concreteSub = vol * rate;
-            const discVal = Number(inv.discountValue) || 0;
-            const discAmt = inv.discountType === 'percentage'
-              ? (concreteSub * Math.min(Math.max(discVal, 0), 100)) / 100
-              : Math.min(Math.max(discVal, 0), concreteSub);
-            const pumpCharge = inv.pumpType !== 'none' ? (Number(inv.pumpRate) || 0) : 0;
-            const basic = Number((concreteSub - discAmt + pumpCharge).toFixed(2));
-            const cgst = inv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
-            const sgst = inv.applyGst ? Number((basic * 0.09).toFixed(2)) : 0;
-            return {
-              id: inv.id,
-              site_name: currentSiteKey,
-              invoice_no: inv.invoiceNo,
-              date: inv.date,
-              customer_name: inv.clientName,
-              customer_gst: inv.applyGst ? inv.clientGstin : '',
-              mix_grade: inv.mixGrade,
-              volume_m3: inv.volumeM3,
-              rate_per_m3: inv.unitRate,
-              basic_amount: basic,
-              cgst_amount: cgst,
-              sgst_amount: sgst,
-              total_tax: Number((cgst + sgst).toFixed(2)),
-              total_amount: inv.grandTotal,
-              vehicle_no: inv.vehicleNo,
-              payment_mode: 'PENDING',
-              payment_status: 'UNPAID',
-              raw_data: inv,
-              updated_at: new Date().toISOString()
-            };
-          });
-        if (rows.length > 0) {
-          await (supabase as any).from('invoices').upsert(rows, { onConflict: 'id' });
-        }
-      } catch {}
-    }
-
-    alert(`Updated rates on ${changedCount} batch-transferred invoice(s).`);
   };
 
   const handleMixGradeChange = (newGrade: string) => {
@@ -979,6 +905,7 @@ export const BillingRMC: React.FC = () => {
     };
 
     window.addEventListener('concrete360_site_switched', handleSync);
+    window.addEventListener('concrete360_cloud_synced', handleSync);
     window.addEventListener('concrete360_invoices_updated', handleSync);
     window.addEventListener('concrete360_transit_mixer_updated', handleSync);
     window.addEventListener('concrete360_fleet_updated', handleSync);
@@ -990,6 +917,7 @@ export const BillingRMC: React.FC = () => {
     
     return () => {
       window.removeEventListener('concrete360_site_switched', handleSync);
+      window.removeEventListener('concrete360_cloud_synced', handleSync);
       window.removeEventListener('concrete360_invoices_updated', handleSync);
       window.removeEventListener('concrete360_transit_mixer_updated', handleSync);
       window.removeEventListener('concrete360_fleet_updated', handleSync);
@@ -1751,18 +1679,6 @@ export const BillingRMC: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {canEditOrDelete && invoices.some(inv => inv.sourceBatchId || String(inv.id || '').startsWith('INV-BATCH-')) && (
-            <button
-              type="button"
-              onClick={() => void handleSyncAllBatchRates()}
-              className="px-4 py-2.5 bg-[#0b1322] hover:bg-[#121c2d] text-amber-300 hover:text-white font-bold text-xs rounded-xl border border-amber-500/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95"
-              title="Update all batch-transferred bills to the current rate in Category of Material"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-              <span>Sync Batch Rates</span>
-            </button>
-          )}
-
           {canPrint && filteredInvoices.length > 0 && (
             <button
               type="button"
@@ -2214,8 +2130,6 @@ export const BillingRMC: React.FC = () => {
                   </div>
                   <input
                     type="number"
-                    step="any"
-                    inputMode="decimal"
                     value={unitRate}
                     onChange={(e) => {
                       const val = e.target.value;
